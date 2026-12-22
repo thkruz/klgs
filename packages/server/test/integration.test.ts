@@ -7,6 +7,7 @@ import { startServer } from '../src/app';
 import type { RunningServer } from '../src/app';
 import type { ClientMessage, Snapshot } from '@klgs/mission/api';
 import { FakeFlight } from './fakeFlight';
+import { OPCODE } from '@klgs/mission-klsat/codec';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let srv: RunningServer;
@@ -260,6 +261,34 @@ describe('mission flow with a scripted sim target', () => {
     img = s.view!.images.find((i) => i.imageId === id)!;
     expect(img.url).toBe(`/api/image/sim/${id}/${img.crc32Hex}`);
   });
+  it('asks again only for the missing chunks, and ends a transfer that went silent', async () => {
+    const id = sim.captureNow();
+    const c = op(); await c.opened;
+    const image = async (status: string, ms?: number) => waitFor(async () => (await state()).view!.images.find((i) => i.imageId === id && i.status === status), status, ms);
+    const asked = () => sim.received.filter((r) => r.opcode === OPCODE.GET_IMAGE && r.imageId === id);
+    const get = () => c.send({ type: 'command', name: 'GET_IMAGE', imageId: id });
+    sim.dropChunks.add(1);
+    sim.beacon(); await sleep(60); get();
+    expect((await image('incomplete'))!.chunksHave).toBe(2);
+    // A craft that does not announce ranges gets the plain command.
+    sim.beacon(); await sleep(60); get();
+    await waitFor(async () => asked().length === 2, 'second request');
+    expect(asked()[1].imageRanges).toBeUndefined();
+    await image('incomplete');
+    sim.imageRanges = true; sim.hello(); await sleep(100);
+    sim.dropImageEnd = true;
+    sim.beacon(); await sleep(60); get();
+    await waitFor(async () => asked().length === 3, 'third request');
+    expect(asked()[2].imageRanges).toEqual([[1, 1]]);
+    expect((await image('receiving'))!.chunksHave).toBe(2);
+    await image('incomplete', 8000);
+    sim.dropChunks.clear(); sim.dropImageEnd = false;
+    sim.beacon(); await sleep(60); get();
+    const ok = await image('ok');
+    expect(asked()[3].imageRanges).toEqual([[1, 1]]);
+    expect(ok!.crc32Hex).toBe(ok!.computedCrc32Hex);
+    sim.imageRanges = false; sim.hello(); await sleep(100);
+  }, 15_000);
   it('lets only the instructor role set and clear an override', async () => {
     const o = op(); await o.opened;
     o.send({ type: 'override', channel: 0, value: 12, durationS: 60 });

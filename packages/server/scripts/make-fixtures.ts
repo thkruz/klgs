@@ -28,6 +28,7 @@ const valid: [string, Packet][] = [
   cmd('cmd-capture', { commandId: 4, opcode: OPCODE.CAPTURE }, 3),
   cmd('cmd-list-images', { commandId: 5, opcode: OPCODE.LIST_IMAGES }, 4),
   cmd('cmd-get-image', { commandId: 6, opcode: OPCODE.GET_IMAGE, imageId: 7 }, 5),
+  cmd('cmd-get-image-ranges', { commandId: 9, opcode: OPCODE.GET_IMAGE, imageId: 7, imageRanges: [[1, 2], [40, 1]] }, 8),
   cmd('cmd-set-override', { commandId: 7, opcode: OPCODE.SET_OVERRIDE, channel: 0, value: 12.5, durationS: 120 }, 6),
   cmd('cmd-clear-override', { commandId: 8, opcode: OPCODE.CLEAR_OVERRIDE, channel: 0 }, 7),
   ['hk-live', hk(10, false, T0 + 1000)],
