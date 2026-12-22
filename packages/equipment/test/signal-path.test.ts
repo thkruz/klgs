@@ -52,6 +52,17 @@ describe('receive path accounting', () => {
     expect(systemNoiseK(path({ antenna: null }))).toBe(50);
   });
 
+  it.each([
+    ['switched off', false],
+    ['without its supply', true],
+  ])('gives no gain and no noise after an LNB that is %s', (_, isPowered) => {
+    const dead = path({ lnb: { isPowered, isLivePowered: false, gainDb: 60, noiseTemperatureK: 290 } });
+    expect(gainToTapDb(dead, TapPoint.RX_RF_POST_LNA)).toBe(Number.NEGATIVE_INFINITY);
+    expect(gainToTapDb(dead, TapPoint.RX_IF)).toBe(Number.NEGATIVE_INFINITY);
+    expect(externalNoiseDbm(dead)).toBe(Number.NEGATIVE_INFINITY);
+    expect(preAgcNoiseMw(dead)).toBe(0);
+  });
+
   it('splits external noise into the part the AGC takes and its own gain', () => {
     const ktbDbm = 10 * Math.log10(1.380649e-23 * 95 * 20e6) + 30;
     expect(preAgcNoiseDbm(path())).toBeCloseTo(ktbDbm + 58, 9);

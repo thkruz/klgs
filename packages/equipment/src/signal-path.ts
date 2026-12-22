@@ -102,8 +102,8 @@ export function totalRxGainDb(path: SignalPathState): number {
 /** Noise in the IF filter's bandwidth ahead of the AGC, dBm. */
 export function preAgcNoiseDbm(path: SignalPathState): number {
   if (!path.filter.isPowered) return Number.NEGATIVE_INFINITY;
-  // Switched on but without its supply, the LNB puts nothing on the IF line.
-  if (path.lnb.isPowered && !path.lnb.isLivePowered) return Number.NEGATIVE_INFINITY;
+  // Switched off or without its supply, the LNB puts nothing on the IF line.
+  if (!path.lnb.isLivePowered) return Number.NEGATIVE_INFINITY;
   return thermalNoiseDbm(systemNoiseK(path), path.filter.bandwidthMHz * 1e6) + preAgcGainDb(path) - noiseBandLossDb(path);
 }
 
@@ -147,9 +147,9 @@ export function gainToTapDb(path: SignalPathState, tapPoint: TapPoint): number {
     case TapPoint.RX_RF_POST_OMT:
       return isAntennaUp && omt.isPowered ? 0 : dead;
     case TapPoint.RX_RF_POST_LNA:
-      return isAntennaUp && omt.isPowered && lnb.isPowered ? lnaGainDb(path) : dead;
+      return isAntennaUp && omt.isPowered && lnb.isLivePowered ? lnaGainDb(path) : dead;
     case TapPoint.RX_IF:
-      return isAntennaUp && omt.isPowered && lnb.isPowered && filter.isPowered ? totalRxGainDb(path) : dead;
+      return isAntennaUp && omt.isPowered && lnb.isLivePowered && filter.isPowered ? totalRxGainDb(path) : dead;
     case TapPoint.TX_RF_POST_BUC:
       return buc.gainDb;
     case TapPoint.TX_RF_POST_HPA:

@@ -58,7 +58,11 @@ function checkNoiseLosses(now: any, was: any, n: number): void {
   expect(extraGain).toBeGreaterThanOrEqual(-1e-9);
   expect(extraGain).toBeLessThanOrEqual(CABLE_DB + 1e-9);
 
-  if (was.externalNoise !== null) {
+  // The recording kept the noise of an LNB that was switched off. Nothing leaves one now.
+  if (was.externalNoise !== null && !now.states.lnb.isPowered) {
+    expect(now.externalNoise, `sample ${n} noise with the LNB off`).toBeNull();
+    now.externalNoise = was.externalNoise;
+  } else if (was.externalNoise !== null) {
     expect(now.externalNoise - extraGain, `sample ${n} noise`).toBeCloseTo(was.externalNoise - CABLE_DB - compression - (BAND_LOSS_DB[n] ?? 0), 2);
     now.externalNoise = was.externalNoise;
   }
