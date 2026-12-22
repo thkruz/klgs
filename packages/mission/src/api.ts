@@ -182,7 +182,13 @@ export interface CraftIdentity {
   attitudeReference: 'inertial' | 'bench';
 }
 
+/** Where each reading of the Sensors packet comes from: a real sensor, a model, or nothing fitted. */
+export type SensorSource = 'physical' | 'simulated' | 'none';
+export type SensorSources = Record<'light' | 'pressure' | 'proximity' | 'accel' | 'gyro' | 'mag', SensorSource>;
+
 export interface View {
+  /** Per-sensor sources from the newest live Sensors packet; null while the craft sends none (KLSAT-1 never does). */
+  sensorSources: SensorSources | null;
   target: TargetId;
   sourceLabel: 'SIM' | 'PHONE' | 'REPLAY' | 'SIM RX' | 'HACKRF';
   connected: boolean;

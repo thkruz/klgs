@@ -11,7 +11,7 @@ import type { Schedule, ScheduleMeta } from '@klgs/passes';
 import type {
   Band, ChannelFull, ChannelView, ClientMessage, CommandRecord, HistoryFull, HistoryPoint, ImageInfo, ImageListStatus, InstructorView, Role,
   DeviceView, GpsView, Snapshot, TargetId, View, ConsolePosition, PositionId, GoStatus,
-  CraftIdentity,
+  CraftIdentity, SensorSource, SensorSources,
 } from '@klgs/mission/api';
 import { GoBoard, POSITIONS, authKey, authKeyOfRecord, authorityRefusal } from './positions';
 import { TokenStore } from './pairing';
@@ -91,6 +91,7 @@ interface TargetState {
   lastFrameAt: number;
   lastAtt: Attitude | null; lastAttAt: number;
   lastGps: Gps | null; lastGpsAt: number;
+  sensorSources: SensorSources | null;
   gaps: { startMs: number; endMs: number | null }[]; playback: Housekeeping[]; playbackReceivedAt: number | null; freshAfter: number;
   history: HistoryFull[];
   commands: CommandRecord[];
@@ -107,7 +108,7 @@ interface TargetState {
 }
 
 const newTarget = (id: TargetId): TargetState => ({
-  id, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, lastHk: null, lastHkAt: 0, lastFrameAt: 0, lastAtt: null, lastAttAt: 0, lastGps: null, lastGpsAt: 0, gaps: [], playback: [],
+  id, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, lastHk: null, lastHkAt: 0, lastFrameAt: 0, lastAtt: null, lastAttAt: 0, lastGps: null, lastGpsAt: 0, sensorSources: null, gaps: [], playback: [],
   playbackReceivedAt: null, freshAfter: 0, history: [], commands: [], sentBytes: new Map(), assemblies: new Map(),
   imageList: new Map(), lastSeq: new Map(), seqGaps: 0, seq: new SequenceCounter(), scheduleSent: null, clockAnchor: null,
   overrides: new Map(), autoListKey: null, autoListAtMs: 0,
@@ -512,6 +513,7 @@ export class Ground implements ReplayHost {
       case 'housekeeping': this.onHousekeeping(s, p, now); break;
       case 'gps': if (!p.playback) { s.lastGps = p; s.lastGpsAt = now; s.lastFrameAt = now; } break;
       case 'sensors': case 'craftStatus':
+        if (p.kind === 'sensors' && !p.playback) s.sensorSources = sensorSources(p.fieldSources);
         if (!p.playback && (id === 'bench' || id === 'hackrf')) s.lastFrameAt = now;
         break;
       case 'attitude': if (!p.playback) { s.lastAtt = p; s.lastAttAt = now; s.lastFrameAt = now; } break;
@@ -1208,6 +1210,7 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
+      sensorSources: s.sensorSources,
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: s.commands.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(s.commands, now),
@@ -1336,6 +1339,13 @@ export class Ground implements ReplayHost {
     return l ? cache.filePath(imageId, l.crc32) : null;
   }
   getSelected() { return this.selected; }
+}
+
+/** The six source codes of a Sensors packet by name; null when the packet has none. */
+export function sensorSources(codes: number[] | undefined): SensorSources | null {
+  if (!codes) return null;
+  const at = (i: number): SensorSource => (codes[i] === 1 ? 'physical' : codes[i] === 2 ? 'simulated' : 'none');
+  return { light: at(0), pressure: at(1), proximity: at(2), accel: at(3), gyro: at(4), mag: at(5) };
 }
 
 /** The spacecraft a hello names, or null for KLSAT-1, which sends none. */

@@ -1,4 +1,4 @@
-import { craftFromHello } from '../src/ground';
+import { craftFromHello, sensorSources } from '../src/ground';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +40,10 @@ describe('device matching', () => {
     }
     expect(craftFromHello({ craft: { id: 'x', name: 5 } })).toBeNull();
     expect(craftFromHello(null)).toBeNull();
+  });
+  it('names the source of each sensor, and says nothing for a craft that sends none', () => {
+    expect(sensorSources(undefined)).toBeNull();
+    expect(sensorSources([1, 0, 0, 2, 2, 1])).toEqual({ light: 'physical', pressure: 'none', proximity: 'none', accel: 'simulated', gyro: 'simulated', mag: 'physical' });
   });
   it('rejects duplicate ids, duplicate match strings and a missing generic', () => {
     const a = parseDeviceProfile({ id: 'generic', match: [] }); const b = parseDeviceProfile({ id: 'x', match: ['A/B'] }); const c = parseDeviceProfile({ id: 'y', match: ['a/b'] });
