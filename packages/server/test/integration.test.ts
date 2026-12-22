@@ -314,6 +314,7 @@ describe('mission flow with a scripted sim target', () => {
   });
   it('sends the pointing command for an operator and refuses a target that does not exist', async () => {
     const o = op(); await o.opened;
+    sim.beacon(); await sleep(60); // contact is refused once the last frame is too old
     o.send({ type: 'command', name: 'SET_POINTING', pointing: 2 }); o.send({ type: 'command', name: 'SET_POINTING', pointing: 7 as 2 });
     const recs = () => state().then((x) => x.view!.commands.filter((c) => c.name === 'SET_POINTING'));
     await waitFor(async () => (await recs()).some((c) => c.stage === 'completed'), 'pointing completed');
