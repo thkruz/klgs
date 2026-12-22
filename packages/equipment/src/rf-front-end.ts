@@ -179,7 +179,7 @@ export class RfFrontEnd {
     this.filter.update({ carriers: this.lnb.outputs, loopbackCarriers: transmit.loopbackCarriers });
     this.notchFilter.update({ carriers: this.filter.outputs });
     const agc = {
-      isInputPowered: this.lnb.state.isPowered && this.filter.state.isPowered,
+      isInputPowered: this.lnb.isLivePowered && this.filter.state.isPowered,
       isRepositioning: antenna?.isRepositioning ?? false,
     };
     this.agc.update({ carriers: this.notchFilter.outputs, noiseMw: preAgcNoiseMw(this.pathState()), ...agc });

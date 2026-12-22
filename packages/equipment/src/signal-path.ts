@@ -102,6 +102,8 @@ export function totalRxGainDb(path: SignalPathState): number {
 /** Noise in the IF filter's bandwidth ahead of the AGC, dBm. */
 export function preAgcNoiseDbm(path: SignalPathState): number {
   if (!path.filter.isPowered) return Number.NEGATIVE_INFINITY;
+  // Switched on but without its supply, the LNB puts nothing on the IF line.
+  if (path.lnb.isPowered && !path.lnb.isLivePowered) return Number.NEGATIVE_INFINITY;
   return thermalNoiseDbm(systemNoiseK(path), path.filter.bandwidthMHz * 1e6) + preAgcGainDb(path) - noiseBandLossDb(path);
 }
 

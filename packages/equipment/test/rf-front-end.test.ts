@@ -103,6 +103,22 @@ describe('RfFrontEnd', () => {
     expect(clean.noise - measure({ notch: true }).noise).toBeGreaterThan(0.5);
   });
 
+  it('gives the AGC no noise and no carriers from an LNB without its supply', () => {
+    const { clock, rf } = rig();
+    rf.lnb.state.gain = 55 as never;
+    const world = newWorld();
+    world.antenna.rxCarriers = [{ ...carrier('down', 4.1e9, -90, 5e6), polarization: 'V' } as never];
+    const input = toInput(world);
+    input.plant.isLnbSupplyPowered = false;
+    clock.step();
+    rf.update(input);
+    expect(rf.lnb.state.isPowered).toBe(true);
+    expect(rf.tapCarriers()[TapPoint.RX_IF]).toEqual([]);
+    expect(rf.states.agc.inputPower).toBe(-120); // the detector floor
+    expect(rf.agc.status()).toBe('no-input');
+    expect(externalNoiseDbm(rf.pathState())).toBe(-Infinity);
+  });
+
   it('names the module on every condition', () => {
     const { clock, rf } = rig();
     rf.lnb.setPower(false);
