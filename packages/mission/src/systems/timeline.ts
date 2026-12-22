@@ -3,6 +3,7 @@ import type { CommandRecord, TimelineRow } from '../api';
 export const NO_RESPONSE_MS = 20000;
 
 export function commandText(r: Pick<CommandRecord, 'name' | 'args'>): string {
+  if (r.name === 'SET_POINTING') return `${r.name} ${['OFF', 'SUN', 'NADIR'][r.args.pointing] ?? r.args.pointing}`;
   const a = Object.entries(r.args).map(([k, v]) => `${k}=${v}`).join(' ');
   return a ? `${r.name} ${a}` : r.name;
 }
