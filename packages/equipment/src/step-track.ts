@@ -122,12 +122,17 @@ export class StepTrack {
     };
   }
 
+  /**
+   * @param host a state object of the host to work on, for a host that keeps the state in its own format (accessors
+   *   are fine). It is used as it is, and `state` is then ignored.
+   */
   constructor(
     private readonly ctx: EquipmentContext,
     state: Partial<StepTrackState> = {},
     memory?: StepTrackMemory,
+    host?: StepTrackState,
   ) {
-    this.state = { ...StepTrack.defaultState(), ...state };
+    this.state = host ?? { ...StepTrack.defaultState(), ...state };
     this.memory = memory ? structuredClone(memory) : StepTrack.defaultMemory();
   }
 

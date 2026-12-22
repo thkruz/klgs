@@ -212,25 +212,19 @@ describe('snapshot', () => {
 });
 
 describe('host hooks', () => {
-  it('works on a state object the host owns and on a step-track loop of the host', () => {
+  it('works on state objects the host owns', () => {
     const owned = Pedestal.defaultState();
-    const calls: string[] = [];
-    const stepTrack = {
-      state: { isEnabled: false, azOffsetDeg: 0, elOffsetDeg: 0, beaconCnDb: null as number | null },
-      start: () => calls.push('start'),
-      stop: () => calls.push('stop'),
-      clearOffsets: () => calls.push('clear'),
-      readBeacon: (cn: number | null) => cn,
-      update: () => null,
-    };
+    const stepState = { isEnabled: false, azOffsetDeg: 0.2, elOffsetDeg: -0.1, beaconCnDb: 7 };
     const { ctx } = rig();
-    const pedestal = new Pedestal(ctx, {}, { state: { azimuthDeg: 40 } }, { state: owned, stepTrack });
+    const pedestal = new Pedestal(ctx, {}, { state: { azimuthDeg: 40 } }, { state: owned, stepTrackState: stepState });
     expect(pedestal.state).toBe(owned);
     expect(owned.targetAzimuthDeg).toBe(40);
+    expect(pedestal.stepTrack.state).toBe(stepState);
+    expect(stepState).toEqual({ isEnabled: false, azOffsetDeg: 0.2, elOffsetDeg: -0.1, beaconCnDb: 7 });
     pedestal.setTrackingMode('program-track');
     pedestal.setStepTrack(true);
-    expect(calls).toEqual(['stop', 'start']);
-    expect(pedestal.snapshot().stepTrack.state).toEqual(stepTrack.state);
+    expect(stepState.isEnabled).toBe(true);
+    expect(pedestal.snapshot().stepTrack.state).toEqual(stepState);
   });
 
   it('reports arrival and lock changes inside the step, and runs due timers on request', () => {

@@ -154,19 +154,14 @@ export interface PedestalInput {
   onTrackLockChange?(): void;
 }
 
-/** What the pedestal needs of a step-track loop. A host that runs its own loop passes one in. */
-export type PedestalStepTrack = Pick<StepTrack, 'state' | 'start' | 'stop' | 'clearOffsets' | 'readBeacon' | 'update'> & {
-  restore?(saved: { state: Partial<StepTrackState>; memory?: StepTrackMemory }): void;
-  snapshot?(): { state: StepTrackState; memory?: StepTrackMemory };
-};
-
-export interface PedestalHost<S extends PedestalStepTrack = StepTrack> {
+export interface PedestalHost {
   /**
    * The state object to work on, for a host that keeps the state in its own format (accessors are fine). The loaded
    * state is written into it.
    */
   state?: PedestalState;
-  stepTrack?: S;
+  /** The same for the step track's state. The host's values are kept; a loaded step-track state is not written into it. */
+  stepTrackState?: StepTrackState;
 }
 
 export interface PedestalOutput {
@@ -201,9 +196,9 @@ export interface PedestalSaved {
   stepTrack?: { state?: Partial<StepTrackState>; memory?: StepTrackMemory };
 }
 
-export class Pedestal<S extends PedestalStepTrack = StepTrack> {
+export class Pedestal {
   readonly state: PedestalState;
-  readonly stepTrack: S;
+  readonly stepTrack: StepTrack;
   private memory: PedestalMemory;
 
   static defaultState(): PedestalState {
@@ -238,22 +233,22 @@ export class Pedestal<S extends PedestalStepTrack = StepTrack> {
     private readonly ctx: EquipmentContext,
     private readonly config: PedestalConfig = {},
     saved: PedestalSaved = {},
-    host: PedestalHost<S> = {},
+    host: PedestalHost = {},
   ) {
     const loaded = Pedestal.loadState(saved);
     this.state = host.state ? Object.assign(host.state, loaded) : loaded;
     this.memory = this.loadMemory(saved);
-    this.stepTrack = host.stepTrack ?? (new StepTrack(ctx, saved.stepTrack?.state, saved.stepTrack?.memory) as PedestalStepTrack as S);
+    this.stepTrack = new StepTrack(ctx, saved.stepTrack?.state, saved.stepTrack?.memory, host.stepTrackState);
   }
 
   restore(saved: PedestalSaved): void {
     replaceState(this.state, Pedestal.loadState(saved));
     this.memory = this.loadMemory(saved);
-    this.stepTrack.restore?.({ state: saved.stepTrack?.state ?? {}, memory: saved.stepTrack?.memory });
+    this.stepTrack.restore({ state: saved.stepTrack?.state ?? {}, memory: saved.stepTrack?.memory });
   }
 
   snapshot(): PedestalSnapshot {
-    const stepTrack = this.stepTrack.snapshot?.() ?? { state: this.stepTrack.state };
+    const stepTrack = this.stepTrack.snapshot();
     return structuredClone({ state: { ...this.state }, memory: this.memory, stepTrack: { ...stepTrack, state: { ...stepTrack.state } } });
   }
 
