@@ -122,13 +122,13 @@ describe('refusing a command', () => {
 describe('resend', () => {
   it('sends the same id again with a new sequence count and adds no record', () => {
     const { h, c } = rig(); const rec = c.issue('operator', PING)!; h.t = 9000;
-    expect(c.resend('operator', rec.commandId)).toBe(rec);
+    expect(c.resend('operator', rec.commandId)).toEqual({ record: rec, refused: null });
     expect(h.sent.map((s) => s.cmd)).toEqual([{ op: 1, seq: 0, utcMs: 1000, commandId: 50 }, { op: 1, seq: 1, utcMs: 1000, commandId: 50 }]);
     expect(rec.sends).toBe(2); expect(c.records).toHaveLength(1);
   });
   it('a refusal is an event only: the record keeps its stage', () => {
     const { h, c } = rig(); const rec = c.issue('operator', { type: 'command', name: 'SET_MODE', mode: 1 })!;
-    c.resend('operator', rec.commandId, 'EPS');
+    expect(c.resend('operator', rec.commandId, 'EPS')).toEqual({ record: rec, refused: 'not at EPS' });
     expect(h.events.at(-1)).toEqual(['command_refused', { name: 'SET_MODE', reason: 'not at EPS', resend: true }]);
     h.link.inContact = false; c.resend('operator', rec.commandId);
     expect(h.events.at(-1)![1].reason).toMatch(/^no contact/u); expect(rec).toMatchObject({ stage: 'sent', sends: 1 });

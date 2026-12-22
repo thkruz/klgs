@@ -15,7 +15,7 @@ import type {
 } from '@klgs/mission/api';
 import { GoBoard, POSITIONS } from '@klgs/mission/positions';
 import { CommandIds, Commanding } from '@klgs/mission/commanding';
-import type { CommandingSnapshot, CommandLink, CommandOptions, LinkMode } from '@klgs/mission/commanding';
+import type { CommandingSnapshot, CommandLink, CommandOptions, LinkMode, Resend } from '@klgs/mission/commanding';
 import { INSTRUCTOR_OPS, KLSAT_COMMANDS, verificationReport } from '@klgs/mission-klsat/commands';
 import { TokenStore } from './pairing';
 import { ImageCache } from '@klgs/payload/imageCache';
@@ -776,7 +776,7 @@ export class Ground implements ReplayHost {
     return rec;
   }
 
-  resend(role: Role, commandId: number, position: ConsolePosition = 'FLIGHT', target?: TargetId): CommandRecord | null {
+  resend(role: Role, commandId: number, position: ConsolePosition = 'FLIGHT', target?: TargetId): Resend | null {
     const id = target ?? this.selected;
     return id ? this.commanding[id].resend(role, commandId, position) : null;
   }
@@ -934,7 +934,11 @@ export class Ground implements ReplayHost {
       case 'command': {
         if (m.name === 'SET_GPS' && role !== 'instructor') return 'instructor only';
         const r = this.command(role, m, { position, target: eff }); return r?.stage === 'refused' ? `${r.name} refused: ${r.reason}` : null; }
-      case 'resend': this.resend(role, m.commandId, position, eff); return null;
+      case 'resend': {
+        const r = this.resend(role, m.commandId, position, eff);
+        if (!r?.refused) return null;
+        // the reason names the command, and the operator must not learn about the instructor's
+        return r.record.channel === 'instructor' && role !== 'instructor' ? 'instructor only' : `${r.record.name} refused: ${r.refused}`; }
       case 'proc': return this.handleProcedure(role, position, m, eff);
       case 'contact_hold': return eff === 'replay' ? 'replay: commands are disabled, the console shows a recording' : this.handleHold(role, position, m);
       case 'override': case 'clear_override': case 'fault': {

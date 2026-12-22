@@ -112,6 +112,13 @@ describe('mission flow with a scripted sim target', () => {
     sim.beacon();
     await waitFor(async () => (await state()).view!.mode === 'NOMINAL', 'NOMINAL beacon');
   });
+  it('tells the console why a resend was refused, and the operator nothing about instructor commands', async () => {
+    const rec = cmdOf(await state(), 'SET_MODE')!;
+    expect(srv.ground.handleMessage('operator', { type: 'resend', commandId: rec.commandId }, 'PAYLOAD')).toMatch(/^SET_MODE refused: \S/u);
+    const fault = srv.ground.command('instructor', { type: 'fault', fault: 1, active: false })!;
+    expect(srv.ground.handleMessage('operator', { type: 'resend', commandId: fault.commandId })).toBe('instructor only');
+    expect(srv.ground.handleMessage('instructor', { type: 'resend', commandId: fault.commandId })).toBeNull();
+  });
   it('has no mission elapsed time before a schedule exists, and builds the command timeline for every console', async () => {
     sim.met = -1; sim.beacon();
     const s0 = await waitFor(async () => { const x = await state(); return x.view!.metKind === 'none' ? x : false; }, 'no mission clock without a schedule');

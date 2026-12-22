@@ -70,6 +70,9 @@ export interface VerificationReport { commandId: number; stage: string; reason: 
 
 export interface CommandingSnapshot<C extends CommandHeader> { records: CommandRecord[]; sent: C[]; seq: number }
 
+/** What became of a resend: the logged command, and why it was not sent again (null when it went out). */
+export interface Resend { record: CommandRecord; refused: string | null }
+
 /** Records kept per target; the oldest goes first. */
 export const COMMAND_LOG_SIZE = 200;
 
@@ -146,14 +149,14 @@ export class Commanding<C extends CommandHeader> {
   }
 
   /** Send a logged command again: same id and content, new sequence count. Null when there is nothing to send again. */
-  resend(role: Role, commandId: number, position: ConsolePosition = 'FLIGHT'): CommandRecord | null {
+  resend(role: Role, commandId: number, position: ConsolePosition = 'FLIGHT'): Resend | null {
     const rec = this.find(commandId);
     const cmd = this.sent.get(commandId);
     if (!rec || !cmd) return null;
     const refuse = this.set.resendAuthority(rec, role, position) ?? this.refusal(rec.opcode, role);
-    if (refuse) { this.host.event('command_refused', { name: rec.name, reason: refuse, resend: true }); return rec; }
+    if (refuse) { this.host.event('command_refused', { name: rec.name, reason: refuse, resend: true }); return { record: rec, refused: refuse }; }
     this.transmit({ ...cmd, seq: this.nextSeq() }, rec);
-    return rec;
+    return { record: rec, refused: null };
   }
 
   /** Put a verification in the log. A command this ground did not issue gets a record of its own. The host logs the event. */
