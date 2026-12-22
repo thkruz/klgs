@@ -33,6 +33,14 @@ export class SeededStream implements RandomStream {
     for (let i = 0; i < 12; i++) this.next();
   }
 
+  save(): RandomStreamMemory {
+    return { a: this.a, b: this.b, c: this.c, d: this.d, spare: this.spare };
+  }
+
+  restore(memory: RandomStreamMemory): void {
+    ({ a: this.a, b: this.b, c: this.c, d: this.d, spare: this.spare } = memory);
+  }
+
   next(): number {
     const t = (((this.a + this.b) | 0) + this.d) | 0;
     this.d = (this.d + 1) | 0;
@@ -62,12 +70,38 @@ export class SeededStream implements RandomStream {
   }
 }
 
+export interface RandomStreamMemory {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  spare: number | null;
+}
+
+/** The named streams of one session. Call it with a name; save and restore it to continue the same draws. */
+export interface RandomStreams {
+  (name: string): SeededStream;
+  /** Position of every stream drawn from so far. */
+  snapshot(): Record<string, RandomStreamMemory>;
+  /** Goes back to the saved positions. A stream not in them starts over. */
+  restore(memory: Record<string, RandomStreamMemory>): void;
+}
+
 /** Named streams from one session seed. A new consumer does not shift the draws of another. */
-export function randomStreams(seed: number): (name: string) => RandomStream {
-  const streams = new Map<string, RandomStream>();
-  return (name) => {
-    let stream = streams.get(name);
-    if (!stream) streams.set(name, (stream = new SeededStream(fnv1a(`${seed >>> 0}:${name}`))));
-    return stream;
+export function randomStreams(seed: number): RandomStreams {
+  const streams = new Map<string, SeededStream>();
+  const create = (name: string) => new SeededStream(fnv1a(`${seed >>> 0}:${name}`));
+  const stream = (name: string): SeededStream => {
+    let found = streams.get(name);
+    if (!found) streams.set(name, (found = create(name)));
+    return found;
   };
+  return Object.assign(stream, {
+    snapshot: () => Object.fromEntries([...streams].map(([name, s]) => [name, s.save()])),
+    restore: (memory: Record<string, RandomStreamMemory>) => {
+      // In place, because a holder may keep the stream object.
+      for (const [name, s] of streams) if (!(name in memory)) s.restore(create(name).save());
+      for (const [name, saved] of Object.entries(memory)) stream(name).restore(saved);
+    },
+  });
 }
