@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cpSync, existsSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -98,6 +98,22 @@ describe('command and limit logs, listing, labels', () => {
     expect(lines[1]).toContain('sent,PING');
     expect(lines[2]).toContain('refused,CAPTURE');
     expect(lines[2]).toContain('no contact');
+  });
+
+  it('leaves the faults the instructor injected out of the command timeline', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'klsat-data-')); const sid = 'm-20260101-09';
+    try {
+      mkdirSync(join(d, sid));
+      const sent = (commandId: number, name: string, args: object, role: string) => ({ t: T0, kind: 'command_sent', target: 'sim', detail: { commandId, name, args, role, position: 'FLIGHT' } });
+      const done = (commandId: number) => ({ t: T0 + 1000, kind: 'verification', target: 'sim', detail: { commandId, stage: 'completed', reason: null } });
+      const events = [sent(1, 'SET_FAULT', { fault: 1, active: 1 }, 'instructor'), sent(2, 'PING', {}, 'operator'), done(1), done(2),
+        { t: T0, kind: 'command_refused', target: 'sim', detail: { name: 'SET_FAULT', reason: 'no contact' } }];
+      writeFileSync(join(d, sid, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+      let t = '';
+      expect(await writeCommandsCsv(d, sid, (c) => { t += c; })).toBe(2);
+      expect(t).not.toContain('SET_FAULT');
+      expect(t.trim().split('\n').slice(1).map((l) => l.split(',').slice(2, 6))).toEqual([['sent', 'PING', '{}', '2'], ['completed', 'PING', '', '2']]);
+    } finally { rmSync(d, { recursive: true, force: true }); }
   });
 
   it('exports the limit event log', async () => {
