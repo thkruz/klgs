@@ -1,26 +1,23 @@
 /**
- * Filter responses applied to carriers by overlap integral (Phase 19.6).
+ * Filter responses applied to carriers by overlap integral.
  *
- * A carrier's spectrum is a raised cosine (roll-off 0.2, the same shape the
- * analyzer draws and the modem's symbol rate assumes) of occupied bandwidth B.
- * The power a filter passes is ∫ S(f)·|H(f)|² df / ∫ S(f) df, so a notch that
- * removes an 8 MHz slice of a 36 MHz carrier costs the energy in that slice
- * (about 1 dB), not depth × overlap.
+ * A carrier's spectrum is a raised cosine (roll-off 0.2, the same shape a
+ * symbol rate assumes) of occupied bandwidth B. The power a filter passes is
+ * ∫ S(f)·|H(f)|² df / ∫ S(f) df, so a notch that removes an 8 MHz slice of a
+ * 36 MHz carrier costs the energy in that slice (about 1 dB), not depth × overlap.
  *
  * The bandpass is rftk's Butterworth band-pass of order n (`butterworthBandpassPowerRatio`, the exact low-pass to
  * band-pass transform: centre f₀ is the geometric centre of the two -3 dB edges, W their separation).
  *
- * The notch is still the legacy copy of rftk 8fc56ef's `notchPowerRatio`: |H|² = 1 - (1 - 10^(-D/10)) · B(f), the
- * complement of a linear-frequency Butterworth band of order n. It has no rftk counterpart with the same
- * depth-D, order-n parameters; the candidates are compared in the filter migration report. SignalRange keeps the raised-cosine overlap integral
- * (96-point midpoint rule over the carrier, DEV-RF-09 territory: a numerical
- * signal-model choice rftk does not port), the zero-bandwidth guards, and the
- * 200 dB skirt clamp in the filter module (DEV-FILT-01).
+ * The notch is `notch-response.ts`: |H|² = 1 - (1 - 10^(-D/10)) · B(f), the complement of a linear-frequency
+ * Butterworth band of order n. rftk has no model with the same depth-D, order-n parameters. The raised-cosine
+ * overlap integral (96-point midpoint rule over the carrier, a numerical signal-model choice) and the
+ * zero-bandwidth guards are here.
  */
 import { butterworthBandpassPowerRatio, powerRatioToDb, prepareButterworthBandpass } from 'rftk';
 import { notchPowerRatio, prepareNotch } from './notch-response';
 
-/** Carrier spectral roll-off (DVB-S2 0.2; the analyzer and the modem use the same) */
+/** Carrier spectral roll-off (DVB-S2 0.2; the analyzer and the modem must use the same) */
 export const CARRIER_ROLL_OFF = 0.2;
 /** Points across a carrier for the overlap integral */
 const INTEGRATION_POINTS = 96;

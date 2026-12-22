@@ -1,10 +1,9 @@
 /**
- * Legacy Butterworth band-pass and order-n notch power responses.
+ * Order-n Butterworth band-pass and notch power responses.
  *
- * Copied from rftk 8fc56ef (src/filters/butterworth.ts: butterworthBandpassPowerRatio, notchPowerRatio,
- * prepareButterworthBandpass, prepareNotch, plus the validation helpers they use). rftk is AGPL and shares this
- * project's owner. SignalRange keeps this module so its notch and band-pass behaviour stays exactly as it was while
- * the rftk pin moves; it is removed when the planned filter migration to rftk's current filter models is done.
+ * Copied from rftk (src/filters/butterworth.ts: butterworthBandpassPowerRatio, notchPowerRatio,
+ * prepareButterworthBandpass, prepareNotch, plus the validation helpers they use) and kept so that notch behavior
+ * stays fixed while rftk's filter models move on.
  *
  * Do not edit the arithmetic. Band-pass: |H|^2 = 1 / (1 + |x|^(2n)), x = (f - f0) / (W / 2), linear-frequency
  * narrow-band mapping. Notch: |H|^2 = 1 - (1 - 10^(-D/10)) * B(f).
