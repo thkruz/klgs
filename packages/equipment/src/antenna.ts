@@ -56,6 +56,11 @@ export interface AntennaNoiseInput {
   gasAttenuationDb: number;
   /** Rain attenuation along the pointing direction, dB. */
   rainAttenuationDb?: number;
+  /**
+   * Rain attenuation of the received carrier, dB, charged by the C/N loss readouts. Default: `rainAttenuationDb`. It
+   * differs when a host holds the noise model above a lowest elevation and the carrier does not.
+   */
+  carrierRainAttenuationDb?: number;
   /** Receiver noise temperature, K. Default: from the dish's LNA noise figure. */
   receiverK?: number;
   /** Noise from sources in the sidelobes, K at the LNA input. */
@@ -206,14 +211,14 @@ export class Antenna {
   weatherCnLossDb(input: AntennaNoiseInput): number {
     const clear = this.systemNoise(input, { weather: false, aggregate: true }).systemK;
     const wet = this.systemNoise(input, { sun: false }).systemK;
-    return (input.rainAttenuationDb ?? 0) + this.state.iceAccumulationDb + noiseRiseDb(clear, wet);
+    return (input.carrierRainAttenuationDb ?? input.rainAttenuationDb ?? 0) + this.state.iceAccumulationDb + noiseRiseDb(clear, wet);
   }
 
   /** C/N that the rain alone costs now, dB. */
   rainCnLossDb(input: AntennaNoiseInput): number {
     const clear = this.systemNoise(input, { weather: false, aggregate: true }).systemK;
     const wet = this.systemNoise(input, { sun: false, ice: false }).systemK;
-    return (input.rainAttenuationDb ?? 0) + noiseRiseDb(clear, wet);
+    return (input.carrierRainAttenuationDb ?? input.rainAttenuationDb ?? 0) + noiseRiseDb(clear, wet);
   }
 
   setCircularHandedness(handedness: dish.Handedness): void {

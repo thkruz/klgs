@@ -180,6 +180,17 @@ describe('Antenna noise', () => {
   });
 });
 
+describe('Antenna carrier rain attenuation', () => {
+  it('charges the carrier its own path attenuation and leaves the noise rise alone', () => {
+    const antenna = new Antenna(ctx(), S_BAND_LEO_3M7);
+    const rain = { ...noise, rainAttenuationDb: 2 };
+    const low = { ...rain, carrierRainAttenuationDb: 2.5 };
+    expect(antenna.rainCnLossDb(low) - antenna.rainCnLossDb(rain)).toBeCloseTo(0.5, 9);
+    expect(antenna.weatherCnLossDb(low) - antenna.weatherCnLossDb(rain)).toBeCloseTo(0.5, 9);
+    expect(antenna.systemNoise(low).systemK).toBe(antenna.systemNoise(rain).systemK);
+  });
+});
+
 describe('Antenna conditions and snapshot', () => {
   it('reports ice, sun, skew and out-of-band carriers as codes, at their thresholds', () => {
     const antenna = new Antenna(ctx(), linear, { iceAccumulationDb: 0, skyNoiseRiseDb: 0.5 });
