@@ -2,24 +2,23 @@
  * Helper API for writing procedures, validation, and condition evaluation. A procedure is plain data: the runner walks the
  * steps, so it can highlight, pause and report each one.
  */
-import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
 import type { ArgValue, CompareOp, Condition, OnFail, Procedure, Step, StepCommand } from './types';
 
 type Opts = { label?: string; onFail?: OnFail };
 
-/** Fixed telemetry fields besides the Systems mnemonics. Enum fields list the values the dictionary allows. */
-const E = (dictionary as any).enums as Record<string, Record<string, string>>;
-const enumValues = (g: string) => Object.values(E[g]);
-export const FIELD_ENUMS: Record<string, string[]> = {
-  mode: enumValues('mode'),
-  linkMode: enumValues('linkMode'),
-  contact: [...enumValues('contact'), 'NO SIGNAL'],
-  sun: enumValues('sun'),
-  captureState: enumValues('captureState'),
-};
+/** Fixed telemetry fields besides the Systems mnemonics. The mission's enum table says which values an enum field can have. */
+export const ENUM_FIELDS = ['mode', 'linkMode', 'contact', 'sun', 'captureState'] as const;
+/** Enum name, then number as text, then the name of the value. The `enums` block of a mission's dictionary has this form. */
+export type EnumTable = Record<(typeof ENUM_FIELDS)[number], Record<string, string>>;
+function fieldValues(enums: EnumTable, field: string): string[] | null {
+  const f = ENUM_FIELDS.find((x) => x === field);
+  if (!f) return null;
+  // the ground itself reports NO SIGNAL when no frame arrives
+  return f === 'contact' ? [...Object.values(enums.contact), 'NO SIGNAL'] : Object.values(enums[f]);
+}
 export const BOOL_FIELDS = ['connected', 'stale', 'canCommand'];
 export const NUM_FIELDS = ['imageCount', 'lastImageId', 'recorderDepth'];
-export const FIELD_NAMES = [...Object.keys(FIELD_ENUMS), ...BOOL_FIELDS, ...NUM_FIELDS];
+export const FIELD_NAMES = [...ENUM_FIELDS, ...BOOL_FIELDS, ...NUM_FIELDS];
 
 export const COMMAND_NAMES = ['PING', 'CAPTURE', 'LIST_IMAGES', 'SET_MODE', 'GET_IMAGE', 'SET_GPS', 'SET_POINTING'];
 
@@ -59,6 +58,8 @@ export interface ValidateContext {
   mnemonics: Set<string>;
   /** Fields the runner can read besides mnemonics (default FIELD_NAMES). */
   fields?: string[];
+  /** Values of the enum fields, from the mission's dictionary. Without it a value that a field never has is not found. */
+  enums?: EnumTable;
 }
 
 function validateCondition(where: string, c: any, ctx: ValidateContext, errors: string[]) {
@@ -76,7 +77,8 @@ function validateCondition(where: string, c: any, ctx: ValidateContext, errors: 
   if (['<', '>', '<=', '>='].includes(c.op) && (!numeric || typeof c.value !== 'number')) { errors.push(`${where}: operator ${c.op} needs a numeric reference and a number (${c.ref} ${c.op} ${String(c.value)})`); return; }
   if (numeric && typeof c.value !== 'number') errors.push(`${where}: ${c.ref} is numeric, value ${JSON.stringify(c.value)} is not a number`);
   if (BOOL_FIELDS.includes(c.ref) && typeof c.value !== 'boolean') errors.push(`${where}: ${c.ref} is true/false, value ${JSON.stringify(c.value)} is not`);
-  if (FIELD_ENUMS[c.ref] && !FIELD_ENUMS[c.ref].includes(c.value as string)) errors.push(`${where}: ${c.ref} is never ${JSON.stringify(c.value)} (allowed: ${FIELD_ENUMS[c.ref].join(', ')})`);
+  const allowed = ctx.enums ? fieldValues(ctx.enums, c.ref) : null;
+  if (allowed && !allowed.includes(c.value as string)) errors.push(`${where}: ${c.ref} is never ${JSON.stringify(c.value)} (allowed: ${allowed.join(', ')})`);
 }
 
 function validateArg(where: string, name: string, v: ArgValue | undefined, ctx: ValidateContext, errors: string[]) {

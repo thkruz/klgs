@@ -3,17 +3,23 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { basename, join } from 'node:path';
 import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
 import {
-  CodecError, OPCODE, OPCODE_NAMES, SequenceCounter, crc32, decode, encode, fromHex, seqDelta, toHex,
+  CodecError, OPCODE, OPCODE_NAMES, crc32, decode, fromHex, toHex,
 } from '@klgs/mission-klsat/codec';
-import type { Attitude, Command, Gps, Housekeeping, ImageChunk, ImageListEntry, Packet, Verification } from '@klgs/mission-klsat/codec';
+import type { Command, Gps, Housekeeping, ImageChunk, ImageListEntry, Packet, Verification } from '@klgs/mission-klsat/codec';
 import { buildDemoSchedule, timerFixtureSchedule, DEFAULT_STATION } from '@klgs/passes';
 import type { Schedule, ScheduleMeta } from '@klgs/passes';
 import type {
-  Band, ChannelFull, ChannelView, ClientMessage, CommandRecord, HistoryFull, HistoryPoint, ImageInfo, ImageListStatus, InstructorView, Role,
+  Band, ChannelFull, ChannelView, ClientMessage, CommandRecord, HistoryPoint, ImageInfo, ImageListStatus, InstructorView, Role,
   DeviceView, GpsView, Snapshot, TargetId, View, ConsolePosition, PositionId, GoStatus,
-  Autonomy, CraftThermal, CraftIdentity, SensorSource, SensorSources,
+  CraftIdentity,
 } from '@klgs/mission/api';
-import { GoBoard, POSITIONS, authKey, authKeyOfRecord, authorityRefusal } from './positions';
+import { GoBoard, POSITIONS } from '@klgs/mission/positions';
+import { CommandIds, Commanding } from '@klgs/mission/commanding';
+import type { CommandingSnapshot, CommandLink, CommandOptions, LinkMode, Resend } from '@klgs/mission/commanding';
+import { INSTRUCTOR_OPS, KLSAT_COMMANDS, verificationReport } from '@klgs/mission-klsat/commands';
+import { TargetTelemetry } from '@klgs/mission/telemetry';
+import { KLSAT_TELEMETRY, autonomyOf, enumName as name, sensorSources, thermalOf } from '@klgs/mission-klsat/telemetry';
+import type { TelemetryKind } from '@klgs/mission-klsat/telemetry';
 import { TokenStore } from './pairing';
 import { ImageCache } from '@klgs/payload/imageCache';
 import { AttitudeResolver } from './attitudeResolver';
@@ -39,7 +45,6 @@ import type { ReplayHost } from './replay';
 import { SysMonitor, buildEventLog } from '@klgs/mission/systems/limits';
 import { loadDeviceProfiles, mergeLimits, parseOverride, resolveDevice, deviceFromHello } from '@klgs/mission/systems/devices';
 import type { DeviceProfile, ResolvedDevice } from '@klgs/mission/systems/devices';
-import { fileURLToPath } from 'node:url';
 import { AckStore } from '@klgs/mission/systems/ack';
 import { buildTimeline, commandText } from '@klgs/mission/systems/timeline';
 import { PacketStore } from './packetStore';
@@ -50,10 +55,9 @@ import { listReportSummaries, reportPath } from '@klgs/mission/procedures/report
 import { SESSION_ID } from './sessionData';
 import { PROCEDURES } from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/procedures/index';
 import { FIELD_NAMES } from '@klgs/mission/procedures/define';
+import { PROCEDURE_ENUMS } from '@klgs/mission-klsat/procedures';
 
 const dict = dictionary as any;
-const E = dict.enums as Record<string, Record<string, string>>;
-const name = (group: string, v: number) => E[group][String(v)] ?? `?${v}`;
 const hex32 = (v: number) => v.toString(16).padStart(8, '0');
 const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
 const byTarget = <T>(create: (id: TargetId) => T): Record<TargetId, T> => ({
@@ -97,24 +101,15 @@ interface TargetState {
   /** the craft announced it went to sleep (cleared by its next hello), and until when its radio is off */
   sleeping: boolean;
   radioOffUntilMs: number | null;
-  lastHk: Housekeeping | null; lastHkAt: number;
-  lastFrameAt: number;
-  lastAtt: Attitude | null; lastAttAt: number;
-  lastGps: Gps | null; lastGpsAt: number; positions: PositionSample[];
-  sensorSources: SensorSources | null;
-  autonomy: Autonomy | null;
-  thermal: CraftThermal | null;
+  /** Last values and their ages, link mode, contact and recorded frames (see mission/telemetry.ts). */
+  tm: TargetTelemetry<Packet, TelemetryKind, 'housekeeping'>;
+  positions: PositionSample[];
   faults: Set<number>;
   /** modeled radio path; null when every frame simply arrives */
   radio: RadioLink | null;
-  gaps: { startMs: number; endMs: number | null }[]; playback: Housekeeping[]; playbackReceivedAt: number | null; freshAfter: number;
-  history: HistoryFull[];
-  commands: CommandRecord[];
-  sentBytes: Map<number, Command>;
+  gaps: { startMs: number; endMs: number | null }[];
   assemblies: Map<number, Assembly>;
   imageList: Map<number, ImageListEntry>;
-  lastSeq: Map<number, number>; seqGaps: number;
-  seq: SequenceCounter;
   scheduleSent: { sentAtMs: number; ackAtMs: number | null; missionId: string; schedule: Schedule } | null;
   clockAnchor: { realMs: number; missionS: number } | null;
   overrides: Map<number, { value: number; expiresAtMs: number }>;
@@ -122,14 +117,11 @@ interface TargetState {
   autoListKey: string | null; autoListAtMs: number;
 }
 
-const newTarget = (id: TargetId): TargetState => ({
-  id, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, lastHk: null, lastHkAt: 0, lastFrameAt: 0, lastAtt: null, lastAttAt: 0, lastGps: null, positions: [], lastGpsAt: 0, sensorSources: null, autonomy: null, gaps: [], playback: [],
-  playbackReceivedAt: null, freshAfter: 0, history: [], commands: [], sentBytes: new Map(), assemblies: new Map(),
-  imageList: new Map(), lastSeq: new Map(), seqGaps: 0, seq: new SequenceCounter(), scheduleSent: null, clockAnchor: null,
-  overrides: new Map(), thermal: null, faults: new Set(), radio: null, autoListKey: null, autoListAtMs: 0,
+const newTarget = (id: TargetId, tm: TargetState['tm']): TargetState => ({
+  id, tm, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, positions: [], gaps: [],
+  assemblies: new Map(), imageList: new Map(), scheduleSent: null, clockAnchor: null,
+  overrides: new Map(), faults: new Set(), radio: null, autoListKey: null, autoListAtMs: 0,
 });
-
-const INSTRUCTOR_OPS: ReadonlySet<number> = new Set([OPCODE.SET_OVERRIDE, OPCODE.CLEAR_OVERRIDE, OPCODE.SET_GPS, OPCODE.SET_FAULT]);
 
 /** Where the ground reads the number behind one Systems row. */
 type NumSrc = { kind: 'channel'; id: string } | { kind: 'series'; ids: string[]; norm: boolean } | { kind: 'frameAgeS' };
@@ -165,7 +157,7 @@ export class Ground implements ReplayHost {
   readonly now: () => number;
   readonly sessionsDir: string;
   autoSend = false;
-  private t: Record<TargetId, TargetState> = byTarget(newTarget);
+  private t: Record<TargetId, TargetState> = byTarget((id) => newTarget(id, this.telemetryFor(id)));
   /** Latest packet and counters per APID, served to the Packets tab. */
   readonly packetStore = new PacketStore();
   /** Verified retrieved images and the last image list, per target; on disk, so they outlive sessions and restarts. */
@@ -181,16 +173,18 @@ export class Ground implements ReplayHost {
     if (s.radio?.passes('up') ?? true) s.link.send(json);
     this.ifaces.tx(id, json.length, false);
   }));
+  /** Command log, refusal rules and sending, per target (see mission/commanding.ts). */
+  private commanding: Record<TargetId, Commanding<Command>> = byTarget((id) => this.commandingFor(id));
   private selected: TargetId | null = null;
   private frameStaleMs: number;
-  private nextCommandId: number;
+  private commandIds: CommandIds;
   private events: InstructorView['events'] = [];
   private packets: InstructorView['packets'] = [];
   private schedule!: Schedule;
   private scheduleMeta!: ScheduleMeta;
   private scheduleSource = '';
   private pending: { schedule: Schedule; meta: ScheduleMeta } | null = null;
-  private linkModeConfigured: 'MISSION' | 'ENGINEERING' = 'MISSION';
+  private linkModeConfigured: LinkMode = 'MISSION';
   private lastExport: string | null = null;
   private notices: string[] = [];
   /** Time series of every numeric channel of this session, built from received packets (see history.ts). */
@@ -203,8 +197,6 @@ export class Ground implements ReplayHost {
   private device: Record<TargetId, ResolvedDevice> = byTarget(() => resolveDevice(this.deviceProfiles, null));
   private sysDefs: Record<TargetId, SysRowDef[]> = byTarget(id => this.defsFor(id));
   private sysMon: Record<TargetId, SysMonitor> = byTarget(id => new SysMonitor(this.sysDefs[id]));
-  /** Latest live (not playback) value of every history channel, by receive time at the ground. */
-  private lastNum: Record<TargetId, Map<string, { v: number; at: number }>> = byTarget(() => new Map());
   /** Whole-link quiet state last logged: null until the first frame arrived. */
   private acks: Record<TargetId, AckStore> = byTarget(() => new AckStore());
   private sysQuiet: Record<TargetId, boolean | null> = byTarget(() => null);
@@ -219,7 +211,6 @@ export class Ground implements ReplayHost {
   readonly proc: ProcedureRunner;
   /** Replay: points collected while a burst of packets is fed (one append notification at the end). */
   private bulk: Appended[] | null = null;
-  private replayLive = false;
   /** Consoles that view the replay target. Every other console keeps its live target; the global selected target is not touched by a replay. */
   private replayViewers = new Set<object>();
   readonly replay: Replay;
@@ -242,8 +233,7 @@ export class Ground implements ReplayHost {
     if (opts.station) opts.station.onFrame = (id, hex) => this.downlink(id, hex);
     this.attResolver = new AttitudeResolver(opts.sessionsDir, this.missionId, this.history, join(cacheRoot, 'session-att-ranges.json'));
     for (const t of TARGETS) void this.resolveAttitudes(t);
-    // Command ids must stay unique across restarts: the flight keeps the last 256 ids.
-    this.nextCommandId = (Math.floor((this.now() - Date.UTC(2026, 0, 1)) / 1000) * 16) >>> 0;
+    this.commandIds = new CommandIds(this.now());
     if (this.resumePlan) this.restoreRun(this.resumePlan);
     else {
       const s = this.initialSchedule();
@@ -280,6 +270,10 @@ export class Ground implements ReplayHost {
       this.t[id].clockAnchor = { realMs: rec.sentAtMs, missionS: 0 };
     }
     for (const id of ['sim', 'phone'] as const) { const h = r.hold?.[id]; if (h) this.t[id].hold = { armedS: h.armedS ?? null, untilMs: h.untilMs ?? null, procedure: !!h.procedure }; }
+    if (r.commands) {
+      for (const id of TARGETS) { const saved = r.commands.targets[id]; if (saved) this.commanding[id] = this.commandingFor(id, saved); }
+      this.commandIds.skipTo(r.commands.nextId);
+    }
     // the event log the consoles show: the last 500 events of the session
     this.events = readEventsSync(join(this.missionDir, 'events.jsonl')).filter((e) => e.target !== 'replay').slice(-500) as InstructorView['events'];
   }
@@ -290,6 +284,8 @@ export class Ground implements ReplayHost {
     this.event('history_restored', undefined, { packets: n });
     return n;
   }
+  /** The server stops: keep what arrived since the last save, such as verifications. */
+  close() { this.saveRun(); }
   private saveRun() {
     const sent: RunFile['sent'] = {};
     for (const id of ['sim', 'phone'] as const) { const x = this.t[id].scheduleSent; if (x) sent[id] = { ...x }; }
@@ -301,6 +297,7 @@ export class Ground implements ReplayHost {
         version: 1, missionId: this.missionId, startedAtMs: prev?.startedAtMs ?? this.startedAtMs, updatedAtMs: this.now(), scheduleSource: this.scheduleSource,
         scheduleFile: process.env.KLSAT_SCHEDULE_FILE ?? prev?.scheduleFile ?? null, linkMode: this.linkModeConfigured,
         schedule: this.schedule, scheduleMeta: this.scheduleMeta, sent, hold,
+        commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
   }
@@ -476,7 +473,7 @@ export class Ground implements ReplayHost {
     const state = this.proc.view(id).run?.state;
     return state === 'running' || state === 'paused' || state === 'waiting-operator';
   }
-  private craftAwake(s: TargetState): boolean { return !!s.link && !!s.hello && !s.sleeping && s.lastHk?.mode === 2; }
+  private craftAwake(s: TargetState): boolean { return !!s.link && !!s.hello && !s.sleeping && s.tm.last('housekeeping')?.mode === 2; }
   private applyHold(s: TargetState, r: HoldResult) {
     const changed = r.state.armedS !== s.hold.armedS || r.state.untilMs !== s.hold.untilMs || r.state.procedure !== s.hold.procedure;
     s.hold = r.state;
@@ -535,68 +532,40 @@ export class Ground implements ReplayHost {
 
   /** Answers to instructor commands: those act on the simulator and do not use the radio. */
   private offLink(s: TargetState, p: Packet): boolean {
-    return p.kind === 'verification' && INSTRUCTOR_OPS.has(s.commands.find((c) => c.commandId === p.commandId)?.opcode ?? -1);
+    return p.kind === 'verification' && INSTRUCTOR_OPS.has(this.commanding[s.id].find(p.commandId)?.opcode ?? -1);
   }
 
   private ingestPacket(id: TargetId, bytes: Uint8Array, p: Packet) {
     const s = this.t[id];
     this.logPacket('rx', id, bytes, summarize(p));
-    const apid = p.kind === 'housekeeping' ? 1 : p.kind === 'sensors' ? 2 : p.kind === 'gps' ? 10 : p.kind === 'craftStatus' ? 11 : p.kind === 'attitude' ? 3 : p.kind === 'imageChunk' ? 8 : p.kind === 'verification' ? 9 : 5;
+    const apid = KLSAT_TELEMETRY.stream(p);
     this.ifaces.packet(id, apid, bytes.length);
-    const prev = s.lastSeq.get(apid);
-    if (prev !== undefined && seqDelta(prev, p.seq) > 1 && seqDelta(prev, p.seq) < 8000) s.seqGaps++;
-    s.lastSeq.set(apid, p.seq);
     this.packetStore.record(id, apid, bytes, p, this.now());
     const now = this.now();
     const added = this.history.ingest(id, p, now);
     if (p.kind === 'attitude' && p.playback) this.scheduleAttRetry(id);
-    for (const a of added) if (!a.pb) this.lastNum[id].set(a.id, { v: a.v, at: now });
     if (added.length) {
       if (this.bulk) this.bulk.push(...added);
       else for (const fn of this.appendListeners) { try { fn(id, added); } catch { /* a bad subscriber must not stop telemetry */ } }
     }
+    const bootCount = s.tm.last('housekeeping')?.bootCount;
+    s.tm.receive(p, now, added);
     switch (p.kind) {
-      case 'housekeeping': this.onHousekeeping(s, p, now); break;
-      case 'gps': if (!p.playback) { notePosition(s, p); s.lastGps = p; s.lastGpsAt = now; s.lastFrameAt = now; } break;
-      case 'sensors': case 'craftStatus':
-        if (p.kind === 'sensors' && !p.playback) s.sensorSources = sensorSources(p.fieldSources);
-        if (p.kind === 'craftStatus' && !p.playback) {
-          const next = autonomyOf(p.control, p.pointing);
-          if (next?.modeReason === 'LOW_BATTERY' && s.autonomy?.modeReason !== 'LOW_BATTERY') this.event('low_battery_safe', s.id);
-          s.autonomy = next;
-          s.thermal = p.thermal ? { faces: p.thermal.tempC.slice(0, 6), inside: p.thermal.tempC[6], heaterOn: p.thermal.heaterOn } : null;
-        }
-        if (!p.playback && (id === 'bench' || id === 'hackrf')) s.lastFrameAt = now;
-        break;
-      case 'attitude': if (!p.playback) { s.lastAtt = p; s.lastAttAt = now; s.lastFrameAt = now; } break;
+      case 'housekeeping': if (!p.playback) this.onHousekeeping(s, p, bootCount, now); break;
+      case 'gps': if (!p.playback) notePosition(s, p); break;
+      case 'sensors': case 'craftStatus': case 'attitude': break;
       case 'imageChunk': this.onChunk(s, p); break;
-      case 'verification': this.onVerification(s, p, now); break;
+      case 'verification': this.onVerification(s, p); break;
       default: this.event('unexpected_packet', id, p.kind);
     }
   }
 
-  private onHousekeeping(s: TargetState, p: Housekeeping, now: number) {
-    const soc = p.channels[0];
-    if (p.playback) {
-      s.playback.push(p); s.playback.sort((a, b) => a.utcMs - b.utcMs);
-      if (s.playback.length > 700) s.playback.shift();
-      if (s.playbackReceivedAt === null || now - s.playbackReceivedAt > 5000) this.event('playback_start', s.id, { utcMs: p.utcMs });
-      s.playbackReceivedAt = now; s.freshAfter = 0;
-    } else {
-      const lastMode = s.lastHk?.mode; const lastContact = s.lastHk?.contact;
-      if (lastMode !== undefined && lastMode !== p.mode) this.event('mode_changed', s.id, { mode: name('mode', p.mode) });
-      if (lastContact !== undefined && lastContact !== p.contact) this.event('contact_changed', s.id, { contact: name('contact', p.contact) });
-      // The hardware model starts whole again with the flight program.
-      if (s.lastHk && s.lastHk.bootCount !== p.bootCount) s.faults.clear();
-      if (s.lastHk === null) this.event('first_frame', s.id, { mode: name('mode', p.mode) });
-      s.lastHk = p; s.lastHkAt = now; s.lastFrameAt = now;
-      s.clockAnchor = { realMs: now, missionS: p.missionElapsedS };
-      if (s.playbackReceivedAt !== null) s.freshAfter++;
-      this.autoRefreshList(s, now);
-    }
-    s.history.push({ t: p.utcMs, physical: soc.physical, simulated: soc.simulated, effective: soc.effective, playback: p.playback });
-    s.history.sort((a, b) => a.t - b.t);
-    if (s.history.length > 900) s.history.splice(0, s.history.length - 900);
+  /** What a live housekeeping frame changes outside the telemetry itself; [bootCount] is that of the frame before it. */
+  private onHousekeeping(s: TargetState, p: Housekeeping, bootCount: number | undefined, now: number) {
+    // The hardware model starts whole again with the flight program.
+    if (bootCount !== undefined && bootCount !== p.bootCount) s.faults.clear();
+    s.clockAnchor = { realMs: now, missionS: p.missionElapsedS };
+    this.autoRefreshList(s, now);
   }
 
   /**
@@ -604,7 +573,7 @@ export class Ground implements ReplayHost {
    * Housekeeping that has not arrived yet cannot disagree; a missing list counts as out of date.
    */
   private listOutOfDate(s: TargetState): boolean {
-    const hk = s.lastHk; if (!hk) return false;
+    const hk = s.tm.last('housekeeping'); if (!hk) return false;
     const cache = this.imageCaches[s.id];
     if (cache.listedAtMs() === null) return true;
     const list = cache.list();
@@ -618,18 +587,18 @@ export class Ground implements ReplayHost {
   private autoRefreshList(s: TargetState, now: number) {
     if (s.id === 'replay') return; // a recording takes no commands
     if (!this.listOutOfDate(s)) { s.autoListKey = null; return; }
-    const hk = s.lastHk!;
+    const hk = s.tm.last('housekeeping')!;
     const key = `${hk.imageCount}/${hk.lastImageId}`;
     if (s.autoListKey === key) return;
     if (now - s.autoListAtMs < (this.opts.autoListMinMs ?? 10_000)) return;
-    if (this.refusal(s, OPCODE.LIST_IMAGES, 'operator') !== null) return;
+    if (this.commanding[s.id].refusal(OPCODE.LIST_IMAGES, 'operator') !== null) return;
     s.autoListKey = key; s.autoListAtMs = now;
     this.command('operator', { type: 'command', name: 'LIST_IMAGES' }, { auto: true, target: s.id });
   }
   /** State of the stored list for the console: 'current', or why it is not and what the ground is doing about it. */
   private listStatus(s: TargetState): ImageListStatus {
-    if (!s.lastHk || !this.listOutOfDate(s)) return 'current';
-    if (this.refusal(s, OPCODE.LIST_IMAGES, 'operator') !== null) return 'waiting for contact';
+    if (!this.listOutOfDate(s)) return 'current';
+    if (this.commanding[s.id].refusal(OPCODE.LIST_IMAGES, 'operator') !== null) return 'waiting for contact';
     return 'refreshing';
   }
 
@@ -672,21 +641,10 @@ export class Ground implements ReplayHost {
     this.event(a.status === 'ok' ? 'image_ok' : 'image_bad', s.id, { imageId, detail: a.detail, crc32: hex32(a.crc) });
   }
 
-  private onVerification(s: TargetState, v: Verification, now: number) {
-    let rec = s.commands.find((r) => r.commandId === v.commandId);
-    if (!rec) {
-      rec = { commandId: v.commandId, name: '(not issued by this ground)', opcode: 0, args: {}, channel: 'operator', target: s.id, issuedAtMs: now, stage: 'sent', reason: null, duplicate: false, sends: 0, payloadText: null, updatedAtMs: now, sentBy: 'operator', sentAt: 'FLIGHT', stages: [{ stage: 'sent', t: now }] };
-      s.commands.push(rec);
-    }
-    rec.stage = name('stage', v.stage).toLowerCase();
-    rec.reason = v.reason ? name('reason', v.reason) : null;
-    rec.updatedAtMs = now;
-    rec.stages.push({ stage: rec.stage, t: now, reason: rec.reason });
-    if (v.reason === 5) rec.duplicate = true;
+  private onVerification(s: TargetState, v: Verification) {
+    const rec = this.commanding[s.id].verify(verificationReport(v));
     if (rec.opcode === OPCODE.SET_FAULT && rec.stage === 'completed' && !rec.duplicate) { if (rec.args.active) s.faults.add(rec.args.fault); else s.faults.delete(rec.args.fault); }
-    if (v.payload.type === 'capture') rec.payloadText = `image ${v.payload.imageId}`;
     if (v.payload.type === 'getImage') {
-      rec.payloadText = `image ${v.payload.imageId}, ${v.payload.chunkCount} chunks`;
       const a = s.assemblies.get(v.payload.imageId);
       if (a && a.status === 'receiving') { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
       if (!a) s.assemblies.set(v.payload.imageId, { chunkCount: v.payload.chunkCount, totalLength: 0, crc: 0, chunks: new Map(), status: 'incomplete', computed: null, detail: 'no chunks received', lastChunkAt: 0 });
@@ -695,30 +653,44 @@ export class Ground implements ReplayHost {
       for (const e of v.payload.images) s.imageList.set(e.imageId, e);
       this.imageCaches[s.id].setList(v.payload.images, this.now());
       void this.resolveAttitudes(s.id);
-      rec.payloadText = v.payload.images.length ? v.payload.images.map((e) => `#${e.imageId} (${e.length} B, CRC-32 ${hex32(e.crc32)}, captured ${new Date(e.capturedUtcMs).toISOString().slice(11, 19)}Z)`).join('; ') : 'no images';
     }
     this.event('verification', s.id, { commandId: v.commandId, stage: rec.stage, reason: rec.reason });
   }
 
   // ---------- commands ----------
-  /** Link mode as the flight reports it; the configured one until the first frame arrives. */
-  private linkModeOf(s: TargetState): 'MISSION' | 'ENGINEERING' {
-    if (s.lastHk) return s.lastHk.linkMode === 0 ? 'ENGINEERING' : 'MISSION';
-    return this.linkModeConfigured;
+  private commandLink(id: TargetId): CommandLink {
+    const s = this.t[id];
+    const disabled = id === 'bench' || id === 'hackrf' ? 'SignalBench is receive-only' : id === 'replay' ? 'replay: commands are disabled, the console shows a recording' : null;
+    return { disabled, connected: !!s.link && !!s.hello, linkMode: s.tm.linkMode(), inContact: s.tm.contact().yes };
   }
-  private contactOf(s: TargetState): { text: string; fresh: boolean; yes: boolean } {
-    const age = this.now() - s.lastHkAt;
-    if (!s.lastHk || age > this.frameStaleMs) return { text: 'NO SIGNAL', fresh: false, yes: false };
-    return { text: name('contact', s.lastHk.contact), fresh: true, yes: s.lastHk.contact === 1 };
+  private telemetryFor(id: TargetId): TargetState['tm'] {
+    return new TargetTelemetry(KLSAT_TELEMETRY, {
+      now: () => this.now(), staleAfterMs: () => this.frameStaleMs, configuredLinkMode: () => this.linkModeConfigured,
+      event: (kind, detail) => this.event(kind, id, detail), everyKindIsFrame: id === 'bench' || id === 'hackrf',
+    });
   }
-  private refusal(s: TargetState, opcode: number, role: Role): string | null {
-    if (s.id === 'bench' || s.id === 'hackrf') return 'SignalBench is receive-only';
-    if (s.id === 'replay') return 'replay: commands are disabled, the console shows a recording';
-    if (!s.link || !s.hello) return 'target not connected';
-    const instructorOp = INSTRUCTOR_OPS.has(opcode);
-    if (instructorOp && role !== 'instructor') return 'instructor command';
-    if (!instructorOp && this.linkModeOf(s) === 'MISSION' && !this.contactOf(s).yes) return 'no contact (ground refused, MISSION link mode)';
-    return null;
+  private commandingFor(id: TargetId, saved?: CommandingSnapshot<Command>): Commanding<Command> {
+    return new Commanding(id, KLSAT_COMMANDS, {
+      now: () => this.now(), nextId: () => this.commandIds.next(), link: () => this.commandLink(id),
+      prepare: (cmd, rec) => { if (cmd.opcode === OPCODE.GET_IMAGE) this.askForMissing(this.t[id], cmd, rec); },
+      send: (bytes, cmd) => {
+        const s = this.t[id];
+        if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link!.send(bytes);
+        this.ifaces.tx(id, bytes.length, true);
+        this.logPacket('tx', id, bytes, summarize(cmd));
+      },
+      // a sent command is saved at once: after a crash it could not be resent or matched to its verification
+      event: (kind, detail) => { this.event(kind, id, detail); if (kind === 'command_sent') this.saveRun(); },
+    }, saved);
+  }
+  /** GET_IMAGE asks only for the chunks that are missing when part of the image is here and the craft can send a part. */
+  private askForMissing(s: TargetState, cmd: Command, rec: CommandRecord) {
+    const imageId = rec.args.imageId; const a = s.assemblies.get(imageId);
+    const ranges = a && (a.status === 'incomplete' || a.status === 'receiving') && s.hello?.capabilities?.imageRanges === true ? missingRanges(a.chunks, a.chunkCount) : null;
+    if (a && ranges) {
+      cmd.imageRanges = ranges; rec.args.chunks = ranges.reduce((n, r) => n + r[1], 0);
+      a.status = 'receiving'; a.detail = ''; a.lastChunkAt = cmd.utcMs;
+    } else s.assemblies.delete(imageId);
   }
 
   // ---------- console positions ----------
@@ -750,102 +722,21 @@ export class Ground implements ReplayHost {
     return null;
   }
 
-  command(role: Role, m: ClientMessage, opts?: { auto?: boolean; target?: TargetId; position?: ConsolePosition; procedure?: { id: string; step: number; runId: string } }): CommandRecord | null {
-    const id = opts?.target ?? this.selected;
+  command(role: Role, m: ClientMessage, opts: CommandOptions & { target?: TargetId } = {}): CommandRecord | null {
+    const id = opts.target ?? this.selected;
     if (!id) { this.notices.push('no target selected'); return null; }
-    const s = this.t[id];
-    let opcode: number; const args: Record<string, number> = {}; let packet: Partial<Command> = {};
-    let bad: string | null = null; let authBad: string | null = null;
-    if (m.type === 'command') {
-      opcode = OPCODE[m.name];
-      if (opcode === undefined) return null;
-      const ak = authKey(m);
-      if (ak && !opts?.auto) authBad = authorityRefusal(role, opts?.position ?? 'FLIGHT', ak);
-      // A hazardous command (SAFE, POWER_SAVE, GPS receiver off) is accepted only when the console says the typed confirmation was given.
-      const hazardous = (m.name === 'SET_MODE' && (m.mode === 0 || m.mode === 2)) || (m.name === 'SET_GPS' && m.gpsReceiver === false);
-      if (hazardous && m.confirmed !== true && !opts?.auto) bad = 'hazardous command needs the typed confirmation';
-      if (m.name === 'SET_MODE') {
-        const iv = m.engineeringIntervalS;
-        if (m.mode !== 0 && m.mode !== 1 && m.mode !== 2) bad = 'bad arguments';
-        if (iv !== undefined && (m.mode !== 2 || !Number.isInteger(iv) || iv < 0 || iv > 65535)) bad = 'bad arguments';
-        args.mode = m.mode ?? -1; packet = { mode: m.mode };
-        if (iv !== undefined) { args.engineeringIntervalS = iv; packet.engineeringIntervalS = iv; }
-      }
-      if (m.name === 'SET_GPS') {
-        if (typeof m.gpsReceiver !== 'boolean' || typeof m.gpsReal !== 'boolean') bad = 'bad arguments';
-        args.gpsReceiver = m.gpsReceiver ? 1 : 0; args.gpsReal = m.gpsReal ? 1 : 0;
-        packet = { gpsReceiver: !!m.gpsReceiver, gpsReal: !!m.gpsReal };
-      }
-      if (m.name === 'SET_POINTING') {
-        if (m.pointing !== 0 && m.pointing !== 1 && m.pointing !== 2) bad = 'bad arguments';
-        args.pointing = m.pointing ?? -1; packet = { pointing: m.pointing };
-      }
-      if (m.name === 'GET_IMAGE') { const i = m.imageId ?? -1; if (!Number.isInteger(i) || i < 1 || i > 65535) bad = 'bad arguments'; args.imageId = i; packet = { imageId: i }; }
-    } else if (m.type === 'override') {
-      opcode = OPCODE.SET_OVERRIDE;
-      if (!Number.isInteger(m.channel) || m.channel < 0 || m.channel >= dictionary.channels.length || !Number.isFinite(m.value) || !Number.isInteger(m.durationS) || m.durationS < 1 || m.durationS > 600) bad = 'bad arguments';
-      args.channel = m.channel; args.value = m.value; args.durationS = m.durationS;
-      packet = { channel: m.channel, value: m.value, durationS: m.durationS };
-    } else if (m.type === 'clear_override') {
-      opcode = OPCODE.CLEAR_OVERRIDE;
-      if (!Number.isInteger(m.channel) || m.channel < 0 || m.channel >= dictionary.channels.length) bad = 'bad arguments';
-      args.channel = m.channel; packet = { channel: m.channel };
-    } else if (m.type === 'fault') {
-      opcode = OPCODE.SET_FAULT;
-      if (!(String(m.fault) in (dictionary.enums as any).fault) || typeof m.active !== 'boolean') bad = 'bad arguments';
-      args.fault = m.fault; args.active = m.active ? 1 : 0; packet = { fault: m.fault, active: m.active };
-    } else return null;
-    const nowMs = this.now();
-    const rec: CommandRecord = {
-      commandId: this.nextCommandId++ >>> 0, name: OPCODE_NAMES[opcode], opcode, args, channel: opcode === 6 || opcode === 7 || opcode === 8 || opcode === OPCODE.SET_FAULT ? 'instructor' : 'operator',
-      target: id, issuedAtMs: nowMs, stage: 'sent', reason: null, duplicate: false, sends: 0, payloadText: null, updatedAtMs: nowMs, auto: opts?.auto ? true : undefined,
-      sentBy: role, sentAt: opts?.position ?? 'FLIGHT', stages: [{ stage: 'sent', t: nowMs }], ...(opts?.procedure ? { procedure: opts.procedure } : {}),
-    };
-    const refuse = authBad ?? bad ?? this.refusal(s, opcode, role);
-    s.commands.push(rec);
-    if (s.commands.length > 200) s.commands.shift();
-    if (refuse) {
-      rec.stage = 'refused'; rec.reason = refuse; rec.stages.push({ stage: 'refused', t: this.now(), reason: refuse });
-      this.event('command_refused', id, { name: rec.name, reason: refuse, auto: rec.auto });
-      return rec;
+    const rec = this.commanding[id].issue(role, m, opts);
+    if (rec && rec.stage !== 'refused') {
+      const { channel, value, durationS } = rec.args;
+      if (rec.opcode === OPCODE.SET_OVERRIDE) this.t[id].overrides.set(channel, { value, expiresAtMs: rec.issuedAtMs + durationS * 1000 });
+      if (rec.opcode === OPCODE.CLEAR_OVERRIDE) this.t[id].overrides.delete(channel);
     }
-    const cmd: Command = { kind: 'command', seq: s.seq.next(5), utcMs: nowMs, commandId: rec.commandId, opcode, ...packet };
-    if (opcode === OPCODE.GET_IMAGE) {
-      const a = s.assemblies.get(args.imageId);
-      const ranges = a && (a.status === 'incomplete' || a.status === 'receiving') && s.hello?.capabilities?.imageRanges === true ? missingRanges(a.chunks, a.chunkCount) : null;
-      if (a && ranges) {
-        cmd.imageRanges = ranges; args.chunks = ranges.reduce((n, r) => n + r[1], 0);
-        a.status = 'receiving'; a.detail = ''; a.lastChunkAt = nowMs;
-      } else s.assemblies.delete(args.imageId);
-    }
-    s.sentBytes.set(rec.commandId, cmd);
-    this.transmit(s, cmd, rec);
-    if (opcode === OPCODE.SET_OVERRIDE) s.overrides.set(args.channel, { value: args.value, expiresAtMs: nowMs + args.durationS * 1000 });
-    if (opcode === OPCODE.CLEAR_OVERRIDE) s.overrides.delete(args.channel);
     return rec;
   }
 
-  resend(role: Role, commandId: number, position: ConsolePosition = 'FLIGHT', target?: TargetId): CommandRecord | null {
+  resend(role: Role, commandId: number, position: ConsolePosition = 'FLIGHT', target?: TargetId): Resend | null {
     const id = target ?? this.selected;
-    if (!id) return null;
-    const s = this.t[id];
-    const rec = s.commands.find((r) => r.commandId === commandId);
-    const cmd = s.sentBytes.get(commandId);
-    if (!rec || !cmd) return null;
-    const ak = authKeyOfRecord(rec.name, rec.args);
-    const refuse = (ak ? authorityRefusal(role, position, ak) : null) ?? this.refusal(s, rec.opcode, role);
-    if (refuse) { this.event('command_refused', id, { name: rec.name, reason: refuse, resend: true }); return rec; }
-    this.transmit(s, { ...cmd, seq: s.seq.next(5) }, rec);
-    return rec;
-  }
-
-  private transmit(s: TargetState, cmd: Command, rec: CommandRecord) {
-    const bytes = encode(cmd);
-    if (!s.radio || INSTRUCTOR_OPS.has(rec.opcode) || s.radio.passes('up')) s.link!.send(bytes);
-    this.ifaces.tx(s.id, bytes.length, true);
-    rec.sends++;
-    this.logPacket('tx', s.id, bytes, summarize(cmd));
-    this.event('command_sent', s.id, { commandId: rec.commandId, name: rec.name, args: rec.args, sends: rec.sends, auto: rec.auto, role: rec.sentBy, position: rec.sentAt });
+    return id ? this.commanding[id].resend(role, commandId, position) : null;
   }
 
   // ---------- schedule operations ----------
@@ -920,11 +811,11 @@ export class Ground implements ReplayHost {
       }
     }
     writeFileSync(join(dir, 'history.csv'), this.historyCsv());
-    writeFileSync(join(dir, 'commands.json'), JSON.stringify(Object.fromEntries(TARGETS.map((id) => [id, this.t[id].commands])), null, 1));
+    writeFileSync(join(dir, 'commands.json'), JSON.stringify(Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].records])), null, 1));
     writeFileSync(join(dir, 'summary.json'), JSON.stringify({
       missionId: this.missionId, exportedUtc: new Date(this.now()).toISOString(),
       targets: Object.fromEntries([...TARGETS, 'replay' as TargetId].map((id) => [id, {
-        hello: this.t[id].hello, sequenceGaps: this.t[id].seqGaps, playbackFrames: this.t[id].playback.length,
+        hello: this.t[id].hello, sequenceGaps: this.t[id].tm.sequenceGaps, playbackFrames: this.t[id].tm.recorded.length,
         images: [...this.t[id].assemblies].map(([imageId, a]) => ({ imageId, status: a.status, detail: a.detail, crc32: hex32(a.crc) })),
         scheduleAcked: this.t[id].scheduleSent?.ackAtMs != null,
       }])),
@@ -1001,7 +892,11 @@ export class Ground implements ReplayHost {
       case 'command': {
         if (m.name === 'SET_GPS' && role !== 'instructor') return 'instructor only';
         const r = this.command(role, m, { position, target: eff }); return r?.stage === 'refused' ? `${r.name} refused: ${r.reason}` : null; }
-      case 'resend': this.resend(role, m.commandId, position, eff); return null;
+      case 'resend': {
+        const r = this.resend(role, m.commandId, position, eff);
+        if (!r?.refused) return null;
+        // the reason names the command, and the operator must not learn about the instructor's
+        return r.record.channel === 'instructor' && role !== 'instructor' ? 'instructor only' : `${r.record.name} refused: ${r.refused}`; }
       case 'proc': return this.handleProcedure(role, position, m, eff);
       case 'contact_hold': return eff === 'replay' ? 'replay: commands are disabled, the console shows a recording' : this.handleHold(role, position, m);
       case 'override': case 'clear_override': case 'fault': {
@@ -1021,9 +916,9 @@ export class Ground implements ReplayHost {
   replayReset(hello: unknown | null) {
     rmSync(this.replayCacheRoot(), { recursive: true, force: true });
     this.imageCaches.replay = new ImageCache(this.replayCacheRoot(), 'replay');
-    this.t.replay = newTarget('replay');
+    this.t.replay = newTarget('replay', this.telemetryFor('replay')); this.commanding.replay = this.commandingFor('replay');
     this.t.replay.link = { send() { /* a recording takes no commands */ }, close() { /* nothing to close */ } };
-    this.lastNum.replay = new Map(); this.acks.replay = new AckStore(); this.sysQuiet.replay = null; this.boards.replay = new GoBoard(); this.polledAt.replay = null;
+    this.acks.replay = new AckStore(); this.sysQuiet.replay = null; this.boards.replay = new GoBoard(); this.polledAt.replay = null;
     this.history.clearTarget('replay');
     this.packetStore.clear('replay');
     // the device profile recorded with the session; else the profile of the phone now in force
@@ -1045,8 +940,7 @@ export class Ground implements ReplayHost {
 
   replayActive(active: boolean) {
     // The replay never changes the global selected target: only consoles that opened or chose it see it (replayViewers).
-    if (active) this.replayLive = true;
-    else { this.replayLive = false; this.replayViewers.clear(); }
+    if (!active) this.replayViewers.clear();
   }
 
   /** Console messages replay_*; returns an error text or null. The replay is shared, but only the console that opened it (or chose it with select) views it. */
@@ -1068,7 +962,7 @@ export class Ground implements ReplayHost {
   // ---------- snapshots ----------
   private estClockS(s: TargetState): { s: number | null; estimated: boolean } {
     if (!s.clockAnchor) return { s: null, estimated: true };
-    const fresh = this.now() - s.lastHkAt <= this.frameStaleMs;
+    const fresh = !s.tm.stale();
     if (!s.scheduleSent) {
       // No schedule was sent to this target. The craft's own mission clock only runs from the schedule, so it reports 0 in every
       // housekeeping packet; extrapolating that at the demo schedule's rate gave a 0..11 s sawtooth. Show a retained value as is.
@@ -1079,7 +973,7 @@ export class Ground implements ReplayHost {
   }
 
   private channelViews(s: TargetState, frameStale: boolean, frameAgeMs: number): ChannelFull[] {
-    const hk = s.lastHk;
+    const hk = s.tm.last('housekeeping');
     return (dict.channels as any[]).map((ch, i) => {
       const c = hk?.channels[i];
       const value = c && c.quality !== 2 ? c.effective : null;
@@ -1103,7 +997,7 @@ export class Ground implements ReplayHost {
   }
 
   private powerSaveOf(s: TargetState, clock: { s: number | null }, sched: Schedule): View['powerSave'] {
-    const active = s.lastHk?.mode === 2;
+    const hk = s.tm.last('housekeeping'); const active = hk?.mode === 2;
     const now = this.now();
     const radio = {
       hold: { armedS: s.hold.armedS, untilMs: s.hold.untilMs !== null && s.hold.untilMs > now ? s.hold.untilMs : null, procedure: s.hold.procedure },
@@ -1111,7 +1005,7 @@ export class Ground implements ReplayHost {
       radioControl: (this.device[s.id].profile.hardware.radioControl === 'app' ? 'app' : 'none') as 'app' | 'none',
     };
     const none = { active, asleep: false, nextContactInS: null, ...radio };
-    if (!active || !s.scheduleSent || clock.s === null || s.lastHk!.linkMode !== 1) return none;
+    if (!active || !s.scheduleSent || clock.s === null || hk.linkMode !== 1) return none;
     // A held craft stays linked past LOS; a released one sleeps while the schedule still shows contact.
     if (radio.hold.untilMs !== null && this.craftAwake(s)) return none;
     if (this.scheduledContact(sched, clock.s) && !s.sleeping) return none;
@@ -1121,8 +1015,8 @@ export class Ground implements ReplayHost {
   }
 
   private gpsView(s: TargetState, sched: Schedule, now: number): GpsView {
-    const g = s.lastGps;
-    const ageMs = g ? now - s.lastGpsAt : null;
+    const g = s.tm.last('gps');
+    const ageMs = s.tm.ageMs('gps', now);
     const fresh = g !== null && ageMs !== null && ageMs <= 3 * 5000 + this.frameStaleMs;
     const num = (v: number | null) => v;
     const track: [number, number][] = [];
@@ -1168,15 +1062,14 @@ export class Ground implements ReplayHost {
   /** Evaluate every numeric Systems row, log limit crossings and stale/recovered, and build View.sys. */
   private sysView(s: TargetState, channels: ChannelView[], frameStale: boolean, frameAgeMs: number | null, powerSave: View['powerSave'], clockS: number | null, sched: Schedule, now: number): View['sys'] {
     const id = s.id;
-    const silent = powerSave.asleep || (this.linkModeOf(s) === 'MISSION' && clockS !== null && !!s.scheduleSent && !this.scheduledContact(sched, clockS));
-    const num = this.lastNum[id];
+    const silent = powerSave.asleep || (s.tm.linkMode() === 'MISSION' && clockS !== null && !!s.scheduleSent && !this.scheduledContact(sched, clockS));
     const samples: Record<string, RowSample> = {};
     for (const d of this.sysDefs[id]) {
       const src = d.src;
       if (src.kind === 'channel') { const c = channels.find((x) => x.id === src.id); samples[d.mnemonic] = c ? { value: c.value, stale: c.stale } : { value: null, stale: false }; }
       else if (src.kind === 'frameAgeS') samples[d.mnemonic] = { value: frameAgeMs === null ? null : frameAgeMs / 1000, stale: silent };
       else {
-        const ls = src.ids.map((i) => num.get(i));
+        const ls = src.ids.map((i) => s.tm.value(i));
         if (ls.some((l) => !l)) samples[d.mnemonic] = { value: null, stale: false };
         else {
           const vals = ls.map((l) => l!.v);
@@ -1185,8 +1078,8 @@ export class Ground implements ReplayHost {
       }
     }
     // the whole link going quiet is one event, not one per row; a closed link that was expected (sleep, loss of signal) is not an alarm
-    const quiet = frameStale && s.lastHk !== null;
-    if (s.lastHk !== null) {
+    const seen = s.tm.last('housekeeping') !== null; const quiet = frameStale && seen;
+    if (seen) {
       const was = this.sysQuiet[id];
       if (was !== null && quiet !== was) {
         if (quiet && !silent) this.event('sys_event', id, { kind: 'STALE', level: 'stale', text: 'Telemetry frozen: no frame arriving' });
@@ -1195,7 +1088,7 @@ export class Ground implements ReplayHost {
       this.sysQuiet[id] = quiet;
     }
     for (const e of this.sysMon[id].update(now, samples, frameStale, silent)) this.event('sys_event', id, { kind: e.kind, level: e.level, tag: e.tag, text: e.text });
-    const log = buildEventLog(this.events, id, (cid) => { const r = s.commands.find((c) => c.commandId === cid); return r ? (r.auto || r.opcode === OPCODE.SET_FAULT ? null : r.name) : undefined; });
+    const log = buildEventLog(this.events, id, (cid) => { const r = this.commanding[id].find(cid); return r ? (r.auto || r.opcode === OPCODE.SET_FAULT ? null : r.name) : undefined; });
     const v = this.sysMon[id].view(now, log);
     return { ...v, master: this.acks[id].apply(v.master.items) };
   }
@@ -1208,13 +1101,13 @@ export class Ground implements ReplayHost {
   private buildView(id: TargetId): View {
     const s = this.t[id];
     const now = this.now();
-    const hk = s.lastHk;
-    const frameAgeMs = s.lastFrameAt ? now - s.lastFrameAt : null;
-    const hkAge = hk ? now - s.lastHkAt : 0;
-    const frameStale = !hk || hkAge > this.frameStaleMs;
+    const hk = s.tm.last('housekeeping');
+    const frameAgeMs = s.tm.frameAgeMs(now);
+    const hkAge = s.tm.ageMs('housekeeping', now) ?? 0;
+    const frameStale = s.tm.stale(now);
     const full = this.channelViews(s, frameStale, hkAge);
     const channels: ChannelView[] = full.map(({ id: cid, unit, group, part, value, band, quality, stale, ageMs }) => ({ id: cid, unit, group, part, value, band, quality, stale, ageMs }));
-    const contact = this.contactOf(s);
+    const contact = s.tm.contact();
     const clock = this.estClockS(s);
     const sched = s.scheduleSent?.schedule ?? this.schedule;
     let nextEvent: View['nextEvent'] = null;
@@ -1224,8 +1117,8 @@ export class Ground implements ReplayHost {
     }
     const powerSave = this.powerSaveOf(s, clock, sched);
     const gps = this.gpsView(s, sched, now);
-    const att = s.lastAtt;
-    const attAge = att ? now - s.lastAttAt : 0;
+    const att = s.tm.last('attitude'); const craftStatus = s.tm.last('craftStatus');
+    const attAge = s.tm.ageMs('attitude', now) ?? 0;
     const attStale = !att || attAge > this.frameStaleMs || att.quality !== 0;
     const pv = (cid: string) => {
       const c = channels.find((x) => x.id === cid)!;
@@ -1267,7 +1160,7 @@ export class Ground implements ReplayHost {
       const c = channels.find((x) => x.id === (d.src as { id: string }).id); const r = sys.rows[d.mnemonic];
       if (c && r) c.band = r.state === 'warning' ? 'red' : r.state === 'caution' ? 'yellow' : 'none';
     }
-    const history: HistoryPoint[] = s.history.map((h) => ({ t: h.t, v: h.effective, playback: h.playback }));
+    const history: HistoryPoint[] = s.tm.trend.map((h) => ({ t: h.t, v: h.effective, playback: h.playback }));
     // The message that ends a transfer can be lost like any other: silence ends it too.
     for (const a of s.assemblies.values()) if (a.status === 'receiving' && this.now() - a.lastChunkAt > IMAGE_SILENCE_MS) { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
     const images: ImageInfo[] = [...s.assemblies].map(([imageId, a]) => ({
@@ -1275,8 +1168,8 @@ export class Ground implements ReplayHost {
       computedCrc32Hex: a.computed === null ? null : hex32(a.computed), capturedUtcMs: s.imageList.get(imageId)?.capturedUtcMs ?? null,
       url: a.status === 'ok' ? `/api/image/${id}/${imageId}/${hex32(a.crc)}` : null, detail: a.detail,
     })).sort((a, b) => a.imageId - b.imageId);
-    const pb = s.playback;
-    const refuseReason = this.refusal(s, OPCODE.PING, 'operator');
+    const pb = s.tm.recorded;
+    const refuseReason = this.commanding[s.id].refusal(OPCODE.PING, 'operator');
     return {
       target: id, sourceLabel: id === 'bench' ? 'SIM RX' : id === 'hackrf' ? 'HACKRF' : id === 'sim' ? 'SIM' : id === 'replay' ? 'REPLAY' : 'PHONE', connected: this.connected(s), build: s.hello?.build ?? null,
       mode: hk ? name('mode', hk.mode) : null, linkMode: hk ? name('linkMode', hk.linkMode) : null,
@@ -1284,13 +1177,13 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
-      sensorSources: s.sensorSources, autonomy: s.autonomy, thermal: s.thermal, radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null,
+      sensorSources: sensorSources(s.tm.last('sensors')?.fieldSources), autonomy: autonomyOf(craftStatus?.control, craftStatus?.pointing), thermal: thermalOf(craftStatus?.thermal), radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null,
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
-      commands: s.commands.filter((c) => c.channel === 'operator').slice(-60).reverse(),
-      timeline: buildTimeline(s.commands.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
+      commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
+      timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
       images, imageCatalog: this.imageCaches[id].catalog(), imageListedAtMs: this.imageCaches[id].listedAtMs(), imageListStatus: this.listStatus(s), linkGaps: s.gaps.slice(-10),
       playback: {
-        count: pb.length, firstUtcMs: pb[0]?.utcMs ?? null, lastUtcMs: pb[pb.length - 1]?.utcMs ?? null, receivedAtMs: s.playbackReceivedAt, freshAfter: s.freshAfter,
+        count: pb.length, firstUtcMs: pb[0]?.utcMs ?? null, lastUtcMs: pb[pb.length - 1]?.utcMs ?? null, receivedAtMs: s.tm.recordedAtMs, freshAfter: s.tm.freshAfterRecorded,
         frames: pb.slice(-30).map((f) => ({ utcMs: f.utcMs, mode: name('mode', f.mode), soc: f.channels[0].effective, contact: name('contact', f.contact), sun: name('sun', f.sun) })),
         sunCounts: pb.reduce<Record<string, number>>((m, f) => { const k = name('sun', f.sun); m[k] = (m[k] ?? 0) + 1; return m; }, {}),
       },
@@ -1310,7 +1203,7 @@ export class Ground implements ReplayHost {
       selected: sel, replayViewing: viewing,
       targets: Object.fromEntries(TARGETS.map((id) => [id, {
         connected: this.connected(this.t[id]), build: this.t[id].hello?.build ?? null, craft: craftFromHello(this.t[id].hello),
-        frameAgeMs: this.t[id].lastFrameAt ? this.now() - this.t[id].lastFrameAt : null,
+        frameAgeMs: this.t[id].tm.frameAgeMs(),
       }])) as Snapshot['targets'],
       view: sel ? this.buildView(sel) : null,
       interfaces: this.interfacesView(),
@@ -1320,11 +1213,10 @@ export class Ground implements ReplayHost {
     if (role === 'instructor') {
       const id = sel;
       const s = id ? this.t[id] : null;
-      const hkAge = s?.lastHk ? this.now() - s.lastHkAt : 0;
       snap.instructor = {
-        channels: s ? this.channelViews(s, !s.lastHk || hkAge > this.frameStaleMs, hkAge).map((c) => ({ ...c, band: snap.view?.channels.find((x) => x.id === c.id)?.band ?? 'none' })) : [],
-        history: s ? s.history.slice(-600) : [],
-        commands: s ? s.commands.slice(-60).reverse() : [],
+        channels: s ? this.channelViews(s, s.tm.stale(), s.tm.ageMs('housekeeping') ?? 0).map((c) => ({ ...c, band: snap.view?.channels.find((x) => x.id === c.id)?.band ?? 'none' })) : [],
+        history: s ? s.tm.trend.slice(-600) : [],
+        commands: s ? this.commanding[s.id].records.slice(-60).reverse() : [],
         packets: this.packets.filter((p) => !id || p.target === id).slice(-120).reverse(),
         events: this.events.slice(-80).reverse(),
         faults: s ? [...s.faults].sort((a, b) => a - b) : [],
@@ -1361,17 +1253,17 @@ export class Ground implements ReplayHost {
     const r = new ProcedureRunner({
       now: () => this.now(),
       sendCommand: (role, position, target, msg, procedure) => this.command(role, msg, { position, target: target as TargetId, procedure }),
-      commandRecord: (target, id) => { const c = this.t[target as TargetId].commands.find((x) => x.commandId === id); return c ? { stage: c.stage, reason: c.reason, text: commandText(c), payloadText: c.payloadText } : null; },
+      commandRecord: (target, id) => { const c = this.commanding[target as TargetId].find(id); return c ? { stage: c.stage, reason: c.reason, text: commandText(c), payloadText: c.payloadText } : null; },
       telemetry: (target) => this.procTelemetry(target as TargetId),
       event: (kind, target, detail) => this.event(kind, target as TargetId, detail),
       reportDir: join(this.missionDir, 'procedures'),
-    }, PROCEDURES, { mnemonics: names, fields: FIELD_NAMES });
+    }, PROCEDURES, { mnemonics: names, fields: FIELD_NAMES, enums: PROCEDURE_ENUMS });
     r.startTimer();
     return r;
   }
   /** What a procedure step can read: the fields of the view (null while telemetry is stale) and every Systems row with its limit state. */
   private procTelemetry(id: TargetId): Telemetry {
-    const v = this.buildView(id); const hk = this.t[id].lastHk; const live = !v.stale && !!hk;
+    const v = this.buildView(id); const hk = this.t[id].tm.last('housekeeping'); const live = !v.stale && !!hk;
     const fields: Telemetry['fields'] = {
       connected: v.connected, stale: v.stale, canCommand: v.canCommand,
       mode: live ? v.mode : null, linkMode: live ? v.linkMode : null, contact: v.contact, sun: live ? v.sun : null,
@@ -1417,23 +1309,6 @@ export class Ground implements ReplayHost {
   getSelected() { return this.selected; }
 }
 
-/** The six source codes of a Sensors packet by name; null when the packet has none. */
-export function sensorSources(codes: number[] | undefined): SensorSources | null {
-  if (!codes) return null;
-  const at = (i: number): SensorSource => (codes[i] === 1 ? 'physical' : codes[i] === 2 ? 'simulated' : 'none');
-  return { light: at(0), pressure: at(1), proximity: at(2), accel: at(3), gyro: at(4), mag: at(5) };
-}
-
-/** The control and pointing blocks of a Craft status packet in words; null when the packet has no control block. */
-export function autonomyOf(c: { mode: number; modeReason: number; sunAngleDeg: number | null } | undefined, p?: { target: number; nadirAngleDeg: number | null }): Autonomy | null {
-  if (!c) return null;
-  return {
-    control: (['OFF', 'DETUMBLE', 'SUN_POINTING', 'WAIT_FOR_SUN', 'NADIR_POINTING', 'DRIFT'] as const)[c.mode] ?? 'UNKNOWN',
-    modeReason: (['START', 'COMMAND', 'LOW_BATTERY'] as const)[c.modeReason] ?? 'UNKNOWN', sunAngleDeg: c.sunAngleDeg,
-    pointing: p ? (['OFF', 'SUN', 'NADIR'] as const)[p.target] ?? 'UNKNOWN' : null, nadirAngleDeg: p?.nadirAngleDeg ?? null,
-  };
-}
-
 /** The spacecraft a hello names, or null for KLSAT-1, which sends none. */
 export function craftFromHello(hello: any): CraftIdentity | null {
   const c = hello?.craft;
@@ -1445,8 +1320,8 @@ export function craftFromHello(hello: any): CraftIdentity | null {
 /** Mission time at a packet's stamp; null between sending a schedule and the first housekeeping that follows it. */
 function missionMs(s: TargetState, packetUtcMs: number): number | null {
   const sent = s.scheduleSent;
-  if (sent && (sent.ackAtMs === null || s.lastHkAt < sent.ackAtMs)) return null;
-  return missionTimeMs(packetUtcMs, s.lastHk, sent?.schedule ?? null);
+  if (sent && (sent.ackAtMs === null || (s.tm.receivedAt('housekeeping') ?? 0) < sent.ackAtMs)) return null;
+  return missionTimeMs(packetUtcMs, s.tm.last('housekeeping'), sent?.schedule ?? null);
 }
 
 /** Keep the two latest reported positions, at mission time. */
@@ -1460,7 +1335,7 @@ function notePosition(s: TargetState, g: Gps) {
 function directionsOf(s: TargetState): GpsView['directions'] {
   const [last, before] = s.positions;
   if (!last || craftFromHello(s.hello)?.attitudeReference !== 'inertial') return null;
-  const at = s.lastAtt ? missionMs(s, s.lastAtt.utcMs) : last.utcMs;
+  const att = s.tm.last('attitude'); const at = att ? missionMs(s, att.utcMs) : last.utcMs;
   return at === null ? null : orbitDirections(last, before ?? null, at);
 }
 

@@ -1,11 +1,14 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Schedule, ScheduleMeta } from '@klgs/passes/schedule';
+import type { TargetId } from '@klgs/mission/api';
+import type { CommandingSnapshot } from '@klgs/mission/commanding';
+import type { Command } from '@klgs/mission-klsat/codec';
 
 /**
  * current-run.json in the sessions directory: what a restarted ground server needs to carry on in the same session.
  * It is rewritten (whole file, via a temporary file and a rename) at mission start, on every schedule send, on the
- * schedule ack and when the link mode changes. See ground/README.md "Resuming a run".
+ * schedule ack, when the link mode or a contact hold changes, when a command goes out and when the server stops. See ground/README.md "Resuming a run".
  */
 export const RUN_FILE = 'current-run.json';
 
@@ -29,6 +32,8 @@ export interface RunFile {
   sent: Partial<Record<SentTarget, SentRecord>>;
   /** contact handshake HOLD setting per target (hold.ts); absent in older run files */
   hold?: Partial<Record<SentTarget, import('./hold').HoldState>>;
+  /** the command log of each target and where the command ids go on; absent in older run files */
+  commands?: { nextId: number; targets: Partial<Record<TargetId, CommandingSnapshot<Command>>> };
   /** set when the run was rebuilt from an events.jsonl instead of a run file */
   adoptedFrom?: string;
 }

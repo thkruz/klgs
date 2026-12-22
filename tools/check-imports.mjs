@@ -23,10 +23,7 @@ const FORBIDDEN = /klgs-console|signalbench|signal-?range|klsat-android|^electro
 const HEADLESS = ['packages/equipment', 'packages/rf-environment', 'packages/station', 'packages/mission', 'packages/passes', 'packages/space-link', 'packages/payload', 'missions/klsat'];
 const TRANSPORT = /^ws(\/|$)/;
 const UI = /^(react|react-dom|three|vite)(\/|$)/;
-const KNOWN = new Set([
-  // Procedure validation reads the KLSAT enum table. The table should be passed in by the mission package.
-  'packages/mission/src/procedures/define.ts -> @klgs/mission-klsat',
-]);
+const KNOWN = new Set([]);
 
 function* files(dir) {
   for (const e of readdirSync(dir)) {
@@ -66,4 +63,4 @@ for (const dir of dirs) {
 }
 for (const k of KNOWN) if (!seen.has(k)) errors.push(`${k}: fixed, so remove it from KNOWN`);
 if (errors.length) { console.error(errors.join('\n')); process.exit(1); }
-console.log(`imports ok (${dirs.length} packages, ${KNOWN.size} known exception)`);
+console.log(`imports ok (${dirs.length} packages, ${KNOWN.size} known exceptions)`);

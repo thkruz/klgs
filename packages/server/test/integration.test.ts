@@ -112,6 +112,13 @@ describe('mission flow with a scripted sim target', () => {
     sim.beacon();
     await waitFor(async () => (await state()).view!.mode === 'NOMINAL', 'NOMINAL beacon');
   });
+  it('tells the console why a resend was refused, and the operator nothing about instructor commands', async () => {
+    const rec = cmdOf(await state(), 'SET_MODE')!;
+    expect(srv.ground.handleMessage('operator', { type: 'resend', commandId: rec.commandId }, 'PAYLOAD')).toMatch(/^SET_MODE refused: \S/u);
+    const fault = srv.ground.command('instructor', { type: 'fault', fault: 1, active: false })!;
+    expect(srv.ground.handleMessage('operator', { type: 'resend', commandId: fault.commandId })).toBe('instructor only');
+    expect(srv.ground.handleMessage('instructor', { type: 'resend', commandId: fault.commandId })).toBeNull();
+  });
   it('has no mission elapsed time before a schedule exists, and builds the command timeline for every console', async () => {
     sim.met = -1; sim.beacon();
     const s0 = await waitFor(async () => { const x = await state(); return x.view!.metKind === 'none' ? x : false; }, 'no mission clock without a schedule');
@@ -307,6 +314,7 @@ describe('mission flow with a scripted sim target', () => {
   });
   it('sends the pointing command for an operator and refuses a target that does not exist', async () => {
     const o = op(); await o.opened;
+    sim.beacon(); await sleep(60); // contact is refused once the last frame is too old
     o.send({ type: 'command', name: 'SET_POINTING', pointing: 2 }); o.send({ type: 'command', name: 'SET_POINTING', pointing: 7 as 2 });
     const recs = () => state().then((x) => x.view!.commands.filter((c) => c.name === 'SET_POINTING'));
     await waitFor(async () => (await recs()).some((c) => c.stage === 'completed'), 'pointing completed');
