@@ -24,7 +24,7 @@ it('repeats the recorded loop through levelling, interference, fades, rails, byp
   steps.forEach(([, carriersDbm, noiseMw, isInputPowered, isRepositioning, bypass], i) => {
     runMs = (i + 1) * trace.stepMs;
     agc.state.isBypassed = bypass;
-    const carriers = carriersDbm.map((power) => ({ power, origin: SignalOrigin.IF_FILTER }) as unknown as IfCarrier);
+    const carriers = carriersDbm.map((power) => ({ power }) as unknown as IfCarrier);
     agc.update({ carriers, noiseMw, isInputPowered, isRepositioning });
     const sample = expected.get(i);
     if (!sample) return;
