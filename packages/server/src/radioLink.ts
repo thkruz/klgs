@@ -1,9 +1,10 @@
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
-import { DEFAULT_GROUND_RADIO, advance, frameChance, geometry, linkState, parseCraftState, seededRandom } from '@klgs/space-link';
+import { DEFAULT_GROUND_RADIO, advance, frameChance, geometry, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, GroundRadio, LinkGeometry, LinkState, Pointing } from '@klgs/space-link';
 import type { LinkTruthView, RadioView, ReceiveChainView } from '@klgs/mission/api';
 import type { ReceiveChain } from './receiveChain';
+import { StationLink } from './stationLink';
 
 /** Below this margin the receiver has no signal to report at all. */
 const DETECT_DB = -3;
@@ -14,18 +15,21 @@ interface Now { craft: CraftState; geometry: LinkGeometry; dish: Pointing; link:
 
 /**
  * The modeled radio path of one simulated craft: it decides per frame whether it arrives. The craft's true state comes from
- * the simulator; the dish points where the ground's own prediction puts the craft, so a wrong prediction costs signal.
+ * the simulator; the dish tracks where the ground's own prediction puts the craft, so a wrong prediction costs signal.
  */
 export class RadioLink {
   private truth: { state: CraftState; at: number } | null = null;
   private cached: { at: number; now: Now | null } | null = null;
   private model: { key: string; orbit: OrbitModel } | null = null;
   private random: () => number;
+  private readonly station: StationLink;
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
   /** `ground` is asked at every budget, so equipment models can change it while the link runs. */
   constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number,
-    private ground: () => GroundRadio = () => DEFAULT_GROUND_RADIO, private chain?: ReceiveChain) { this.random = seededRandom(seed); }
+    private ground: () => GroundRadio = () => DEFAULT_GROUND_RADIO, private chain?: ReceiveChain) {
+    this.random = seededRandom(seed); this.station = new StationLink(seed);
+  }
 
   /** A new connection: the craft sends its state again right after the hello. */
   connected(craft: CraftRadio) { this.craft = craft; this.truth = null; this.cached = null; }
@@ -46,9 +50,9 @@ export class RadioLink {
       const key = JSON.stringify(meta.station);
       if (this.model?.key !== key) this.model = { key, orbit: new OrbitModel(KLSAT_TLE, meta.station) };
       const craft = advance(this.truth.state, ((at - this.truth.at) / 1000) * this.truth.state.rate);
-      const look = this.model.orbit.look(craft.utcMs); const dish = { azDeg: look.azDeg, elDeg: look.elDeg };
+      const { orbit } = this.model; const dish = this.station.track(craft.utcMs, (utcMs) => orbit.look(utcMs));
       const g = geometry(craft, meta.station);
-      now = { craft, geometry: g, dish, link: linkState(this.craft, this.ground(), g, dish) };
+      now = { craft, geometry: g, dish, link: this.station.budget(this.craft, this.ground(), g) };
     }
     this.cached = { at, now };
     // After the budget, so the link has used the chain's last completed step.

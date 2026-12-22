@@ -30,6 +30,13 @@ export interface LinkState {
 /** Beamwidth of a dish = 70 wavelengths over its diameter, in degrees: the usual rule, and the one rftk has a source for. */
 const BEAMWIDTH_K_DEG = 70;
 
+/** One direction from the carrier power at the receiver's reference point and the noise temperature there. */
+export function directionBudget(carrierDbw: number, systemTemperatureK: number, channel: { bitRateBps: number; requiredEbN0Db: number }): Direction {
+  const cn0DbHz = carrierToNoiseDensityDbHz({ carrierDbw, systemTemperatureK });
+  const eb = ebN0Db({ cn0DbHz, bitRateBps: channel.bitRateBps });
+  return { carrierDbw, cn0DbHz, ebN0Db: eb, marginDb: eb - channel.requiredEbN0Db };
+}
+
 /** Link budget in both directions for one moment. The receivers are assumed to follow the Doppler shift. */
 export function linkState(craft: CraftRadio, ground: GroundRadio, g: LinkGeometry, dish: Pointing): LinkState {
   const antenna = craft.antennas
@@ -44,9 +51,7 @@ export function linkState(craft: CraftRadio, ground: GroundRadio, g: LinkGeometr
   };
   const budget = (sentDbw: number, gainsDb: number, systemTemperatureK: number, ch: { frequencyHz: number; bitRateBps: number; requiredEbN0Db: number }): Direction => {
     const carrierDbw = sentDbw + gainsDb - freeSpacePathLossDb({ distanceM: g.rangeKm * 1000, frequencyHz: ch.frequencyHz }) - ground.pathExtraLossDb - craft.lineLossDb;
-    const cn0DbHz = carrierToNoiseDensityDbHz({ carrierDbw, systemTemperatureK });
-    const eb = ebN0Db({ cn0DbHz, bitRateBps: ch.bitRateBps });
-    return { carrierDbw, cn0DbHz, ebN0Db: eb, marginDb: eb - ch.requiredEbN0Db };
+    return directionBudget(carrierDbw, systemTemperatureK, ch);
   };
   const { receive, transmit } = ground;
   return {

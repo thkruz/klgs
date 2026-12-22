@@ -21,6 +21,7 @@
     "@klgs/mission-klsat": "*",
     "@klgs/passes": "*",
     "@klgs/payload": "*",
+    "@klgs/rf-environment": "*",
     "@klgs/space-link": "*",
     "@klgs/station": "*",
     "ootk": "8.4.0",
