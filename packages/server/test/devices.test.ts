@@ -1,4 +1,4 @@
-import { craftFromHello, sensorSources } from '../src/ground';
+import { autonomyOf, craftFromHello, sensorSources } from '../src/ground';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -93,5 +93,13 @@ describe('KLSAT-2 block descriptions', () => {
     const read = (f: string) => JSON.parse(readFileSync(new URL(`../../../missions/klsat/profiles/spacecraft/${f}`, import.meta.url), 'utf8'));
     const ids = read('klsat-1/systems.json').blocks.map((b: { id: string }) => b.id);
     for (const id of Object.keys(read('klsat-2/descriptions.json').blocks)) expect(ids).toContain(id);
+  });
+});
+
+describe('onboard control', () => {
+  it('is named from the packet codes, and absent when the craft sends none', () => {
+    expect(autonomyOf(undefined)).toBeNull();
+    expect(autonomyOf({ mode: 3, modeReason: 2, sunAngleDeg: null })).toEqual({ control: 'WAIT_FOR_SUN', modeReason: 'LOW_BATTERY', sunAngleDeg: null });
+    expect(autonomyOf({ mode: 9, modeReason: 9, sunAngleDeg: 1 })).toEqual({ control: 'UNKNOWN', modeReason: 'UNKNOWN', sunAngleDeg: 1 });
   });
 });

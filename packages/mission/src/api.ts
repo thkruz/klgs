@@ -186,7 +186,18 @@ export interface CraftIdentity {
 export type SensorSource = 'physical' | 'simulated' | 'none';
 export type SensorSources = Record<'light' | 'pressure' | 'proximity' | 'accel' | 'gyro' | 'mag', SensorSource>;
 
+/** What the craft does by itself, from its newest live Craft status packet. */
+export interface Autonomy {
+  control: 'OFF' | 'DETUMBLE' | 'SUN_POINTING' | 'WAIT_FOR_SUN' | 'UNKNOWN';
+  /** Why the operating mode last changed. */
+  modeReason: 'START' | 'COMMAND' | 'LOW_BATTERY' | 'UNKNOWN';
+  /** Angle between the pointing axis and the Sun as the craft's own sensors give it. */
+  sunAngleDeg: number | null;
+}
+
 export interface View {
+  /** Null while the craft sends no control block (KLSAT-1 never does). */
+  autonomy: Autonomy | null;
   /** Per-sensor sources from the newest live Sensors packet; null while the craft sends none (KLSAT-1 never does). */
   sensorSources: SensorSources | null;
   target: TargetId;

@@ -4,7 +4,7 @@
   "solar": "Six simulated panels on the body. Each makes power from the angle to the Sun, so the total changes as the craft turns and stops in Earth's shadow. The Sun's position is calculated on board, not taken from the schedule.",
   "reg": "Not modeled in detail. The battery takes the panels' power less a fixed charging loss, up to full.",
   "battery": "Simulated. Charge follows the panels' power minus the load, and the voltage follows the charge and current. The temperature is a fixed value.",
-  "adcs": "Simulated. The craft turns freely under gravity and its own small magnetism. It has three reaction wheels and three magnetorquers, but no controller drives them yet, so attitude is observed and not controlled.",
+  "adcs": "Simulated. The craft turns freely under gravity and its own small magnetism. Its own software stops the tumble with three magnetorquers, then turns two solar panels to the Sun with three reaction wheels and holds them there. It uses only the craft's sensors, and the ground cannot command it.",
   "gps": "The craft calculates its own orbit. The receiver is simulated and reports that same orbit.",
   "environment": "Sunlight, shadow and the magnetic field are calculated from the craft's own orbit. The uploaded schedule only decides when the ground is in contact."
  }

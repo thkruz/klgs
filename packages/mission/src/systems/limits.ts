@@ -161,6 +161,7 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
         out.push({ t: e.t, kind: 'CMD', tag: stage, level: stage === 'rejected' ? 'caution' : stage === 'completed' ? 'ok' : 'info', text: `${nm} ${stage}${why}` });
         break;
       }
+      case 'low_battery_safe': out.push({ t: e.t, kind: 'MODE', level: 'caution', text: 'Low battery: the craft went to SAFE by itself' }); break;
       case 'mode_changed': out.push({ t: e.t, kind: 'MODE', level: 'info', text: `Mode to ${d.mode}` }); break;
       case 'contact_changed': out.push({ t: e.t, kind: 'PASS', level: 'info', text: d.contact === 'YES' ? 'AOS: contact acquired' : 'LOS: contact lost' }); break;
       case 'target_connected': out.push({ t: e.t, kind: 'LINK', level: 'info', text: 'Craft link up' }); break;

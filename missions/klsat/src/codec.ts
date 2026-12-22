@@ -18,6 +18,7 @@ const SENS_BODY = 12 * 4 + 1 + 4;
 /** Trailing source codes of APID 2, one u8 per field. */
 const SENS_SOURCES = 6;
 const CRAFT_BODY = 12 * 4 + 1;
+const CRAFT_CONTROL = 1 + 1 + 4;
 const ATT_BODY = 16 + 1 + 1 + 4;
 const GPS_BODY = 4 * 4 + 4 + 6 * 4;
 /** Trailing network position block of APID 10: u8 state, five f32. */
@@ -150,6 +151,7 @@ export function encode(p: Packet): Uint8Array {
       if (p.panelW.length !== 6) throw new Error('craft status needs 6 panels');
       for (const v of [...p.wheelRpm, ...p.dipoleAm2, ...p.panelW]) body.f32(f(v));
       body.u8(p.source);
+      if (p.control) { body.u8(p.control.mode); body.u8(p.control.modeReason); body.f32(f(p.control.sunAngleDeg)); }
       break;
     }
     case 'gps': {
@@ -270,6 +272,7 @@ export function decode(bytes: Uint8Array): Packet {
         kind: 'craftStatus', seq, utcMs, playback, wheelRpm: v3(), dipoleAm2: v3(),
         panelW: Array.from({ length: 6 }, () => n(r.f32())), source: r.u8(),
       };
+      if (r.remaining >= CRAFT_CONTROL) c.control = { mode: r.u8(), modeReason: r.u8(), sunAngleDeg: n(r.f32()) };
       return c;
     }
     case APID.GPS: {

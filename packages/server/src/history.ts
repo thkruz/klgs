@@ -186,7 +186,7 @@ export class HistoryStore {
         break;
       }
       case 'craftStatus': {
-        const vals = [...p.wheelRpm, ...p.dipoleAm2, ...p.panelW];
+        const vals = [...p.wheelRpm, ...p.dipoleAm2, ...p.panelW, p.control?.sunAngleDeg ?? null];
         (dict.craftChannels as any[]).forEach((c, i) => add(c.id, p.utcMs, vals[i], p.playback));
         gap('craftStatus', 'LINK_CRAFT_GAP_MS');
         break;

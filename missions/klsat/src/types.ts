@@ -106,6 +106,8 @@ export interface CraftStatus extends TmBase {
   /** W */
   panelW: (number | null)[];
   source: number;
+  /** Onboard control; absent in packets from before it. Codes: enums controlMode and modeReason in the dictionary. */
+  control?: { mode: number; modeReason: number; sunAngleDeg: number | null };
 }
 export interface ImageChunk extends TmBase {
   kind: 'imageChunk';

@@ -26,8 +26,9 @@ describe('craft status', () => {
     const h = new HistoryStore();
     h.ingest('sim', {
       kind: 'craftStatus', seq: 0, utcMs: T0, playback: false, wheelRpm: [1200, -300, 0], dipoleAm2: [0.1, 0, -0.05],
-      panelW: [2.5, 0, 0.75, 0, null, 1.25], source: 2,
+      panelW: [2.5, 0, 0.75, 0, null, 1.25], source: 2, control: { mode: 2, modeReason: 1, sunAngleDeg: 0.5 },
     }, T0);
+    expect(h.query('sim', ['SUN_ANGLE'], T0 - 1, T0 + 1, 10)[0].v).toEqual([0.5]);
     const last = (id: string) => h.query('sim', [id], T0 - 1, T0 + 1, 10)[0].v;
     expect(last('WHEEL_Y')).toEqual([-300]);
     expect(last('MTQ_Z')).toEqual([-0.05]);

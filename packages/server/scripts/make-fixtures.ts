@@ -158,6 +158,12 @@ for (const [name, p] of [
   bad('invalid-short-craft', b, 'short-data');
 }
 
+// The control block of APID 11 and the low battery reason (added without a version change). Appended last.
+for (const [name, p] of [
+  ['craft-control-pointing', craft(96, T0 + 24000, { control: { mode: 2, modeReason: 1, sunAngleDeg: 0.75 } } as Partial<Packet>)],
+  ['craft-control-low-battery', craft(97, T0 + 25000, { control: { mode: 1, modeReason: 2, sunAngleDeg: null } } as Partial<Packet>)],
+] as [string, Packet][]) out.push({ name, hex: toHex(encode(p)), decoded: decode(encode(p)) });
+
 const file = fileURLToPath(new URL('../../../missions/klsat/protocol/fixtures.json', import.meta.url));
 writeFileSync(file, JSON.stringify(out, null, 1) + '\n');
 console.log(`wrote ${out.length} fixtures`);
