@@ -351,12 +351,12 @@ export class Lnb {
     return this.state.loFrequency * 1e6 + this.state.frequencyError;
   }
 
-  /** Lock follows the power switch, not the supply. */
+  /** A synthesiser without the switch or the supply cannot hold lock. */
   private updateLock(): void {
     const isFaulted = !!this.state.hasRefLockFault;
     // A fault reads as unpowered to the lock: a pull-in that ends now is spent, and none starts.
     this.state.isExtRefLocked = this.lock.update({
-      isPowered: this.state.isPowered && !isFaulted,
+      isPowered: this.isLivePowered && !isFaulted,
       isReferencePresent: this.memory.isReferencePresent,
       isLocked: this.state.isExtRefLocked,
     });

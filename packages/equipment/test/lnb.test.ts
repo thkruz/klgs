@@ -50,6 +50,20 @@ describe('Lnb signal path', () => {
     expect(lnb.conditions()).toEqual([]);
   });
 
+  it('locks to the reference only with live power', () => {
+    const { lnb, run } = rig();
+    const unsupplied = input([], { isSupplyPowered: false });
+    run(1, unsupplied);
+    expect(lnb.state.isExtRefLocked).toBe(false);
+    run(360, unsupplied);
+    expect(lnb.state.isExtRefLocked).toBe(false);
+    expect(lnb.isAcquiringReference).toBe(false);
+    run(360);
+    expect(lnb.state.isExtRefLocked).toBe(true);
+    run(1, unsupplied);
+    expect(lnb.state.isExtRefLocked).toBe(false);
+  });
+
   it('mixes to |RF - LO| and marks high-side injection as inverted', () => {
     const { lnb, run } = rig();
     run(1, input([rf('a', 4880e6, -80)]));
