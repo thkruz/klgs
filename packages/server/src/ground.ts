@@ -30,6 +30,7 @@ import { parseCraftRadio } from '@klgs/space-link';
 import { missingRanges } from './imageRanges';
 import { PlaybackAck } from './playbackAck';
 import { RadioLink } from './radioLink';
+import { ReceiveChain } from './receiveChain';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
@@ -427,7 +428,10 @@ export class Ground implements ReplayHost {
   private applyRadio(s: TargetState, hello: any) {
     const craft = s.id === 'sim' || s.id === 'phone' ? parseCraftRadio(hello?.craft?.radio) : null;
     if (craft && s.radio) s.radio.connected(craft);
-    else s.radio = craft && new RadioLink(craft, `${this.missionId} ${s.id}`, () => this.scheduleMeta, () => this.now());
+    else if (craft) {
+      const seed = `${this.missionId} ${s.id}`; const chain = new ReceiveChain(`${seed} receive-chain`, () => this.now());
+      s.radio = new RadioLink(craft, seed, () => this.scheduleMeta, () => this.now(), () => chain.ground(), chain);
+    } else s.radio = null;
   }
   flightText(id: TargetId, text: string) {
     const s = this.t[id];
@@ -1273,7 +1277,7 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
-      sensorSources: s.sensorSources, autonomy: s.autonomy, thermal: s.thermal, radio: s.radio?.view() ?? null,
+      sensorSources: s.sensorSources, autonomy: s.autonomy, thermal: s.thermal, radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null,
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: s.commands.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(s.commands.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
