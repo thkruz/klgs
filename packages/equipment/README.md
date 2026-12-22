@@ -31,3 +31,12 @@ the clock's step count.
 - A module given no `memory` starts from its settings, as its constructor does. An OMT then draws a new isolation figure.
 - What is on the lines stays until the next step, so restoring the current values never empties an output. A front end snapshot with `links` puts those back instead.
 - The clock and the random streams belong to the host, which restores them itself.
+
+## Antenna pedestal and step track
+
+`Pedestal` is the servo and its control unit: power, the STOW, MAINT, MANUAL and PROGRAM TRACK modes, staged commands, travel limits, rate and acceleration limits, wind de-pointing and lock. It owns a `StepTrack`, which climbs the beacon C/N with az/el offsets on top of program track.
+
+- The host passes the predicted direction and the beacon C/N. The pedestal is never told where the target really is.
+- Antenna gain and pattern are not in it. The host passes the -3 dB beamwidth and `patternLossDb(offAxisDeg)` at the tracking frequency.
+- Wind de-pointing has a random direction, so it is not added to the encoder angles. `offAxisDeg(direction)` combines it with the separation in quadrature.
+- A clock jump is `clock.nowMs()` moving more than 250 ms further than `clock.runMs()` in one step. The servo then spends that time at its rate limit. This is the one place a module reads `nowMs()` for behavior.

@@ -21,3 +21,5 @@ export * from './signal-path';
 export * from './tap-points';
 export * from './thermal-trend';
 export * from './units';
+export * from './pedestal';
+export * from './step-track';
