@@ -16,6 +16,7 @@
     "fixtures": "tsx scripts/make-fixtures.ts"
   },
   "dependencies": {
+    "@klgs/equipment": "*",
     "@klgs/mission": "*",
     "@klgs/mission-klsat": "*",
     "@klgs/passes": "*",
@@ -23,6 +24,7 @@
     "@klgs/space-link": "*",
     "@klgs/station": "*",
     "ootk": "8.4.0",
+    "rftk": "npm:@thkruz/rftk@^0.2.0",
     "ws": "8.23.4"
   }
 }

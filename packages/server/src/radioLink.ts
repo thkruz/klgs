@@ -2,7 +2,8 @@ import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
 import { DEFAULT_GROUND_RADIO, advance, frameChance, geometry, linkState, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, GroundRadio, LinkGeometry, LinkState, Pointing } from '@klgs/space-link';
-import type { LinkTruthView, RadioView } from '@klgs/mission/api';
+import type { LinkTruthView, RadioView, ReceiveChainView } from '@klgs/mission/api';
+import type { ReceiveChain } from './receiveChain';
 
 /** Below this margin the receiver has no signal to report at all. */
 const DETECT_DB = -3;
@@ -24,7 +25,7 @@ export class RadioLink {
 
   /** `ground` is asked at every budget, so equipment models can change it while the link runs. */
   constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number,
-    private ground: () => GroundRadio = () => DEFAULT_GROUND_RADIO) { this.random = seededRandom(seed); }
+    private ground: () => GroundRadio = () => DEFAULT_GROUND_RADIO, private chain?: ReceiveChain) { this.random = seededRandom(seed); }
 
   /** A new connection: the craft sends its state again right after the hello. */
   connected(craft: CraftRadio) { this.craft = craft; this.truth = null; this.cached = null; }
@@ -50,7 +51,20 @@ export class RadioLink {
       now = { craft, geometry: g, dish, link: linkState(this.craft, this.ground(), g, dish) };
     }
     this.cached = { at, now };
+    // After the budget, so the link has used the chain's last completed step.
+    this.chain?.step(now ? this.carrierDbm(now) : null);
     return now;
+  }
+
+  /** The downlink at the LNA input while the receiver has a signal to report. */
+  private carrierDbm(now: Now): number | null {
+    const down = now.craft.transmitting ? now.link.down : null;
+    return down && down.marginDb >= DETECT_DB ? down.carrierDbw + 30 : null;
+  }
+
+  receiveChain(): ReceiveChainView | null {
+    this.current();
+    return this.chain?.view() ?? null;
   }
 
   /** Whether a frame sent now in this direction arrives. Every call is one frame. */
