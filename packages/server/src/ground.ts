@@ -42,7 +42,6 @@ import type { ReplayHost } from './replay';
 import { SysMonitor, buildEventLog } from '@klgs/mission/systems/limits';
 import { loadDeviceProfiles, mergeLimits, parseOverride, resolveDevice, deviceFromHello } from '@klgs/mission/systems/devices';
 import type { DeviceProfile, ResolvedDevice } from '@klgs/mission/systems/devices';
-import { fileURLToPath } from 'node:url';
 import { AckStore } from '@klgs/mission/systems/ack';
 import { buildTimeline, commandText } from '@klgs/mission/systems/timeline';
 import { PacketStore } from './packetStore';
@@ -220,7 +219,6 @@ export class Ground implements ReplayHost {
   readonly proc: ProcedureRunner;
   /** Replay: points collected while a burst of packets is fed (one append notification at the end). */
   private bulk: Appended[] | null = null;
-  private replayLive = false;
   /** Consoles that view the replay target. Every other console keeps its live target; the global selected target is not touched by a replay. */
   private replayViewers = new Set<object>();
   readonly replay: Replay;
@@ -982,8 +980,7 @@ export class Ground implements ReplayHost {
 
   replayActive(active: boolean) {
     // The replay never changes the global selected target: only consoles that opened or chose it see it (replayViewers).
-    if (active) this.replayLive = true;
-    else { this.replayLive = false; this.replayViewers.clear(); }
+    if (!active) this.replayViewers.clear();
   }
 
   /** Console messages replay_*; returns an error text or null. The replay is shared, but only the console that opened it (or chose it with select) views it. */
