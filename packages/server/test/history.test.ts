@@ -161,6 +161,11 @@ describe('HistoryApi', () => {
     const ap = api.appendsFor('phone', [{ id: 'SENS_LIGHT', t: 5, v: 6, pb: false }, { id: 'SENS_PRESS', t: 5, v: 1, pb: true }]);
     expect(ap).toEqual([{ client: a, message: { type: 'history_append', target: 'phone', points: { SENS_LIGHT: [[5, 6, 0]] } } }]);
     expect(api.appendsFor('sim', [{ id: 'SENS_LIGHT', t: 5, v: 6, pb: false }])).toEqual([]);
+    // One subscription may cover the whole catalog, but nothing outside it.
+    const all = channelCatalog().map((c) => c.id);
+    expect((await api.handle(b, { type: 'history_subscribe', target: 'phone', channels: all }))?.type).toBe('history_subscribed');
+    expect((await api.handle(b, { type: 'history_subscribe', target: 'phone', channels: [...all, 'SENS_LIGHT'] }))?.type).toBe('history_error');
+    api.forget(b);
     api.forget(a);
     expect(api.appendsFor('phone', [{ id: 'SENS_LIGHT', t: 5, v: 6, pb: false }])).toEqual([]);
     expect(b).toBeDefined();

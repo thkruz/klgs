@@ -13,6 +13,8 @@ export interface HistorySource {
 export const DEFAULT_MAX_POINTS = 1000;
 export const LIMIT_MAX_POINTS = 20000;
 export const LIMIT_CHANNELS = 64;
+/** A live subscription may name every channel in the catalog: a console keeps all its values current with one request. */
+export const LIMIT_SUBSCRIBED = channelCatalog().length;
 const TARGET = /^(sim|phone|bench|hackrf|replay)$/;
 const SESSION = /^m-[\w-]+$/;
 const MAX_CACHED_SESSIONS = 3;
@@ -85,7 +87,7 @@ export class HistoryApi {
       }
       case 'history_subscribe': {
         if (!TARGET.test(m.target)) return err('unknown telemetry target');
-        if (!Array.isArray(m.channels) || m.channels.length > LIMIT_CHANNELS || m.channels.some((c: unknown) => typeof c !== 'string')) return err('channels must be a list of ids');
+        if (!Array.isArray(m.channels) || m.channels.length > LIMIT_SUBSCRIBED || m.channels.some((c: unknown) => typeof c !== 'string')) return err('channels must be a list of ids');
         const bad = this.src.history.unknown(m.channels);
         if (bad.length) return err(`unknown channel ${bad.join(', ')}`);
         let byTarget = this.subs.get(client);
