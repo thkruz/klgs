@@ -47,8 +47,11 @@ export class FakeFlight {
     });
     await new Promise<void>((ok, fail) => { this.ws.once('open', () => ok()); this.ws.once('error', fail); this.ws.once('close', () => ok()); });
   }
+  /** Announce that GET_IMAGE takes chunk ranges, and lose the final message of a transfer. */
+  imageRanges = false;
+  dropImageEnd = false;
   hello(protocol = 2, device?: { manufacturer: string; model: string }) {
-    this.ws.send(JSON.stringify({ type: 'hello', protocol, target: this.o.target, build: '0.0.0-test', capabilities: { battery: true, camera: true }, ...(device ? { device } : {}) }));
+    this.ws.send(JSON.stringify({ type: 'hello', protocol, target: this.o.target, build: '0.0.0-test', capabilities: { battery: true, camera: true, ...(this.imageRanges ? { imageRanges: true } : {}) }, ...(device ? { device } : {}) }));
   }
   get open() { return this.ws.readyState === WebSocket.OPEN; }
 
@@ -139,10 +142,11 @@ export class FakeFlight {
         const n = Math.max(1, Math.ceil(img.data.length / this.chunkSize));
         const crc = crc32(img.data) ^ (this.corruptCrc ? 1 : 0);
         for (let i = 0; i < n; i++) {
-          if (this.dropChunks.has(i)) continue;
+          if (this.dropChunks.has(i) || (c.imageRanges && !c.imageRanges.some(([f, k]) => i >= f && i < f + k))) continue;
           const part = img.data.subarray(i * this.chunkSize, (i + 1) * this.chunkSize);
           this.tx({ kind: 'imageChunk', seq: this.seq.next(8), utcMs: Date.now(), playback: false, imageId: c.imageId!, chunkIndex: i, chunkCount: n, totalLength: img.data.length, crc32: crc, dataHex: Buffer.from(part).toString('hex') });
         }
+        if (this.dropImageEnd) break;
         this.verify(c, 2, 0, { type: 'getImage', imageId: c.imageId!, chunkCount: n });
         break;
       }

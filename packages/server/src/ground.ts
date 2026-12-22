@@ -27,6 +27,7 @@ import type { RunFile } from './runFile';
 import type { Appended } from './history';
 import systemsProfile from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/systems.json';
 import { parseCraftRadio } from '@klgs/space-link';
+import { missingRanges } from './imageRanges';
 import { PlaybackAck } from './playbackAck';
 import { RadioLink } from './radioLink';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
@@ -80,7 +81,10 @@ export interface GroundOptions {
   resumeSession?: string;
 }
 
-interface Assembly { chunkCount: number; totalLength: number; crc: number; chunks: Map<number, Uint8Array>; status: ImageInfo['status']; computed: number | null; detail: string }
+/** An image transfer without a new chunk for this long is over. */
+const IMAGE_SILENCE_MS = 5000;
+
+interface Assembly { chunkCount: number; totalLength: number; crc: number; chunks: Map<number, Uint8Array>; status: ImageInfo['status']; computed: number | null; detail: string; lastChunkAt: number }
 interface TargetState {
   id: TargetId;
   link: FlightLink | null;
@@ -626,10 +630,10 @@ export class Ground implements ReplayHost {
   private onChunk(s: TargetState, c: ImageChunk) {
     let a = s.assemblies.get(c.imageId);
     if (!a || a.chunkCount !== c.chunkCount || a.totalLength !== c.totalLength || a.crc !== c.crc32) {
-      a = { chunkCount: c.chunkCount, totalLength: c.totalLength, crc: c.crc32, chunks: new Map(), status: 'receiving', computed: null, detail: '' };
+      a = { chunkCount: c.chunkCount, totalLength: c.totalLength, crc: c.crc32, chunks: new Map(), status: 'receiving', computed: null, detail: '', lastChunkAt: 0 };
       s.assemblies.set(c.imageId, a);
     }
-    a.chunks.set(c.chunkIndex, fromHex(c.dataHex));
+    a.chunks.set(c.chunkIndex, fromHex(c.dataHex)); a.lastChunkAt = this.now(); if (a.status === 'incomplete') a.status = 'receiving';
     if (a.chunks.size >= a.chunkCount) this.finishImage(s, c.imageId, a);
   }
   private finishImage(s: TargetState, imageId: number, a: Assembly) {
@@ -679,7 +683,7 @@ export class Ground implements ReplayHost {
       rec.payloadText = `image ${v.payload.imageId}, ${v.payload.chunkCount} chunks`;
       const a = s.assemblies.get(v.payload.imageId);
       if (a && a.status === 'receiving') { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
-      if (!a) s.assemblies.set(v.payload.imageId, { chunkCount: v.payload.chunkCount, totalLength: 0, crc: 0, chunks: new Map(), status: 'incomplete', computed: null, detail: 'no chunks received' });
+      if (!a) s.assemblies.set(v.payload.imageId, { chunkCount: v.payload.chunkCount, totalLength: 0, crc: 0, chunks: new Map(), status: 'incomplete', computed: null, detail: 'no chunks received', lastChunkAt: 0 });
     }
     if (v.payload.type === 'list') {
       for (const e of v.payload.images) s.imageList.set(e.imageId, e);
@@ -796,7 +800,14 @@ export class Ground implements ReplayHost {
       return rec;
     }
     const cmd: Command = { kind: 'command', seq: s.seq.next(5), utcMs: nowMs, commandId: rec.commandId, opcode, ...packet };
-    if (opcode === OPCODE.GET_IMAGE) s.assemblies.delete(args.imageId);
+    if (opcode === OPCODE.GET_IMAGE) {
+      const a = s.assemblies.get(args.imageId);
+      const ranges = a && (a.status === 'incomplete' || a.status === 'receiving') && s.hello?.capabilities?.imageRanges === true ? missingRanges(a.chunks, a.chunkCount) : null;
+      if (a && ranges) {
+        cmd.imageRanges = ranges; args.chunks = ranges.reduce((n, r) => n + r[1], 0);
+        a.status = 'receiving'; a.detail = ''; a.lastChunkAt = nowMs;
+      } else s.assemblies.delete(args.imageId);
+    }
     s.sentBytes.set(rec.commandId, cmd);
     this.transmit(s, cmd, rec);
     if (opcode === OPCODE.SET_OVERRIDE) s.overrides.set(args.channel, { value: args.value, expiresAtMs: nowMs + args.durationS * 1000 });
@@ -1246,6 +1257,8 @@ export class Ground implements ReplayHost {
       if (c && r) c.band = r.state === 'warning' ? 'red' : r.state === 'caution' ? 'yellow' : 'none';
     }
     const history: HistoryPoint[] = s.history.map((h) => ({ t: h.t, v: h.effective, playback: h.playback }));
+    // The message that ends a transfer can be lost like any other: silence ends it too.
+    for (const a of s.assemblies.values()) if (a.status === 'receiving' && this.now() - a.lastChunkAt > IMAGE_SILENCE_MS) { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
     const images: ImageInfo[] = [...s.assemblies].map(([imageId, a]) => ({
       imageId, status: a.status, chunksHave: a.chunks.size, chunksTotal: a.chunkCount, length: a.totalLength, crc32Hex: hex32(a.crc),
       computedCrc32Hex: a.computed === null ? null : hex32(a.computed), capturedUtcMs: s.imageList.get(imageId)?.capturedUtcMs ?? null,

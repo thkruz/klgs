@@ -201,7 +201,7 @@ export function encode(p: Packet): Uint8Array {
       body.u32(p.commandId); body.u8(p.opcode);
       switch (p.opcode) {
         case OPCODE.SET_MODE: body.u8(p.mode ?? 0); if (p.engineeringIntervalS !== undefined) body.u16(p.engineeringIntervalS); break;
-        case OPCODE.GET_IMAGE: body.u16(p.imageId ?? 0); break;
+        case OPCODE.GET_IMAGE: body.u16(p.imageId ?? 0); for (const [first, n] of p.imageRanges ?? []) { body.u16(first); body.u16(n); } break;
         case OPCODE.SET_OVERRIDE: body.u8(p.channel ?? 0); body.f32(p.value ?? 0); body.u16(p.durationS ?? 0); break;
         case OPCODE.CLEAR_OVERRIDE: body.u8(p.channel ?? 0); break;
         case OPCODE.SET_GPS: body.u8(p.gpsReceiver ? 1 : 0); body.u8(p.gpsReal ? 1 : 0); break;
@@ -332,7 +332,7 @@ function decodeCommand(r: Reader, seq: number): Command {
   switch (c.opcode) {
     case OPCODE.PING: case OPCODE.CAPTURE: case OPCODE.LIST_IMAGES: break;
     case OPCODE.SET_MODE: c.mode = r.u8(); if (r.remaining >= 2) c.engineeringIntervalS = r.u16(); break;
-    case OPCODE.GET_IMAGE: c.imageId = r.u16(); break;
+    case OPCODE.GET_IMAGE: c.imageId = r.u16(); while (r.remaining >= 4) (c.imageRanges ??= []).push([r.u16(), r.u16()]); break;
     case OPCODE.SET_OVERRIDE: c.channel = r.u8(); c.value = r.f32(); c.durationS = r.u16(); break;
     case OPCODE.CLEAR_OVERRIDE: c.channel = r.u8(); break;
     case OPCODE.SET_GPS: c.gpsReceiver = r.u8() === 1; c.gpsReal = r.u8() === 1; break;

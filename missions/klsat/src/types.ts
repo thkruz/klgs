@@ -151,6 +151,8 @@ export interface Command extends Base {
   gpsReal?: boolean;
   /** GET_IMAGE */
   imageId?: number;
+  /** GET_IMAGE: [first chunk, number of chunks]; absent asks for the whole image. For a craft with the imageRanges capability. */
+  imageRanges?: [number, number][];
   /** SET_FAULT: a number of the dictionary enum fault, and whether it is switched on */
   fault?: number;
   active?: boolean;
