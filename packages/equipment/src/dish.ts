@@ -58,14 +58,25 @@ function firstSidelobeDbi(config: DishConfig, frequencyHz: number): number {
   return config.diameterM >= wavelengthM(frequencyHz) ? firstSidelobeLevelDbi({ diameterM: config.diameterM, frequencyHz }) : 2;
 }
 
+/** A beam whose peak or width differs from the dish's own, for example an array scanned off broadside */
+export interface DishBeam {
+  peakGainDbi?: number;
+  beamwidthDeg?: number;
+}
+
 /** Gain `offAxisDeg` off boresight: main lobe, first sidelobe plateau, then the ITU-R envelope, dBi. */
-export function patternGainDbi(config: DishConfig, offAxisDeg: number, frequencyHz: number): number {
+export function patternGainDbi(
+  config: DishConfig,
+  offAxisDeg: number,
+  frequencyHz: number,
+  beam: DishBeam = {},
+): number {
   const envelope = config.patternModel ?? (config.diameterM / wavelengthM(frequencyHz) > 50 ? 'S580' : 'S465');
   return dishPatternGainDbi({
-    peakGainDbi: peakGainDbi(config, frequencyHz),
+    peakGainDbi: beam.peakGainDbi ?? peakGainDbi(config, frequencyHz),
     // The envelope needs a positive angle
     offAxisDeg: offAxisDeg === 0 ? 0 : Math.max(1e-3, offAxisDeg),
-    beamwidthDeg: beamwidthDeg(config, frequencyHz),
+    beamwidthDeg: beam.beamwidthDeg ?? beamwidthDeg(config, frequencyHz),
     diameterM: config.diameterM,
     frequencyHz,
     envelope: envelope === 'S580' ? 's580' : 's465',
@@ -73,12 +84,12 @@ export function patternGainDbi(config: DishConfig, offAxisDeg: number, frequency
 }
 
 /** Where the main lobe meets the first sidelobe plateau, degrees off axis. */
-export function mainLobeEdgeDeg(config: DishConfig, frequencyHz: number): number {
-  const peak = peakGainDbi(config, frequencyHz);
+export function mainLobeEdgeDeg(config: DishConfig, frequencyHz: number, beam: DishBeam = {}): number {
+  const peak = beam.peakGainDbi ?? peakGainDbi(config, frequencyHz);
   return dishMainLobeEdgeDeg({
     peakGainDbi: peak,
     firstSidelobeDbi: Math.min(firstSidelobeDbi(config, frequencyHz), peak - 3),
-    beamwidthDeg: beamwidthDeg(config, frequencyHz),
+    beamwidthDeg: beam.beamwidthDeg ?? beamwidthDeg(config, frequencyHz),
   });
 }
 

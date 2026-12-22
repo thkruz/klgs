@@ -69,6 +69,10 @@ describe('dish', () => {
     expect(dish.patternGainDbi(c, bw * 3, F)).toBeLessThan(peak - 10);
     expect(dish.patternGainDbi(c, 90, F)).toBeCloseTo(-10, 9);
     expect(dish.mainLobeEdgeDeg(c, F)).toBeGreaterThan(bw / 2);
+    const scanned = { peakGainDbi: peak - 2 };
+    expect(dish.patternGainDbi(c, 0, F, scanned)).toBeCloseTo(peak - 2, 9);
+    expect(dish.patternGainDbi(c, bw / 2, F, scanned)).toBeCloseTo(peak - 5, 9);
+    expect(dish.mainLobeEdgeDeg(c, F, { beamwidthDeg: bw * 2 })).toBeGreaterThan(dish.mainLobeEdgeDeg(c, F));
   });
 
   it('combines wind and jitter with the off-axis angle in quadrature', () => {
