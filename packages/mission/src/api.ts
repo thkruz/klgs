@@ -201,7 +201,33 @@ export interface CraftThermal {
   faces: (number | null)[]; inside: number | null; heaterOn: boolean;
 }
 
+/** The receiver of the modeled radio link as the station reads it. Signal values are null while there is no signal. */
+export interface RadioView {
+  /** cable: nothing is modeled, every frame arrives. none: no signal. weak: a signal, but under what the decoder needs. */
+  state: 'cable' | 'none' | 'weak' | 'locked';
+  frequencyHz: number; bitRateBps: number; requiredEbN0Db: number;
+  /** Where the dish points: the predicted direction of the craft. */
+  dish: { azDeg: number; elDeg: number } | null;
+  /** Signal power at the LNA input. */
+  carrierDbm: number | null;
+  ebN0Db: number | null; marginDb: number | null;
+  dopplerHz: number | null;
+}
+
+/** The true state of the modeled link. Instructor only: it gives away the craft's real position and attitude. */
+export interface LinkTruthView {
+  counts: { down: { arrived: number; lost: number }; up: { arrived: number; lost: number } };
+  /** Null while the link is a cable. Margins are null while no signal can pass. */
+  now: {
+    transmitting: boolean; azDeg: number; elDeg: number; rangeKm: number; pointingErrorDeg: number;
+    antenna: { index: number; offAxisDeg: number; gainDbi: number };
+    downMarginDb: number | null; upMarginDb: number | null;
+  } | null;
+}
+
 export interface View {
+  /** Null while the craft declares no radio (KLSAT-1 and phones never do). */
+  radio: RadioView | null;
   /** Null while the craft sends no thermal block (KLSAT-1 never does). */
   thermal: CraftThermal | null;
   /** Null while the craft sends no control block (KLSAT-1 never does). */
@@ -283,6 +309,8 @@ export interface InstructorView {
   events: { t: number; kind: string; target?: TargetId; detail?: unknown }[];
   /** Simulated failures this ground switched on and the craft confirmed, by dictionary number. */
   faults: number[];
+  /** Null while the craft declares no radio. */
+  link: LinkTruthView | null;
   schedule: ScheduleInfo;
   lastExport: string | null;
   capabilities: unknown;

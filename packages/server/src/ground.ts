@@ -26,6 +26,8 @@ import type { HoldResult, HoldState } from './hold';
 import type { RunFile } from './runFile';
 import type { Appended } from './history';
 import systemsProfile from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/systems.json';
+import { parseCraftRadio } from '@klgs/space-link';
+import { RadioLink } from './radioLink';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
@@ -95,6 +97,8 @@ interface TargetState {
   autonomy: Autonomy | null;
   thermal: CraftThermal | null;
   faults: Set<number>;
+  /** modeled radio path; null when every frame simply arrives */
+  radio: RadioLink | null;
   gaps: { startMs: number; endMs: number | null }[]; playback: Housekeeping[]; playbackReceivedAt: number | null; freshAfter: number;
   history: HistoryFull[];
   commands: CommandRecord[];
@@ -114,8 +118,10 @@ const newTarget = (id: TargetId): TargetState => ({
   id, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, lastHk: null, lastHkAt: 0, lastFrameAt: 0, lastAtt: null, lastAttAt: 0, lastGps: null, lastGpsAt: 0, sensorSources: null, autonomy: null, gaps: [], playback: [],
   playbackReceivedAt: null, freshAfter: 0, history: [], commands: [], sentBytes: new Map(), assemblies: new Map(),
   imageList: new Map(), lastSeq: new Map(), seqGaps: 0, seq: new SequenceCounter(), scheduleSent: null, clockAnchor: null,
-  overrides: new Map(), thermal: null, faults: new Set(), autoListKey: null, autoListAtMs: 0,
+  overrides: new Map(), thermal: null, faults: new Set(), radio: null, autoListKey: null, autoListAtMs: 0,
 });
+
+const INSTRUCTOR_OPS: ReadonlySet<number> = new Set([OPCODE.SET_OVERRIDE, OPCODE.CLEAR_OVERRIDE, OPCODE.SET_GPS, OPCODE.SET_FAULT]);
 
 /** Where the ground reads the number behind one Systems row. */
 type NumSrc = { kind: 'channel'; id: string } | { kind: 'series'; ids: string[]; norm: boolean } | { kind: 'frameAgeS' };
@@ -406,6 +412,11 @@ export class Ground implements ReplayHost {
     this.ifaces.closed(id, reason);
     this.event('target_disconnected', id, { reason: this.ifaces.view([]).targets.find((x) => x.target === id)?.lastDisconnectReason ?? null });
   }
+  private applyRadio(s: TargetState, hello: any) {
+    const craft = s.id === 'sim' || s.id === 'phone' ? parseCraftRadio(hello?.craft?.radio) : null;
+    if (craft && s.radio) s.radio.connected(craft);
+    else s.radio = craft && new RadioLink(craft, `${this.missionId} ${s.id}`, () => this.scheduleMeta, () => this.now());
+  }
   flightText(id: TargetId, text: string) {
     const s = this.t[id];
     let m: any;
@@ -416,10 +427,16 @@ export class Ground implements ReplayHost {
       s.hello = m; this.ifaces.hello(id, m);
       s.sleeping = false; s.radioOffUntilMs = null;
       this.applyDevice(id, m);
+      this.applyRadio(s, m);
       this.event('hello', id, m);
       s.link?.send(JSON.stringify({ type: 'paired', missionId: this.missionId }));
       if (this.selected === null && id !== 'replay') this.selected = id;
       if (this.autoSend) this.sendSchedule(id);
+    } else if (m.type === 'sim_state') {
+      // Simulator truth: never an event, so it reaches neither the log files nor an operator.
+      if (s.radio && !s.radio.stateMessage(m)) this.event('bad_control', id, 'sim_state');
+    } else if ((m.type === 'contact_request' || m.type === 'sleep_notice') && s.radio && !s.radio.passes('down')) {
+      return;
     } else if (m.type === 'schedule_ack') {
       if (s.scheduleSent) s.scheduleSent.ackAtMs = this.now();
       this.event('schedule_ack', id, m);
@@ -446,7 +463,7 @@ export class Ground implements ReplayHost {
     const changed = r.state.armedS !== s.hold.armedS || r.state.untilMs !== s.hold.untilMs || r.state.procedure !== s.hold.procedure;
     s.hold = r.state;
     if (r.send && s.link) {
-      const j = JSON.stringify(r.send); s.link.send(j); this.ifaces.tx(s.id, j.length, false);
+      const j = JSON.stringify(r.send); if (s.radio?.passes('up') ?? true) s.link.send(j); this.ifaces.tx(s.id, j.length, false);
       this.event('contact_instruction', s.id, { action: r.send.action, holdS: 'holdS' in r.send ? r.send.holdS : undefined, procedure: r.state.procedure || undefined });
     }
     if (changed) this.saveRun();
@@ -492,7 +509,14 @@ export class Ground implements ReplayHost {
       this.event('invalid_packet', id, { code: (e as CodecError).code, hex: toHex(bytes).slice(0, 80) });
       return;
     }
+    const s = this.t[id];
+    if (s.radio && !this.offLink(s, p) && !s.radio.passes('down')) return;
     this.ingestPacket(id, bytes, p);
+  }
+
+  /** Answers to instructor commands: those act on the simulator and do not use the radio. */
+  private offLink(s: TargetState, p: Packet): boolean {
+    return p.kind === 'verification' && INSTRUCTOR_OPS.has(s.commands.find((c) => c.commandId === p.commandId)?.opcode ?? -1);
   }
 
   private ingestPacket(id: TargetId, bytes: Uint8Array, p: Packet) {
@@ -672,7 +696,7 @@ export class Ground implements ReplayHost {
     if (s.id === 'bench' || s.id === 'hackrf') return 'SignalBench is receive-only';
     if (s.id === 'replay') return 'replay: commands are disabled, the console shows a recording';
     if (!s.link || !s.hello) return 'target not connected';
-    const instructorOp = opcode === OPCODE.SET_OVERRIDE || opcode === OPCODE.CLEAR_OVERRIDE || opcode === OPCODE.SET_GPS || opcode === OPCODE.SET_FAULT;
+    const instructorOp = INSTRUCTOR_OPS.has(opcode);
     if (instructorOp && role !== 'instructor') return 'instructor command';
     if (!instructorOp && this.linkModeOf(s) === 'MISSION' && !this.contactOf(s).yes) return 'no contact (ground refused, MISSION link mode)';
     return null;
@@ -787,7 +811,8 @@ export class Ground implements ReplayHost {
 
   private transmit(s: TargetState, cmd: Command, rec: CommandRecord) {
     const bytes = encode(cmd);
-    s.link!.send(bytes); this.ifaces.tx(s.id, bytes.length, true);
+    if (!s.radio || INSTRUCTOR_OPS.has(rec.opcode) || s.radio.passes('up')) s.link!.send(bytes);
+    this.ifaces.tx(s.id, bytes.length, true);
     rec.sends++;
     this.logPacket('tx', s.id, bytes, summarize(cmd));
     this.event('command_sent', s.id, { commandId: rec.commandId, name: rec.name, args: rec.args, sends: rec.sends, auto: rec.auto, role: rec.sentBy, position: rec.sentAt });
@@ -1226,7 +1251,7 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
-      sensorSources: s.sensorSources, autonomy: s.autonomy, thermal: s.thermal,
+      sensorSources: s.sensorSources, autonomy: s.autonomy, thermal: s.thermal, radio: s.radio?.view() ?? null,
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: s.commands.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(s.commands.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
@@ -1270,6 +1295,7 @@ export class Ground implements ReplayHost {
         packets: this.packets.filter((p) => !id || p.target === id).slice(-120).reverse(),
         events: this.events.slice(-80).reverse(),
         faults: s ? [...s.faults].sort((a, b) => a - b) : [],
+        link: s?.radio?.truthView() ?? null,
         schedule: {
           current: this.schedule, currentMeta: this.scheduleMeta, currentSource: this.scheduleSource,
           pending: this.pending?.schedule ?? null, pendingMeta: this.pending?.meta ?? null, linkModeConfigured: this.linkModeConfigured,

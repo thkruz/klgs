@@ -12,6 +12,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 | `packages/station` | Station and receiver state contracts | In use |
 | `packages/mission` | Command and telemetry views, limits, procedures, timeline | In use |
 | `packages/passes` | Orbit, contact and eclipse prediction, schedules | In use |
+| `packages/space-link` | Modeled radio path to a simulated craft: link budget and frame loss | In use |
 | `packages/payload` | Picture storage and retrieval | In use |
 | `packages/server` | A ground session with its HTTP and WebSocket interface | In use |
 | `missions/klsat` | KLSAT-1 packet codec, limits, procedures and protocol fixtures | In use |
@@ -37,6 +38,7 @@ The flight simulator that connects to it is in the `klsat` repository. Set `KLSA
 - `rf-environment` and `equipment` import only each other.
 - `station` never imports `passes`, `mission` or `payload`.
 - `passes` may import `station`. `mission` may import `station`. `payload` may import `mission`.
+- `space-link` imports no other package. Its `src/rf.ts` stands in for `rftk` until that is on npm.
 - Only `server` may import everything. Only `missions/*` holds code for one spacecraft.
 - Nothing here imports a user interface, a radio driver, or the `klsat` flight code.
 

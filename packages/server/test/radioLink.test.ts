@@ -1,0 +1,99 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
+import { OPCODE, SequenceCounter, decode, encode } from '@klgs/mission-klsat/codec';
+import type { Command, Packet } from '@klgs/mission-klsat/codec';
+import { Ground } from '../src/ground';
+
+const hello = JSON.parse(JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')).find((f: any) => f.name === 'hello-sim-klsat-2').text);
+const model = new OrbitModel(KLSAT_TLE);
+
+function rig(radio = true) {
+  const dir = mkdtempSync(join(tmpdir(), 'klsat-rl-')); let t = Date.UTC(2026, 11, 19, 6);
+  const g = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t });
+  const sent: (string | Uint8Array)[] = []; const seq = new SequenceCounter();
+  const link = { send: (d: any) => { sent.push(d); }, close: () => undefined };
+  g.flightConnected('sim', link);
+  const h = structuredClone(hello); if (!radio) delete h.craft.radio;
+  g.flightText('sim', JSON.stringify(h));
+  g.handleMessage('instructor', { type: 'link_mode', mode: 'MISSION' } as never);
+  const text = (o: object) => g.flightText('sim', JSON.stringify(o));
+  const snap = (role: 'operator' | 'instructor' = 'instructor') => g.snapshot(role, 0, 'FLIGHT');
+  const info = () => snap().instructor!.schedule as any;
+  /** The craft exactly where the ground predicts it (or `offsetS` behind), one antenna turned to the Earth. */
+  const state = (utcMs: number, o: { transmitting?: boolean; linkMode?: string; offsetS?: number; side?: boolean } = {}) => {
+    const e = model.sat.eci(new Date(utcMs - (o.offsetS ?? 0) * 1000))!; const r = [e.position.x, e.position.y, e.position.z]; const v = [e.velocity.x, e.velocity.y, e.velocity.z];
+    const n = Math.hypot(...r); const [x, y, z] = r.map((c) => c / n); // turn body z onto the radial, or onto the poles of the orbit plane
+    const q = o.side ? [0, 0, 0, 1] : [-y, x, 0, 1 + z].map((c) => c / Math.sqrt(2 + 2 * z));
+    text({ type: 'sim_state', utcMs, rate: 1, linkMode: o.linkMode ?? 'MISSION', transmitting: o.transmitting ?? true, rKm: r, vKmS: v, q });
+  };
+  const att = () => { const p: Packet = { kind: 'attitude', seq: seq.next(3), utcMs: t, playback: false, q: [0, 0, 0, 1], source: 2, quality: 0, sampleAgeMs: 0 }; g.flightBinary('sim', encode(p)); };
+  const hk = (contact = 1) => {
+    const ch = { physical: null, simulated: 50, effective: 50, source: 2, policy: 1, quality: 0, sampleAgeMs: 0 };
+    g.flightBinary('sim', encode({ kind: 'housekeeping', seq: seq.next(1), utcMs: t, playback: false, mode: 1, missionElapsedS: 10, contact, sun: 2, linkMode: 2, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, captureState: 0, recorderDepth: 0, bootCount: 1 } as never));
+  };
+  const received = () => snap().interfaces.targets.find((x) => x.target === 'sim')!.packetsRx;
+  const pass = () => { const c = info(); const p = c.currentMeta.passes[0]; return { aos: c.current.startUtcMs + p.aosS * 1000, mid: c.current.startUtcMs + ((p.aosS + p.losS) / 2) * 1000, los: c.current.startUtcMs + p.losS * 1000 }; };
+  return { g, dir, sent, seq, text, snap, state, att, hk, received, pass, step: (ms: number) => { t += ms; }, commands: () => sent.filter((d): d is Uint8Array => typeof d !== 'string').map((d) => decode(d) as Command) };
+}
+const rigs: ReturnType<typeof rig>[] = []; const make = (radio?: boolean) => { const r = rig(radio); rigs.push(r); return r; };
+afterAll(() => { for (const r of rigs) rmSync(r.dir, { recursive: true, force: true }); });
+
+describe('the modeled radio link in a ground session', () => {
+  it('delivers every frame in a pass and none below the horizon', () => {
+    const r = make(); r.state(r.pass().mid); for (let i = 0; i < 20; i++) r.att();
+    expect(r.received()).toBe(20); const v = r.snap().view!.radio!;
+    expect(v.state).toBe('locked'); expect(v.dish!.elDeg).toBeGreaterThan(5); expect(v.marginDb!).toBeGreaterThan(10); expect(Math.abs(v.dopplerHz!)).toBeLessThan(60_000);
+    r.state(r.pass().aos - 600_000); for (let i = 0; i < 20; i++) r.att();
+    expect(r.received()).toBe(20); expect(r.snap().view!.radio).toMatchObject({ state: 'none', ebN0Db: null, dopplerHz: null });
+    expect(r.snap().instructor!.link!.counts.down).toEqual({ arrived: 20, lost: 20 });
+  });
+
+  it('Doppler goes from plus to minus over a pass', () => {
+    const r = make(); const p = r.pass();
+    r.state(p.aos + 30_000); expect(r.snap().view!.radio!.dopplerHz!).toBeGreaterThan(10_000);
+    r.state(p.los - 30_000); expect(r.snap().view!.radio!.dopplerHz!).toBeLessThan(-10_000);
+  });
+
+  it('a craft that is late costs signal, because the dish points at the prediction', () => {
+    const r = make(); const { mid } = r.pass();
+    r.state(mid); const good = r.snap().instructor!.link!.now!; expect(good.pointingErrorDeg).toBeLessThan(0.05);
+    r.state(mid, { offsetS: 3 }); const late = r.snap().instructor!.link!.now!;
+    expect(late.pointingErrorDeg).toBeGreaterThan(0.5); expect(late.downMarginDb!).toBeLessThan(good.downMarginDb! - 0.4);
+  });
+
+  it('no carrier while the craft does not transmit', () => {
+    const r = make(); r.state(r.pass().mid, { transmitting: false }); expect(r.snap().view!.radio!.state).toBe('none');
+  });
+
+  it('is a cable in ENGINEERING mode and before the first state', () => {
+    const r = make(); r.att(); expect(r.snap().view!.radio!.state).toBe('cable');
+    r.state(r.pass().aos - 600_000, { linkMode: 'ENGINEERING' }); r.att(); expect(r.received()).toBe(2);
+    expect(r.snap().instructor!.link).toEqual({ now: null, counts: { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } } });
+  });
+
+  it('loses operator commands without a link, while instructor commands and their answers get through', () => {
+    const r = make(); r.state(r.pass().mid); r.hk(); const n = r.commands().length;
+    r.g.command('operator', { type: 'command', name: 'PING' } as never); expect(r.commands().length).toBe(n + 1);
+    r.state(r.pass().aos - 600_000); // the craft is gone, the last housekeeping still fresh
+    const lost = r.g.command('operator', { type: 'command', name: 'PING' } as never)!; expect(lost.stage).toBe('sent'); expect(r.commands().length).toBe(n + 1);
+    const fault = r.g.command('instructor', { type: 'command', name: 'SET_FAULT', args: { fault: 1, active: 1 } } as never)!;
+    expect(r.commands().at(-1)!.opcode).toBe(OPCODE.SET_FAULT);
+    const answer = (commandId: number) => r.g.flightBinary('sim', encode({ kind: 'verification', seq: r.seq.next(9), utcMs: Date.UTC(2026, 11, 19, 6), playback: false, commandId, stage: 2, reason: 0, payload: { type: 'none' } } as never));
+    answer(fault.commandId); answer(lost.commandId); const c = r.snap().instructor!.commands;
+    expect(c.find((x) => x.commandId === fault.commandId)!.stage).toBe('completed'); expect(c.find((x) => x.commandId === lost.commandId)!.stage).toBe('sent');
+  });
+
+  it('keeps the simulator truth away from operators and out of the log', () => {
+    const r = make(); r.state(r.pass().mid); const op = r.snap('operator');
+    expect(op.instructor).toBeUndefined(); expect(JSON.stringify(op)).not.toMatch(/pointingError|offAxisDeg|sim_state|rKm/);
+    expect(r.snap().instructor!.events.some((e) => JSON.stringify(e).includes('sim_state'))).toBe(false);
+    r.text({ type: 'sim_state', utcMs: 1 }); expect(r.snap().instructor!.events[0].kind).toBe('bad_control');
+  });
+
+  it('changes nothing for a craft without a radio', () => {
+    const r = make(false); r.state(r.pass().aos - 600_000); r.att(); expect(r.received()).toBe(1); expect(r.snap().view!.radio).toBeNull(); expect(r.snap().instructor!.link).toBeNull();
+  });
+});
