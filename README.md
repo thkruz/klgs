@@ -38,7 +38,7 @@ The flight simulator that connects to it is in the `klsat` repository. Set `KLSA
 - `rf-environment` and `equipment` import only each other.
 - `station` never imports `passes`, `mission` or `payload`.
 - `passes` may import `station`. `mission` may import `station`. `payload` may import `mission`.
-- `space-link` imports no other package. Its `src/rf.ts` stands in for `rftk` until that is on npm.
+- `space-link` imports no other package. Its RF math comes from `rftk`; `src/rf.ts` holds only what `rftk` does not have yet.
 - Only `server` may import everything. Only `missions/*` holds code for one spacecraft.
 - Nothing here imports a user interface, a radio driver, or the `klsat` flight code.
 
