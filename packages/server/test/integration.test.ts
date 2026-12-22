@@ -313,7 +313,7 @@ describe('mission flow with a scripted sim target', () => {
     await waitFor(async () => (await state()).view!.gps.real === null, 'real coordinates gone');
   });
   it('sends the Systems rows, limit state, trend and event log in the view', async () => {
-    sim.netPos = true; sim.gpsReal = false; sim.gpsNoFix = false; sim.sendGps();
+    sim.beacon(); sim.netPos = true; sim.gpsReal = false; sim.gpsNoFix = false; sim.sendGps();
     const s = await waitFor(async () => { const x = await state(); return x.view!.sys.rows.WIFI_ACC?.v === 25 ? x : false; }, 'Wi-Fi accuracy row');
     const sys = s.view!.sys;
     expect(sys.rows.WIFI_ACC.state).toBe('nominal');
@@ -329,7 +329,7 @@ describe('mission flow with a scripted sim target', () => {
     sim.netPos = false; sim.sendGps();
   });
   it('keeps the Wi-Fi position apart from the GPS receiver position', async () => {
-    sim.netPos = true; sim.gpsReal = false; sim.gpsNoFix = false; sim.sendGps();
+    sim.beacon(); sim.netPos = true; sim.gpsReal = false; sim.gpsNoFix = false; sim.sendGps();
     let s = await waitFor(async () => { const x = await state(); return x.view!.gps.network.state === 2 ? x : false; }, 'network block');
     expect(s.view!.gps.network.stateText).toBe('POSITION');
     expect(s.view!.gps.network.accM).toBe(25); expect(s.view!.gps.network.ageS).toBe(7);
