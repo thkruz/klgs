@@ -128,8 +128,7 @@ export class Commanding<C extends CommandHeader> {
       ?? (req.badArguments ? 'bad arguments' : null)
       ?? (req.unconfirmed && !o.auto ? 'hazardous command needs the typed confirmation' : null)
       ?? this.refusal(opcode, role);
-    this.log.push(rec);
-    if (this.log.length > COMMAND_LOG_SIZE) this.log.shift();
+    this.append(rec);
     if (refuse) {
       rec.stage = 'refused'; rec.reason = refuse; rec.stages.push({ stage: 'refused', t: this.host.now(), reason: refuse });
       this.host.event('command_refused', { name: rec.name, reason: refuse, auto: rec.auto });
@@ -169,6 +168,12 @@ export class Commanding<C extends CommandHeader> {
     if (v.duplicate) rec.duplicate = true;
     if (v.payloadText !== null) rec.payloadText = v.payloadText;
     return rec;
+  }
+
+  /** Add to the log. A command whose record left the log cannot be sent again, so its copy goes too. */
+  private append(rec: CommandRecord) {
+    this.log.push(rec);
+    if (this.log.length > COMMAND_LOG_SIZE) this.sent.delete(this.log.shift()!.commandId);
   }
 
   private nextSeq(): number { const n = this.seq; this.seq = (n + 1) % this.set.sequenceCounts; return n; }

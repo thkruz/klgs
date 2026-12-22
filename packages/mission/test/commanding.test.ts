@@ -73,6 +73,14 @@ describe('sending a command', () => {
   });
 });
 
+describe('log size', () => {
+  it('forgets the sent copy of a command together with its record', () => {
+    const { c } = rig();
+    for (let i = 0; i <= COMMAND_LOG_SIZE; i++) c.issue('operator', PING);
+    expect(c.snapshot().sent.map((s) => s.commandId)).toEqual(c.records.map((r) => r.commandId));
+  });
+});
+
 describe('refusing a command', () => {
   it('logs the refusal, uses a number and sends nothing', () => {
     const { h, c } = rig({ link: { inContact: false } });
