@@ -210,3 +210,51 @@ describe('snapshot', () => {
     expect(r.step().azimuthDeg).toBe(100);
   });
 });
+
+describe('host hooks', () => {
+  it('works on a state object the host owns and on a step-track loop of the host', () => {
+    const owned = Pedestal.defaultState();
+    const calls: string[] = [];
+    const stepTrack = {
+      state: { isEnabled: false, azOffsetDeg: 0, elOffsetDeg: 0, beaconCnDb: null as number | null },
+      start: () => calls.push('start'),
+      stop: () => calls.push('stop'),
+      clearOffsets: () => calls.push('clear'),
+      readBeacon: (cn: number | null) => cn,
+      update: () => null,
+    };
+    const { ctx } = rig();
+    const pedestal = new Pedestal(ctx, {}, { state: { azimuthDeg: 40 } }, { state: owned, stepTrack });
+    expect(pedestal.state).toBe(owned);
+    expect(owned.targetAzimuthDeg).toBe(40);
+    pedestal.setTrackingMode('program-track');
+    pedestal.setStepTrack(true);
+    expect(calls).toEqual(['stop', 'start']);
+    expect(pedestal.snapshot().stepTrack.state).toEqual(stepTrack.state);
+  });
+
+  it('reports arrival and lock changes inside the step, and runs due timers on request', () => {
+    const r = rig();
+    const events: string[] = [];
+    r.world.more = {
+      frameMs: 100,
+      onArrival: () => events.push('arrived'),
+      onTrackLockChange: () => events.push(`lock ${r.pedestal.state.isLocked}`),
+    };
+    r.track();
+    expect(events).toEqual(['lock true']);
+    r.pedestal.setTrackingMode('manual');
+    r.step();
+    r.pedestal.stageAzimuth(1);
+    r.pedestal.apply();
+    r.run(5);
+    expect(events).toEqual(['lock true', 'arrived']);
+    r.pedestal.setPower(false);
+    r.pedestal.state.isOperational = false;
+    r.pedestal.setPower(true);
+    expect(r.pedestal.runDueTimers().poweredUp).toBe(false);
+    r.offset.runMs += 3000;
+    expect(r.pedestal.runDueTimers().poweredUp).toBe(true);
+    expect(r.pedestal.state.isOperational).toBe(true);
+  });
+});

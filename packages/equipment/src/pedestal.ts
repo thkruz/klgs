@@ -146,6 +146,27 @@ export interface PedestalInput {
   beamwidthDeg: number;
   /** Gain lost at an off-axis angle at the tracking frequency, dB. */
   patternLossDb(offAxisDeg: number): number;
+  /** Length of this step for the servo, ms. Default: the run time since the last step. */
+  frameMs?: number;
+  /** A commanded move arrived. Called inside the step, where `hasArrived` is set. */
+  onArrival?(): void;
+  /** Program track gained or lost lock. Called inside the step. */
+  onTrackLockChange?(): void;
+}
+
+/** What the pedestal needs of a step-track loop. A host that runs its own loop passes one in. */
+export type PedestalStepTrack = Pick<StepTrack, 'state' | 'start' | 'stop' | 'clearOffsets' | 'readBeacon' | 'update'> & {
+  restore?(saved: { state: Partial<StepTrackState>; memory?: StepTrackMemory }): void;
+  snapshot?(): { state: StepTrackState; memory?: StepTrackMemory };
+};
+
+export interface PedestalHost<S extends PedestalStepTrack = StepTrack> {
+  /**
+   * The state object to work on, for a host that keeps the state in its own format (accessors are fine). The loaded
+   * state is written into it.
+   */
+  state?: PedestalState;
+  stepTrack?: S;
 }
 
 export interface PedestalOutput {
@@ -171,7 +192,7 @@ export interface PedestalOutput {
 export interface PedestalSnapshot {
   state: PedestalState;
   memory: PedestalMemory;
-  stepTrack: { state: StepTrackState; memory: StepTrackMemory };
+  stepTrack: { state: StepTrackState; memory?: StepTrackMemory };
 }
 
 export interface PedestalSaved {
@@ -180,9 +201,9 @@ export interface PedestalSaved {
   stepTrack?: { state?: Partial<StepTrackState>; memory?: StepTrackMemory };
 }
 
-export class Pedestal {
+export class Pedestal<S extends PedestalStepTrack = StepTrack> {
   readonly state: PedestalState;
-  readonly stepTrack: StepTrack;
+  readonly stepTrack: S;
   private memory: PedestalMemory;
 
   static defaultState(): PedestalState {
@@ -217,20 +238,23 @@ export class Pedestal {
     private readonly ctx: EquipmentContext,
     private readonly config: PedestalConfig = {},
     saved: PedestalSaved = {},
+    host: PedestalHost<S> = {},
   ) {
-    this.state = Pedestal.loadState(saved);
+    const loaded = Pedestal.loadState(saved);
+    this.state = host.state ? Object.assign(host.state, loaded) : loaded;
     this.memory = this.loadMemory(saved);
-    this.stepTrack = new StepTrack(ctx, saved.stepTrack?.state, saved.stepTrack?.memory);
+    this.stepTrack = host.stepTrack ?? (new StepTrack(ctx, saved.stepTrack?.state, saved.stepTrack?.memory) as PedestalStepTrack as S);
   }
 
   restore(saved: PedestalSaved): void {
     replaceState(this.state, Pedestal.loadState(saved));
     this.memory = this.loadMemory(saved);
-    this.stepTrack.restore({ state: saved.stepTrack?.state ?? {}, memory: saved.stepTrack?.memory });
+    this.stepTrack.restore?.({ state: saved.stepTrack?.state ?? {}, memory: saved.stepTrack?.memory });
   }
 
   snapshot(): PedestalSnapshot {
-    return structuredClone({ state: this.state, memory: this.memory, stepTrack: this.stepTrack.snapshot() });
+    const stepTrack = this.stepTrack.snapshot?.() ?? { state: this.stepTrack.state };
+    return structuredClone({ state: { ...this.state }, memory: this.memory, stepTrack: { ...stepTrack, state: { ...stepTrack.state } } });
   }
 
   /** A save without memory holds still where it is unless it names targets outside manual mode. */
@@ -333,6 +357,40 @@ export class Pedestal {
     return Math.hypot(this.separationDeg(to), this.windDePointingDeg, this.config.pointingSigmaDeg ?? 0);
   }
 
+  /**
+   * Finishes the power-up and lock delays that are due. `update` does this itself; a host with its own timers calls it
+   * when one fires, so the state does not wait for the next step.
+   */
+  runDueTimers(): { poweredUp: boolean; locked: boolean } {
+    const m = this.memory;
+    const now = this.ctx.clock.runMs();
+    const fired = { poweredUp: false, locked: false };
+    // A host may reset its clock. Start the delay again rather than wait for the old time.
+    const due = (at: number, delay: number) => (at - now > delay + 1 ? now + delay : at);
+    if (m.powerUpDueMs !== null) {
+      m.powerUpDueMs = due(m.powerUpDueMs, PEDESTAL_POWER_UP_MS);
+      if (m.powerUpDueMs <= now + 1e-6) {
+        m.powerUpDueMs = null;
+        this.state.isOperational = true;
+        fired.poweredUp = true;
+      }
+    }
+    if (m.lockDueMs !== null) {
+      m.lockDueMs = due(m.lockDueMs, AUTO_TRACK_ACQUIRE_MS);
+      if (m.lockDueMs <= now + 1e-6) {
+        m.lockDueMs = null;
+        this.state.isLocked = true;
+        fired.locked = true;
+      }
+    }
+    return fired;
+  }
+
+  /** The host moved the dish (a restore or a sync): no snap onto the target on the next step. */
+  cancelSnap(): void {
+    this.memory.snapPending = false;
+  }
+
   update(input: PedestalInput): PedestalOutput {
     const s = this.state;
     const m = this.memory;
@@ -340,7 +398,7 @@ export class Pedestal {
     s.isAcuFaulted = input.isAcuFaulted ?? false;
     if (input.windSpeedMps !== undefined) s.windSpeedMps = Math.max(0, input.windSpeedMps);
     m.hasArrived = false;
-    const frameDtS = this.advanceClock();
+    const frameDtS = this.advanceClock(input.frameMs);
     this.runDueTimers();
 
     const automation = !s.isAcuFaulted;
@@ -361,7 +419,10 @@ export class Pedestal {
         targetElDeg: s.targetElevationDeg,
         isSlewing: s.isSlewing,
         beamwidthDeg: input.beamwidthDeg,
-        beaconCnDb: input.beaconCnDb,
+        // Read only if the loop takes it: a host may measure on demand.
+        get beaconCnDb() {
+          return input.beaconCnDb;
+        },
       });
       if (beaconLock !== null) {
         s.isBeaconLocked = beaconLock;
@@ -369,11 +430,11 @@ export class Pedestal {
       }
     }
 
-    this.slew(frameDtS, offsets);
+    this.slew(frameDtS, offsets, input);
 
     if (automation && s.trackingMode === 'program-track' && s.targetId !== null) {
       this.checkProgramTrackLock(input);
-      this.checkProgramTrackArrival();
+      this.checkProgramTrackArrival(input);
     }
     this.updateBeacon(input.beaconCnDb);
     return this.outputs;
@@ -458,9 +519,14 @@ export class Pedestal {
   }
 
   /** Commands a move to the target's predicted direction by the shorter way round. */
-  moveToTarget(prediction: Direction): void {
+  moveToTarget(prediction: Direction | null): void {
     const s = this.state;
     if (!this.canCommand || s.targetId === null) return;
+    // Without a prediction only the step track starts over.
+    if (!prediction) {
+      this.rearmStepTrack();
+      return;
+    }
     s.targetAzimuthDeg = shortestPathAzimuth(s.azimuthDeg, prediction.azDeg);
     s.targetElevationDeg = prediction.elDeg;
     this.markRepositioningIfAway(s.targetAzimuthDeg, s.targetElevationDeg);
@@ -597,14 +663,21 @@ export class Pedestal {
   setStepTrack(isEnabled: boolean): void {
     const s = this.state;
     if (!this.canCommand || s.trackingMode !== 'program-track') return;
-    if (isEnabled) {
-      this.stepTrack.start();
-    } else {
-      this.stepTrack.stop();
-      s.isBeaconLocked = false;
+    if (!isEnabled) {
+      this.stopStepTrack();
+      return;
     }
-    s.isAutoTrackEnabled = isEnabled;
-    s.isAutoTrackSwitchUp = isEnabled;
+    this.stepTrack.start();
+    s.isAutoTrackEnabled = true;
+    s.isAutoTrackSwitchUp = true;
+  }
+
+  /** Disarms step track from any state, powered or not. */
+  stopStepTrack(): void {
+    this.stepTrack.stop();
+    this.state.isBeaconLocked = false;
+    this.state.isAutoTrackEnabled = false;
+    this.state.isAutoTrackSwitchUp = false;
   }
 
   private rearmStepTrack(): void {
@@ -644,13 +717,14 @@ export class Pedestal {
    * Returns the servo's time step, s, and banks a clock jump as slew budget. A jump is UTC (`nowMs`) moving further
    * than run time did.
    */
-  private advanceClock(): number {
+  private advanceClock(givenFrameMs: number | undefined): number {
     const m = this.memory;
     const runMs = this.ctx.clock.runMs();
     const utcMs = this.ctx.clock.nowMs();
     const delta = m.lastRunMs === null ? 0 : runMs - m.lastRunMs;
     // Without a previous step, or after a clock reset, assume 60 Hz.
-    const frameMs = delta > 0 ? delta : DEFAULT_FRAME_MS;
+    const stepMs = givenFrameMs ?? delta;
+    const frameMs = Number.isFinite(stepMs) && stepMs > 0 ? stepMs : DEFAULT_FRAME_MS;
     if (m.lastUtcMs !== null && utcMs - m.lastUtcMs > frameMs + SKIP_DETECT_MS) {
       m.skipBudgetMs += utcMs - m.lastUtcMs;
       m.skipFramesLeft = 2;
@@ -658,27 +732,6 @@ export class Pedestal {
     m.lastRunMs = runMs;
     m.lastUtcMs = utcMs;
     return Math.min(frameMs, MAX_FRAME_MS) / 1000;
-  }
-
-  private runDueTimers(): void {
-    const m = this.memory;
-    const now = this.ctx.clock.runMs();
-    // A host may reset its clock. Start the delay again rather than wait for the old time.
-    const due = (at: number, delay: number) => (at - now > delay + 1 ? now + delay : at);
-    if (m.powerUpDueMs !== null) {
-      m.powerUpDueMs = due(m.powerUpDueMs, PEDESTAL_POWER_UP_MS);
-      if (m.powerUpDueMs <= now + 1e-6) {
-        m.powerUpDueMs = null;
-        this.state.isOperational = true;
-      }
-    }
-    if (m.lockDueMs !== null) {
-      m.lockDueMs = due(m.lockDueMs, AUTO_TRACK_ACQUIRE_MS);
-      if (m.lockDueMs <= now + 1e-6) {
-        m.lockDueMs = null;
-        this.state.isLocked = true;
-      }
-    }
   }
 
   private targetOffsets(): { az: number; el: number } {
@@ -710,7 +763,7 @@ export class Pedestal {
    * Moves toward the target under the rate and acceleration limits. Each axis feeds the target's own rate forward, so
    * it follows a moving target without a standing lag, and brakes so it does not overshoot.
    */
-  private slew(frameDtS: number, offsets: { az: number; el: number }): void {
+  private slew(frameDtS: number, offsets: { az: number; el: number }, input: PedestalInput): void {
     const s = this.state;
     const m = this.memory;
     if (!this.canCommand) {
@@ -771,7 +824,7 @@ export class Pedestal {
     const wasSlewing = s.isSlewing;
     s.isSlewing = isMoving;
     if (!isMoving) {
-      if (wasSlewing) this.reportArrival();
+      if (wasSlewing) this.reportArrival(input);
       // A command that needed no move has no arrival.
       m.arrivalPending = false;
     }
@@ -795,18 +848,19 @@ export class Pedestal {
     return step > ON_TARGET_DEG && !isClockSkip && step / frameDtS > maxRate * 3;
   }
 
-  private reportArrival(): void {
+  private reportArrival(input: PedestalInput): void {
     if (!this.memory.arrivalPending) return;
     this.memory.arrivalPending = false;
     this.memory.hasArrived = true;
+    input.onArrival?.();
   }
 
   /** A program track on a moving target never stops slewing: it has arrived once it holds lock on the target. */
-  private checkProgramTrackArrival(): void {
+  private checkProgramTrackArrival(input: PedestalInput): void {
     const s = this.state;
     if (!this.memory.arrivalPending || !s.isSlewing || !s.isLocked) return;
     const error = Math.max(Math.abs(s.targetAzimuthDeg - s.azimuthDeg), Math.abs(s.targetElevationDeg - s.elevationDeg));
-    if (error <= ON_TARGET_DEG) this.reportArrival();
+    if (error <= ON_TARGET_DEG) this.reportArrival(input);
   }
 
   /**
@@ -816,7 +870,7 @@ export class Pedestal {
   private checkProgramTrackLock(input: PedestalInput): void {
     const { prediction } = input;
     if (!prediction) {
-      this.state.isLocked = false;
+      this.setTrackLock(false, input);
       return;
     }
     const offsets = this.stepTrack.state.isEnabled
@@ -827,7 +881,13 @@ export class Pedestal {
       elDeg: Math.max(0, Math.min(90, prediction.elDeg + offsets.el)),
     };
     const lossDb = input.patternLossDb(this.separationDeg(commanded));
-    this.state.isLocked = commanded.elDeg > 0 && lossDb < PROGRAM_TRACK_LOCK_LOSS_DB;
+    this.setTrackLock(commanded.elDeg > 0 && lossDb < PROGRAM_TRACK_LOCK_LOSS_DB, input);
+  }
+
+  private setTrackLock(isLocked: boolean, input: PedestalInput): void {
+    if (this.state.isLocked === isLocked) return;
+    this.state.isLocked = isLocked;
+    input.onTrackLockChange?.();
   }
 
   private updateBeacon(cnDb: number | null | undefined): void {

@@ -40,6 +40,7 @@ the clock's step count.
 - Antenna gain and pattern are not in it. The host passes the -3 dB beamwidth and `patternLossDb(offAxisDeg)` at the tracking frequency.
 - Wind de-pointing has a random direction, so it is not added to the encoder angles. `offAxisDeg(direction)` combines it with the separation in quadrature.
 - A clock jump is `clock.nowMs()` moving more than 250 ms further than `clock.runMs()` in one step. The servo then spends that time at its rate limit. This is the one place a module reads `nowMs()` for behavior.
+- A host with its own state format passes a `PedestalState` of accessors and, if it runs its own step-track loop, that loop (`PedestalHost`). `frameMs`, `onArrival`, `onTrackLockChange` and `runDueTimers()` let it step the pedestal and report from its own event system.
 
 ## The antenna's RF side
 
