@@ -50,6 +50,7 @@ import { listReportSummaries, reportPath } from '@klgs/mission/procedures/report
 import { SESSION_ID } from './sessionData';
 import { PROCEDURES } from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/procedures/index';
 import { FIELD_NAMES } from '@klgs/mission/procedures/define';
+import { PROCEDURE_ENUMS } from '@klgs/mission-klsat/procedures';
 
 const dict = dictionary as any;
 const E = dict.enums as Record<string, Record<string, string>>;
@@ -1365,7 +1366,7 @@ export class Ground implements ReplayHost {
       telemetry: (target) => this.procTelemetry(target as TargetId),
       event: (kind, target, detail) => this.event(kind, target as TargetId, detail),
       reportDir: join(this.missionDir, 'procedures'),
-    }, PROCEDURES, { mnemonics: names, fields: FIELD_NAMES });
+    }, PROCEDURES, { mnemonics: names, fields: FIELD_NAMES, enums: PROCEDURE_ENUMS });
     r.startTimer();
     return r;
   }
