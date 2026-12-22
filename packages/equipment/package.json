@@ -11,6 +11,6 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "rftk": "file:../../vendor/rftk-ff072e4.tgz"
+    "rftk": "npm:@thkruz/rftk@^0.2.0"
   }
 }
