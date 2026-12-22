@@ -280,6 +280,7 @@ describe('mission flow with a scripted sim target', () => {
     const o = op(); await o.opened;
     sim.sendGps();
     let s = await waitFor(async () => { const x = await state(); return x.view!.gps.sim ? x : false; }, 'gps packet');
+    expect(s.view!.gps.receiverSimulated).toBe(false);
     expect(s.view!.gps.sim!.latDeg).toBeCloseTo(10.5);
     expect(s.view!.gps.real).toBeNull(); expect(s.view!.gps.realSent).toBe(false);
     expect(s.view!.subsystems.GPS.find((r) => r.label === 'Real coordinates')!.value).toBe('NOT SENT');

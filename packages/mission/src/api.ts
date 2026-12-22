@@ -124,6 +124,8 @@ export interface GpsView {
   receiverState: number;
   receiverText: string;
   receiverEnabled: boolean;
+  /** the craft says its receiver is a model, not hardware */
+  receiverSimulated: boolean;
   /** the real-coordinates switch as the craft reports it */
   realSent: boolean;
   satsInView: number | null;

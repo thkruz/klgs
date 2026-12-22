@@ -83,3 +83,11 @@ describe('limit layers', () => {
     expect(byMn(sysRowDefs(raw, {}, dev), 'BATT_V')).toMatchObject({ from: 'device', limits: { yellowHigh: 4.3 } });
   });
 });
+
+describe('KLSAT-2 block descriptions', () => {
+  it('name only blocks that exist', () => {
+    const read = (f: string) => JSON.parse(readFileSync(new URL(`../../../missions/klsat/profiles/spacecraft/${f}`, import.meta.url), 'utf8'));
+    const ids = read('klsat-1/systems.json').blocks.map((b: { id: string }) => b.id);
+    for (const id of Object.keys(read('klsat-2/descriptions.json').blocks)) expect(ids).toContain(id);
+  });
+});

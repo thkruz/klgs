@@ -1067,7 +1067,7 @@ export class Ground implements ReplayHost {
       },
       sim: hasSim ? { latDeg: g!.simLatDeg!, lonDeg: g!.simLonDeg!, altKm: g!.simAltKm ?? NaN, speedKmS: g!.simSpeedKmS ?? NaN } : null,
       receiverState: g?.receiverState ?? 0, receiverText: g ? name('gpsState', g.receiverState) : '-',
-      receiverEnabled: g?.receiverEnabled ?? true, realSent: g?.realSent ?? false,
+      receiverEnabled: g?.receiverEnabled ?? true, receiverSimulated: g?.receiverSimulated ?? false, realSent: g?.realSent ?? false,
       satsInView: g ? g.satsInView : null, satsUsed: g ? g.satsUsed : null,
       meanCn0DbHz: num(g?.meanCn0DbHz ?? null), hAccM: num(g?.hAccM ?? null), fixAgeS: num(g?.fixAgeS ?? null),
       real: hasReal ? { latDeg: g!.realLatDeg!, lonDeg: g!.realLonDeg!, altM: g!.realAltM ?? NaN } : null,
