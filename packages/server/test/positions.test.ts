@@ -7,7 +7,7 @@ import { GoBoard, POSITIONS, authKey, authKeyOfRecord, authorityRefusal, parsePo
 import type { AuthKey } from '../src/positions';
 import type { ClientMessage, ConsolePosition } from '@klgs/mission/api';
 
-const ALL: AuthKey[] = ['PING', 'CAPTURE', 'LIST_IMAGES', 'GET_IMAGE', 'SET_GPS', 'NOMINAL', 'SAFE', 'POWER_SAVE'];
+const ALL: AuthKey[] = ['PING', 'CAPTURE', 'LIST_IMAGES', 'GET_IMAGE', 'SET_GPS', 'SET_POINTING', 'NOMINAL', 'SAFE', 'POWER_SAVE'];
 const allowed = (role: 'operator' | 'instructor', pos: ConsolePosition) => ALL.filter((k) => authorityRefusal(role, pos, k) === null);
 
 describe('position authority table', () => {
@@ -44,6 +44,7 @@ describe('position authority table', () => {
     expect(authKey({ type: 'poll' })).toBeNull();
     expect(authKeyOfRecord('SET_MODE', { mode: 0 })).toBe('SAFE');
     expect(authKeyOfRecord('GET_IMAGE', { imageId: 3 })).toBe('GET_IMAGE');
+    expect(authKeyOfRecord('SET_POINTING', { pointing: 2 })).toBe('SET_POINTING');
   });
   it('parses positions, default FLIGHT', () => {
     expect(parsePosition('eps')).toBe('EPS'); expect(parsePosition('wall')).toBe('WALL'); expect(parsePosition('nonsense')).toBe('FLIGHT'); expect(parsePosition(null)).toBe('FLIGHT');

@@ -1,6 +1,7 @@
 export const APID = { HOUSEKEEPING: 1, SENSORS: 2, ATTITUDE: 3, COMMAND: 5, IMAGE_CHUNK: 8, VERIFICATION: 9, GPS: 10, CRAFT_STATUS: 11 } as const;
 export const OPCODE = {
   PING: 1, SET_MODE: 2, CAPTURE: 3, LIST_IMAGES: 4, GET_IMAGE: 5, SET_OVERRIDE: 6, CLEAR_OVERRIDE: 7, SET_GPS: 8, SET_FAULT: 9,
+  SET_POINTING: 10,
 } as const;
 export type OpcodeName = keyof typeof OPCODE;
 export const OPCODE_NAMES: Record<number, OpcodeName> = Object.fromEntries(
@@ -110,6 +111,8 @@ export interface CraftStatus extends TmBase {
   control?: { mode: number; modeReason: number; sunAngleDeg: number | null };
   /** Temperatures of the six faces and the inside, degC. Comes only after a control block. */
   thermal?: { tempC: (number | null)[]; heaterOn: boolean };
+  /** What the craft was told to point at (enum pointing) and how far its camera side is from the Earth's center. Comes only after a thermal block. */
+  pointing?: { target: number; nadirAngleDeg: number | null };
 }
 export interface ImageChunk extends TmBase {
   kind: 'imageChunk';
@@ -156,6 +159,8 @@ export interface Command extends Base {
   /** SET_FAULT: a number of the dictionary enum fault, and whether it is switched on */
   fault?: number;
   active?: boolean;
+  /** SET_POINTING: a number of the dictionary enum pointing */
+  pointing?: number;
   /** SET_OVERRIDE, CLEAR_OVERRIDE */
   channel?: number;
   value?: number;
