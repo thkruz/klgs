@@ -1,4 +1,5 @@
-import { autonomyOf, craftFromHello, sensorSources } from '../src/ground';
+import { craftFromHello } from '../src/ground';
+import { autonomyOf, sensorSources } from '@klgs/mission-klsat/telemetry';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
