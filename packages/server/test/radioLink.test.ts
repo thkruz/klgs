@@ -111,7 +111,25 @@ describe('the modeled radio link in a ground session', () => {
     expect(acks()).toHaveLength(2); expect(r.snap().view!.playback.count).toBe(4);
   });
 
+  it('runs the receive chain on the link carrier and shows it', () => {
+    const r = make(); r.state(r.pass().mid); r.att(); r.step(1000); r.snap(); r.step(1000);
+    const { radio, receiveChain } = r.snap().view!;
+    expect(receiveChain!.lnaInputDbm).toBeCloseTo(radio!.carrierDbm!, 6);
+    expect(receiveChain!.systemTemperatureK).toBeCloseTo(150, 6);
+    expect(receiveChain!.outputDbm).not.toBeNull();
+  });
+
+  it('receives no downlink frame while the LNB has no power', () => {
+    const r = make(); r.state(r.pass().mid); r.att(); expect(r.received()).toBe(1);
+    (r.g as any).t.sim.radio.chain.frontEnd.lnb.setPower(false);
+    r.step(1000); r.snap(); r.step(1000);
+    for (let i = 0; i < 10; i++) r.att();
+    expect(r.received()).toBe(1);
+    expect(r.snap().view!.radio!.state).toBe('none');
+    expect(r.snap().view!.receiveChain).toMatchObject({ lnb: { powered: false }, lnaInputDbm: null, outputDbm: null, systemTemperatureK: null });
+  });
+
   it('changes nothing for a craft without a radio', () => {
-    const r = make(false); r.state(r.pass().aos - 600_000); r.att(); expect(r.received()).toBe(1); expect(r.snap().view!.radio).toBeNull(); expect(r.snap().instructor!.link).toBeNull();
+    const r = make(false); r.state(r.pass().aos - 600_000); r.att(); expect(r.received()).toBe(1); expect(r.snap().view!.radio).toBeNull(); expect(r.snap().view!.receiveChain).toBeNull(); expect(r.snap().instructor!.link).toBeNull();
   });
 });
