@@ -76,6 +76,12 @@ describe('Lnb signal path', () => {
     expect(lnb.outputs[0].isSpectrumInverted).toBe(false);
   });
 
+  it('cancels an inversion the carrier already has', () => {
+    const { lnb, run } = rig();
+    run(1, input([{ ...rf('a', 4880e6, -80), isSpectrumInverted: true }]));
+    expect(lnb.outputs[0].isSpectrumInverted).toBe(false);
+  });
+
   it('moves the IF down on the low side and up on the inverted side with LO error', () => {
     const { lnb } = rig();
     lnb.state.frequencyError = 1000;

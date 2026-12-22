@@ -38,6 +38,8 @@ export interface BaseCarrier {
   notchLossDb?: number;
   /** The last stage the carrier passed. */
   origin: SignalOrigin;
+  /** A converter's LO sat above the signal an odd number of times, so the spectrum is mirrored. */
+  isSpectrumInverted?: boolean;
 }
 
 export interface RfCarrier extends BaseCarrier {
@@ -46,6 +48,4 @@ export interface RfCarrier extends BaseCarrier {
 
 export interface IfCarrier extends BaseCarrier {
   frequency: IfFrequency;
-  /** The local oscillator was above the carrier, so the IF spectrum is mirrored. */
-  isSpectrumInverted?: boolean;
 }

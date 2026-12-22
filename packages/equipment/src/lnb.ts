@@ -248,7 +248,8 @@ export class Lnb {
         frequency,
         power: (c.power - lossDb - input.ifCableLossDb) as dBm,
         phaseNoiseDbcHz: combinePhaseNoiseDbcHz(c.phaseNoiseDbcHz, loPhaseNoise),
-        isSpectrumInverted: this.isSpectrumInverted(c.frequency),
+        // Toggles, so an inversion already in the signal cancels.
+        isSpectrumInverted: this.isSpectrumInverted(c.frequency) !== !!c.isSpectrumInverted,
         origin: SignalOrigin.LOW_NOISE_BLOCK,
       });
     }

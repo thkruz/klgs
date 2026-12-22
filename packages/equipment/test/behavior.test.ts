@@ -111,6 +111,15 @@ describe('Buc', () => {
     expect(unit.injectionMode()).toBe('high');
   });
 
+  it('marks a high-side output as spectrum inverted, and a low-side one not', () => {
+    expect(buc().unit.outputs[0].isSpectrumInverted).toBe(true);
+    // A second inversion cancels the first.
+    expect(buc({}, [{ signalId: 'a', frequency: 1.2e9, power: -20, bandwidth: 1e6, isSpectrumInverted: true }]).unit.outputs[0].isSpectrumInverted).toBe(false);
+    const low = buc({ loFrequency: 4900 as BucState['loFrequency'] });
+    expect(low.unit.injectionMode()).toBe('low');
+    expect(low.unit.outputs[0].isSpectrumInverted).toBeUndefined();
+  });
+
   it('compresses by 1 dB at P1dB', () => {
     // Input whose linear output would be 1 dB over P1dB.
     const { unit } = buc({}, [{ signalId: 'a', frequency: 1.2e9, power: 1, bandwidth: 1e6 }]);

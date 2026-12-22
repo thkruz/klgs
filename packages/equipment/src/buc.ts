@@ -251,6 +251,8 @@ export class Buc {
     this.outputs = inBand.map(({ sig, rfHz }) => ({
       ...sig,
       frequency: rfHz,
+      // High-side injection (LO - IF) mirrors the spectrum.
+      ...(rfHz < this.state.loFrequency * 1e6 && { isSpectrumInverted: !sig.isSpectrumInverted }),
       power: (sig.power + gain) as dBm,
       phaseNoiseDbcHz: phaseNoise,
       origin: SignalOrigin.BUC,
