@@ -115,12 +115,23 @@ export interface NextEvent { kind: string; inS: number; tS: number }
 export interface HistoryPoint { t: number; v: number | null; playback: boolean }
 export interface HistoryFull { t: number; physical: number | null; simulated: number | null; effective: number | null; playback: boolean }
 
+/** Unit vectors in the inertial frame of date, for drawing beside an attitude in the same frame. The zenith is opposite to [nadir]. */
+export interface OrbitDirections {
+  /** to the center of the Earth */
+  nadir: [number, number, number];
+  sun: [number, number, number];
+  /** direction of flight, at a right angle to nadir; null until two positions have arrived */
+  inTrack: [number, number, number] | null;
+}
+
 export interface GpsView {
   /** a live GPS packet arrived within the staleness window */
   fresh: boolean;
   ageMs: number | null;
   /** simulated (modeled) sub-satellite point from the schedule track */
   sim: { latDeg: number; lonDeg: number; altKm: number; speedKmS: number } | null;
+  /** where the Earth, the Sun and the direction of flight are, at the time of the attitude shown; null for a craft without an inertial attitude */
+  directions: OrbitDirections | null;
   receiverState: number;
   receiverText: string;
   receiverEnabled: boolean;

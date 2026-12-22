@@ -27,6 +27,8 @@ import type { RunFile } from './runFile';
 import type { Appended } from './history';
 import systemsProfile from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/systems.json';
 import { parseCraftRadio } from '@klgs/space-link';
+import { missionTimeMs, orbitDirections } from './directions';
+import type { PositionSample } from './directions';
 import { missingRanges } from './imageRanges';
 import { PlaybackAck } from './playbackAck';
 import { RadioLink } from './radioLink';
@@ -98,7 +100,7 @@ interface TargetState {
   lastHk: Housekeeping | null; lastHkAt: number;
   lastFrameAt: number;
   lastAtt: Attitude | null; lastAttAt: number;
-  lastGps: Gps | null; lastGpsAt: number;
+  lastGps: Gps | null; lastGpsAt: number; positions: PositionSample[];
   sensorSources: SensorSources | null;
   autonomy: Autonomy | null;
   thermal: CraftThermal | null;
@@ -121,7 +123,7 @@ interface TargetState {
 }
 
 const newTarget = (id: TargetId): TargetState => ({
-  id, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, lastHk: null, lastHkAt: 0, lastFrameAt: 0, lastAtt: null, lastAttAt: 0, lastGps: null, lastGpsAt: 0, sensorSources: null, autonomy: null, gaps: [], playback: [],
+  id, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, lastHk: null, lastHkAt: 0, lastFrameAt: 0, lastAtt: null, lastAttAt: 0, lastGps: null, positions: [], lastGpsAt: 0, sensorSources: null, autonomy: null, gaps: [], playback: [],
   playbackReceivedAt: null, freshAfter: 0, history: [], commands: [], sentBytes: new Map(), assemblies: new Map(),
   imageList: new Map(), lastSeq: new Map(), seqGaps: 0, seq: new SequenceCounter(), scheduleSent: null, clockAnchor: null,
   overrides: new Map(), thermal: null, faults: new Set(), radio: null, autoListKey: null, autoListAtMs: 0,
@@ -555,7 +557,7 @@ export class Ground implements ReplayHost {
     }
     switch (p.kind) {
       case 'housekeeping': this.onHousekeeping(s, p, now); break;
-      case 'gps': if (!p.playback) { s.lastGps = p; s.lastGpsAt = now; s.lastFrameAt = now; } break;
+      case 'gps': if (!p.playback) { notePosition(s, p); s.lastGps = p; s.lastGpsAt = now; s.lastFrameAt = now; } break;
       case 'sensors': case 'craftStatus':
         if (p.kind === 'sensors' && !p.playback) s.sensorSources = sensorSources(p.fieldSources);
         if (p.kind === 'craftStatus' && !p.playback) {
@@ -859,7 +861,7 @@ export class Ground implements ReplayHost {
     sched.missionId = this.missionId;
     sched.linkMode = this.linkModeConfigured;
     s.scheduleSent = { sentAtMs: this.now(), ackAtMs: null, missionId: this.missionId, schedule: sched };
-    s.clockAnchor = { realMs: this.now(), missionS: 0 };
+    s.clockAnchor = { realMs: this.now(), missionS: 0 }; s.positions = [];
     { const j = JSON.stringify(sched); s.link.send(j); this.ifaces.tx(s.id, j.length, false); }
     this.writeMissionConfig();
     this.event('schedule_sent', target, { rate: sched.rate, startUtcMs: sched.startUtcMs, linkMode: sched.linkMode, events: sched.events.length, validForS: sched.validForS, sentAtMs: s.scheduleSent.sentAtMs });
@@ -1137,6 +1139,7 @@ export class Ground implements ReplayHost {
         position: hasNet ? { latDeg: g!.netLatDeg!, lonDeg: g!.netLonDeg!, altM: g!.netAltM ?? NaN } : null,
       },
       sim: hasSim ? { latDeg: g!.simLatDeg!, lonDeg: g!.simLonDeg!, altKm: g!.simAltKm ?? NaN, speedKmS: g!.simSpeedKmS ?? NaN } : null,
+      directions: directionsOf(s),
       receiverState: g?.receiverState ?? 0, receiverText: g ? name('gpsState', g.receiverState) : '-',
       receiverEnabled: g?.receiverEnabled ?? true, receiverSimulated: g?.receiverSimulated ?? false, realSent: g?.realSent ?? false,
       satsInView: g ? g.satsInView : null, satsUsed: g ? g.satsUsed : null,
@@ -1437,6 +1440,28 @@ export function craftFromHello(hello: any): CraftIdentity | null {
   const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
   if (!text(c?.id) || !text(c?.name)) return null;
   return { id: c.id, name: c.name, attitudeReference: c.attitudeReference === 'inertial' ? 'inertial' : 'bench' };
+}
+
+/** Mission time at a packet's stamp; null between sending a schedule and the first housekeeping that follows it. */
+function missionMs(s: TargetState, packetUtcMs: number): number | null {
+  const sent = s.scheduleSent;
+  if (sent && (sent.ackAtMs === null || s.lastHkAt < sent.ackAtMs)) return null;
+  return missionTimeMs(packetUtcMs, s.lastHk, sent?.schedule ?? null);
+}
+
+/** Keep the two latest reported positions, at mission time. */
+function notePosition(s: TargetState, g: Gps) {
+  const utcMs = missionMs(s, g.utcMs);
+  if (utcMs === null || g.simLatDeg === null || g.simLonDeg === null || g.simAltKm === null) { s.positions = []; return; }
+  s.positions = [{ utcMs, latDeg: g.simLatDeg, lonDeg: g.simLonDeg, altKm: g.simAltKm }, ...s.positions.slice(0, 1)];
+}
+
+/** Directions at the time of the latest attitude. An attitude relative to the bench has none. */
+function directionsOf(s: TargetState): GpsView['directions'] {
+  const [last, before] = s.positions;
+  if (!last || craftFromHello(s.hello)?.attitudeReference !== 'inertial') return null;
+  const at = s.lastAtt ? missionMs(s, s.lastAtt.utcMs) : last.utcMs;
+  return at === null ? null : orbitDirections(last, before ?? null, at);
 }
 
 function summarize(p: Packet): string {
