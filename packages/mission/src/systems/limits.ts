@@ -149,6 +149,8 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
   for (const e of events) {
     if (e.target && e.target !== target) continue;
     const d = e.detail ?? {};
+    // The operator has to find a fault from its effects; the instructor has a log of its own.
+    if (d.name === 'SET_FAULT') continue;
     switch (e.kind) {
       case 'sys_event': out.push({ ...(d as SysEvent), t: e.t }); break;
       case 'command_sent': if (d.auto) break; out.push({ t: e.t, kind: 'CMD', tag: 'sent', level: 'info', text: `${d.name} sent${d.sends > 1 ? ` (send ${d.sends})` : ''}` }); break;

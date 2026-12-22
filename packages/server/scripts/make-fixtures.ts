@@ -164,6 +164,13 @@ for (const [name, p] of [
   ['craft-control-low-battery', craft(97, T0 + 25000, { control: { mode: 1, modeReason: 2, sunAngleDeg: null } } as Partial<Packet>)],
 ] as [string, Packet][]) out.push({ name, hex: toHex(encode(p)), decoded: decode(encode(p)) });
 
+// The thermal block of APID 11 and opcode 9 SET_FAULT (added without a version change). Appended last.
+for (const [name, p] of [
+  ['craft-thermal', craft(98, T0 + 26000, { control: { mode: 2, modeReason: 1, sunAngleDeg: 0.75 }, thermal: { tempC: [40.5, -6.25, 32, 3.5, 11, 12, 20.75], heaterOn: true } } as Partial<Packet>)],
+  cmd('cmd-set-fault-on', { commandId: 11, opcode: OPCODE.SET_FAULT, fault: 2, active: true }, 10),
+  cmd('cmd-set-fault-off', { commandId: 12, opcode: OPCODE.SET_FAULT, fault: 2, active: false }, 11),
+] as [string, Packet][]) out.push({ name, hex: toHex(encode(p)), decoded: decode(encode(p)) });
+
 const file = fileURLToPath(new URL('../../../missions/klsat/protocol/fixtures.json', import.meta.url));
 writeFileSync(file, JSON.stringify(out, null, 1) + '\n');
 console.log(`wrote ${out.length} fixtures`);

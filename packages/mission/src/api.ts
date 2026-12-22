@@ -195,7 +195,41 @@ export interface Autonomy {
   sunAngleDeg: number | null;
 }
 
+/** Temperatures from the newest live Craft status packet, degC. */
+export interface CraftThermal {
+  /** +X, -X, +Y, -Y, +Z, -Z. */
+  faces: (number | null)[]; inside: number | null; heaterOn: boolean;
+}
+
+/** The receiver of the modeled radio link as the station reads it. Signal values are null while there is no signal. */
+export interface RadioView {
+  /** cable: nothing is modeled, every frame arrives. none: no signal. weak: a signal, but under what the decoder needs. */
+  state: 'cable' | 'none' | 'weak' | 'locked';
+  frequencyHz: number; bitRateBps: number; requiredEbN0Db: number;
+  /** Where the dish points: the predicted direction of the craft. */
+  dish: { azDeg: number; elDeg: number } | null;
+  /** Signal power at the LNA input. */
+  carrierDbm: number | null;
+  ebN0Db: number | null; marginDb: number | null;
+  dopplerHz: number | null;
+}
+
+/** The true state of the modeled link. Instructor only: it gives away the craft's real position and attitude. */
+export interface LinkTruthView {
+  counts: { down: { arrived: number; lost: number }; up: { arrived: number; lost: number } };
+  /** Null while the link is a cable. Margins are null while no signal can pass. */
+  now: {
+    transmitting: boolean; azDeg: number; elDeg: number; rangeKm: number; pointingErrorDeg: number;
+    antenna: { index: number; offAxisDeg: number; gainDbi: number };
+    downMarginDb: number | null; upMarginDb: number | null;
+  } | null;
+}
+
 export interface View {
+  /** Null while the craft declares no radio (KLSAT-1 and phones never do). */
+  radio: RadioView | null;
+  /** Null while the craft sends no thermal block (KLSAT-1 never does). */
+  thermal: CraftThermal | null;
   /** Null while the craft sends no control block (KLSAT-1 never does). */
   autonomy: Autonomy | null;
   /** Per-sensor sources from the newest live Sensors packet; null while the craft sends none (KLSAT-1 never does). */
@@ -240,7 +274,7 @@ export interface View {
   parts: Record<string, Record<string, string>>;
   attitude: { q: [number, number, number, number]; stale: boolean; ageMs: number } | null;
   commands: CommandRecord[];
-  /** Command timeline, newest first, all commands of this target (operator and instructor), identical for every console. */
+  /** Command timeline, newest first, all commands of this target (operator and instructor), identical for every console. SET_FAULT is left out: the operator has to find a fault from its effects. */
   timeline: TimelineRow[];
   images: ImageInfo[];
   /** Last LIST_IMAGES result merged with the verified cache, newest first. Survives restarts. */
@@ -273,6 +307,10 @@ export interface InstructorView {
   commands: CommandRecord[];
   packets: { t: number; dir: 'rx' | 'tx'; target: TargetId; hex: string; summary: string }[];
   events: { t: number; kind: string; target?: TargetId; detail?: unknown }[];
+  /** Simulated failures this ground switched on and the craft confirmed, by dictionary number. */
+  faults: number[];
+  /** Null while the craft declares no radio. */
+  link: LinkTruthView | null;
   schedule: ScheduleInfo;
   lastExport: string | null;
   capabilities: unknown;
@@ -328,6 +366,8 @@ export type ClientMessage =
   | { type: 'poll' }
   | { type: 'override'; channel: number; value: number; durationS: number }
   | { type: 'clear_override'; channel: number }
+  /** Break or repair a part of a craft that models its hardware; fault is a number of the dictionary enum. */
+  | { type: 'fault'; fault: number; active: boolean }
   | { type: 'link_mode'; mode: 'MISSION' | 'ENGINEERING' }
   | { type: 'schedule_generate'; options?: { rate?: number; fromIso?: string; linkMode?: 'MISSION' | 'ENGINEERING'; fixture?: 'timer'; latDeg?: number; lonDeg?: number; altM?: number; maskDeg?: number } }
   | { type: 'schedule_load_bundled' }

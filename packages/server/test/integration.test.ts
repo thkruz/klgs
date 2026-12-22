@@ -276,6 +276,19 @@ describe('mission flow with a scripted sim target', () => {
     i.send({ type: 'clear_override', channel: 0 });
     await waitFor(async () => (await state('instructor')).instructor!.channels[0].override === null, 'override cleared');
   });
+  it('lets only the instructor break the hardware, and shows the operator nothing of it', async () => {
+    const o = op(); await o.opened;
+    const notice = new Promise<any>((ok) => o.ws.on('message', (d) => { const m = JSON.parse(d.toString()); if (m.type === 'notice') ok(m); }));
+    o.send({ type: 'fault', fault: 2, active: true });
+    expect((await notice).text).toMatch(/instructor only/);
+    const i = consoleWs('instructor'); await i.opened;
+    i.send({ type: 'fault', fault: 2, active: true }); i.send({ type: 'fault', fault: 99, active: true });
+    await waitFor(async () => (await state('instructor')).instructor!.faults.includes(2), 'fault confirmed');
+    expect((await state('instructor')).instructor!.faults).toEqual([2]);
+    expect(JSON.stringify(await state())).not.toContain('SET_FAULT');
+    i.send({ type: 'fault', fault: 2, active: false });
+    await waitFor(async () => (await state('instructor')).instructor!.faults.length === 0, 'fault repaired');
+  });
   it('shows the GPS block, withholds real coordinates until the instructor switches them on, and refuses the operator', async () => {
     const o = op(); await o.opened;
     sim.sendGps();
@@ -300,10 +313,8 @@ describe('mission flow with a scripted sim target', () => {
     await waitFor(async () => (await state()).view!.gps.real === null, 'real coordinates gone');
   });
   it('sends the Systems rows, limit state, trend and event log in the view', async () => {
-    sim.netPos = true; sim.gpsReal = false; sim.gpsNoFix = false; sim.sendGps();
-    // Keep contact fresh: rows do not take values from a stale frame, and frames go stale after 400 ms here.
-    const beacons = setInterval(() => sim.beacon(), 50);
-    const s = await waitFor(async () => { const x = await state(); return x.view!.sys.rows.WIFI_ACC?.v === 25 ? x : false; }, 'Wi-Fi accuracy row').finally(() => clearInterval(beacons));
+    sim.beacon(); sim.netPos = true; sim.gpsReal = false; sim.gpsNoFix = false; sim.sendGps();
+    const s = await waitFor(async () => { const x = await state(); return x.view!.sys.rows.WIFI_ACC?.v === 25 ? x : false; }, 'Wi-Fi accuracy row');
     const sys = s.view!.sys;
     expect(sys.rows.WIFI_ACC.state).toBe('nominal');
     expect(sys.rows.WIFI_ACC.lim).toMatchObject({ yellowHigh: 150, redHigh: 500 });
@@ -318,7 +329,7 @@ describe('mission flow with a scripted sim target', () => {
     sim.netPos = false; sim.sendGps();
   });
   it('keeps the Wi-Fi position apart from the GPS receiver position', async () => {
-    sim.netPos = true; sim.gpsReal = false; sim.gpsNoFix = false; sim.sendGps();
+    sim.beacon(); sim.netPos = true; sim.gpsReal = false; sim.gpsNoFix = false; sim.sendGps();
     let s = await waitFor(async () => { const x = await state(); return x.view!.gps.network.state === 2 ? x : false; }, 'network block');
     expect(s.view!.gps.network.stateText).toBe('POSITION');
     expect(s.view!.gps.network.accM).toBe(25); expect(s.view!.gps.network.ageS).toBe(7);
