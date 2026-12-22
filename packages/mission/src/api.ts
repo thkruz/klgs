@@ -6,7 +6,7 @@ export type Role = 'operator' | 'instructor';
 export type PositionId = 'FLIGHT' | 'EPS' | 'COMMS' | 'PAYLOAD';
 export type ConsolePosition = PositionId | 'WALL';
 export type GoStatus = 'GO' | 'NO-GO' | 'none';
-/** One row of the authority table (src/server/positions.ts); allow lists command keys (PING, CAPTURE, LIST_IMAGES, GET_IMAGE, SET_GPS, NOMINAL, SAFE, POWER_SAVE). */
+/** One row of the authority table (src/server/positions.ts); allow lists command keys (PING, CAPTURE, LIST_IMAGES, GET_IMAGE, SET_GPS, SET_POINTING, NOMINAL, SAFE, POWER_SAVE). */
 export interface PositionInfo { id: ConsolePosition; label: string; home: string; allow: 'all' | string[]; reports: boolean }
 export interface BoardEntry { position: PositionId; status: GoStatus; atMs: number | null; connected: boolean }
 export type Band = 'green' | 'yellow' | 'red' | 'none';
@@ -188,11 +188,15 @@ export type SensorSources = Record<'light' | 'pressure' | 'proximity' | 'accel' 
 
 /** What the craft does by itself, from its newest live Craft status packet. */
 export interface Autonomy {
-  control: 'OFF' | 'DETUMBLE' | 'SUN_POINTING' | 'WAIT_FOR_SUN' | 'UNKNOWN';
+  control: 'OFF' | 'DETUMBLE' | 'SUN_POINTING' | 'WAIT_FOR_SUN' | 'NADIR_POINTING' | 'DRIFT' | 'UNKNOWN';
   /** Why the operating mode last changed. */
   modeReason: 'START' | 'COMMAND' | 'LOW_BATTERY' | 'UNKNOWN';
   /** Angle between the pointing axis and the Sun as the craft's own sensors give it. */
   sunAngleDeg: number | null;
+  /** What the craft was told to point at; null for a craft without the pointing command. */
+  pointing: 'OFF' | 'SUN' | 'NADIR' | 'UNKNOWN' | null;
+  /** Angle between the camera side and the center of the Earth as the craft works it out. */
+  nadirAngleDeg: number | null;
 }
 
 /** Temperatures from the newest live Craft status packet, degC. */
@@ -370,7 +374,7 @@ export type ClientMessage =
   | { type: 'station_open' }
   | { type: 'station_mode'; mode: 'bench' | 'hackrf' | 'off' }
   | { type: 'select'; target: TargetId | null }
-  | { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS'; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean }
+  | { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean }
   | { type: 'resend'; commandId: number }
   | { type: 'proc'; action: RunAction; procedureId?: string; singleStep?: boolean; text?: string }
   | { type: 'new_token' }

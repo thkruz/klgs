@@ -559,7 +559,7 @@ export class Ground implements ReplayHost {
       case 'sensors': case 'craftStatus':
         if (p.kind === 'sensors' && !p.playback) s.sensorSources = sensorSources(p.fieldSources);
         if (p.kind === 'craftStatus' && !p.playback) {
-          const next = autonomyOf(p.control);
+          const next = autonomyOf(p.control, p.pointing);
           if (next?.modeReason === 'LOW_BATTERY' && s.autonomy?.modeReason !== 'LOW_BATTERY') this.event('low_battery_safe', s.id);
           s.autonomy = next;
           s.thermal = p.thermal ? { faces: p.thermal.tempC.slice(0, 6), inside: p.thermal.tempC[6], heaterOn: p.thermal.heaterOn } : null;
@@ -773,6 +773,10 @@ export class Ground implements ReplayHost {
         if (typeof m.gpsReceiver !== 'boolean' || typeof m.gpsReal !== 'boolean') bad = 'bad arguments';
         args.gpsReceiver = m.gpsReceiver ? 1 : 0; args.gpsReal = m.gpsReal ? 1 : 0;
         packet = { gpsReceiver: !!m.gpsReceiver, gpsReal: !!m.gpsReal };
+      }
+      if (m.name === 'SET_POINTING') {
+        if (m.pointing !== 0 && m.pointing !== 1 && m.pointing !== 2) bad = 'bad arguments';
+        args.pointing = m.pointing ?? -1; packet = { pointing: m.pointing };
       }
       if (m.name === 'GET_IMAGE') { const i = m.imageId ?? -1; if (!Number.isInteger(i) || i < 1 || i > 65535) bad = 'bad arguments'; args.imageId = i; packet = { imageId: i }; }
     } else if (m.type === 'override') {
@@ -1417,12 +1421,13 @@ export function sensorSources(codes: number[] | undefined): SensorSources | null
   return { light: at(0), pressure: at(1), proximity: at(2), accel: at(3), gyro: at(4), mag: at(5) };
 }
 
-/** The control block of a Craft status packet in words; null when the packet has none. */
-export function autonomyOf(c: { mode: number; modeReason: number; sunAngleDeg: number | null } | undefined): Autonomy | null {
+/** The control and pointing blocks of a Craft status packet in words; null when the packet has no control block. */
+export function autonomyOf(c: { mode: number; modeReason: number; sunAngleDeg: number | null } | undefined, p?: { target: number; nadirAngleDeg: number | null }): Autonomy | null {
   if (!c) return null;
   return {
-    control: (['OFF', 'DETUMBLE', 'SUN_POINTING', 'WAIT_FOR_SUN'] as const)[c.mode] ?? 'UNKNOWN',
+    control: (['OFF', 'DETUMBLE', 'SUN_POINTING', 'WAIT_FOR_SUN', 'NADIR_POINTING', 'DRIFT'] as const)[c.mode] ?? 'UNKNOWN',
     modeReason: (['START', 'COMMAND', 'LOW_BATTERY'] as const)[c.modeReason] ?? 'UNKNOWN', sunAngleDeg: c.sunAngleDeg,
+    pointing: p ? (['OFF', 'SUN', 'NADIR'] as const)[p.target] ?? 'UNKNOWN' : null, nadirAngleDeg: p?.nadirAngleDeg ?? null,
   };
 }
 
