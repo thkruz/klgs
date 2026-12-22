@@ -1,0 +1,69 @@
+import type { ClientMessage, PositionId, PositionInfo, Role, BoardEntry, GoStatus } from '@klgs/mission/api';
+
+/**
+ * Console positions. A position is chosen per console, apart from the role (operator or instructor). The role is the authorisation to
+ * use instructor functions; the position says which commands this seat may send. This table is the only place that says so: the server
+ * enforces it and sends it to every console in the state message, and the console only mirrors it.
+ */
+
+/** Command identity used by the authority table. SET_MODE is split by mode because the positions treat the modes differently. */
+export type AuthKey = 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'GET_IMAGE' | 'SET_GPS' | 'NOMINAL' | 'SAFE' | 'POWER_SAVE';
+
+export const POSITION_IDS: PositionId[] = ['FLIGHT', 'EPS', 'COMMS', 'PAYLOAD'];
+/** Positions that report GO / NO-GO to FLIGHT. */
+export const BOARD_POSITIONS: PositionId[] = ['EPS', 'COMMS', 'PAYLOAD'];
+
+export const POSITIONS: Record<PositionId | 'WALL', PositionInfo> = {
+  FLIGHT: { id: 'FLIGHT', label: 'Flight director', home: 'overview', allow: 'all', reports: false },
+  EPS: { id: 'EPS', label: 'Power', home: 'power', allow: ['NOMINAL', 'POWER_SAVE'], reports: true },
+  COMMS: { id: 'COMMS', label: 'Comms', home: 'comms', allow: ['PING'], reports: true },
+  PAYLOAD: { id: 'PAYLOAD', label: 'Payload', home: 'payload', allow: ['CAPTURE', 'LIST_IMAGES', 'GET_IMAGE'], reports: true },
+  WALL: { id: 'WALL', label: 'Wall display', home: 'overview', allow: [], reports: false },
+};
+
+export function parsePosition(v: unknown): PositionId | 'WALL' {
+  const s = String(v ?? '').toUpperCase();
+  return s === 'WALL' ? 'WALL' : (POSITION_IDS as string[]).includes(s) ? (s as PositionId) : 'FLIGHT';
+}
+
+/** The authority key of a command message, or null for a message that is not a command. */
+export function authKey(m: ClientMessage): AuthKey | null {
+  if (m.type !== 'command') return null;
+  if (m.name === 'SET_MODE') return m.mode === 0 ? 'SAFE' : m.mode === 2 ? 'POWER_SAVE' : 'NOMINAL';
+  return m.name;
+}
+
+/** The authority key of a stored command record (name and arguments), for resend. */
+export function authKeyOfRecord(name: string, args: Record<string, number>): AuthKey | null {
+  if (name === 'SET_MODE') return args.mode === 0 ? 'SAFE' : args.mode === 2 ? 'POWER_SAVE' : 'NOMINAL';
+  return (['PING', 'CAPTURE', 'LIST_IMAGES', 'GET_IMAGE', 'SET_GPS'] as string[]).includes(name) ? (name as AuthKey) : null;
+}
+
+/** Why this console may not send the command, or null when it may. The instructor role keeps full authority at every position. */
+export function authorityRefusal(role: Role, position: PositionId | 'WALL', key: AuthKey, table: Record<string, PositionInfo> = POSITIONS): string | null {
+  if (role === 'instructor' && position !== 'WALL') return null;
+  // SET_GPS can expose the phone owner's real location: protocol/PROTOCOL.md makes it an instructor command, whatever the position.
+  if (key === 'SET_GPS') return position === 'WALL' ? 'the wall display is read-only' : 'SET_GPS is an instructor command (any position, instructor role)';
+  const p = table[position];
+  if (p.allow === 'all' || p.allow.includes(key)) return null;
+  if (position === 'WALL') return 'the wall display is read-only';
+  const label = key === 'NOMINAL' ? 'SET_MODE NOMINAL' : key === 'SAFE' ? 'SET_MODE SAFE' : key === 'POWER_SAVE' ? 'SET_MODE POWER_SAVE' : key;
+  return key === 'SAFE' ? 'only the FLIGHT position may command SAFE' : `${label} is outside the ${position} position's authority`;
+}
+
+/** GO / NO-GO board of one target. */
+export class GoBoard {
+  private s = new Map<PositionId, { status: GoStatus; atMs: number | null }>();
+  constructor() { for (const p of BOARD_POSITIONS) this.s.set(p, { status: 'none', atMs: null }); }
+  /** Returns false for a position that does not report. */
+  set(position: PositionId | 'WALL', status: GoStatus, now: number): boolean {
+    if (!BOARD_POSITIONS.includes(position as PositionId)) return false;
+    this.s.set(position as PositionId, { status, atMs: now });
+    return true;
+  }
+  /** Reset every position to no report. */
+  poll(now: number) { for (const p of BOARD_POSITIONS) this.s.set(p, { status: 'none', atMs: now }); }
+  view(connected: (p: PositionId) => boolean): BoardEntry[] {
+    return BOARD_POSITIONS.map((p) => ({ position: p, status: this.s.get(p)!.status, atMs: this.s.get(p)!.atMs, connected: connected(p) }));
+  }
+}

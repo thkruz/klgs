@@ -1,0 +1,104 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WebSocket } from 'ws';
+import { startServer } from '../src/app';
+import type { RunningServer } from '../src/app';
+import type { ClientMessage, Snapshot } from '@klgs/mission/api';
+import { FakeFlight } from './fakeFlight';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let srv: RunningServer; let dir: string; let flight: FakeFlight; let beat: ReturnType<typeof setInterval>;
+const socks: WebSocket[] = [];
+
+function consoleAt(role: 'operator' | 'instructor', pos: string) {
+  const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/console?role=${role}&pos=${pos}`);
+  socks.push(ws);
+  const c = { last: null as Snapshot | null, notices: [] as string[], send: (m: ClientMessage) => ws.send(JSON.stringify(m)) };
+  ws.on('message', (d) => { const m = JSON.parse(String(d)); if (m.type === 'state') c.last = m; else if (m.type === 'notice') c.notices.push(m.text); });
+  return c;
+}
+async function until<T>(fn: () => T | false | undefined | null, what: string, ms = 6000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); await sleep(40); }
+}
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'klsat-proc-int-'));
+  srv = await startServer({ port: 0, devToken: 'dev', sessionsDir: join(dir, 'sessions'), frameStaleMs: 1500, autoListMinMs: 300, broadcastMs: 80, quiet: true });
+  flight = new FakeFlight({ port: srv.port, token: 'dev', target: 'sim', soc: 80 });
+  await flight.connect(); flight.hello();
+  await until(() => flight.messages.find((m) => m.type === 'paired'), 'paired');
+  flight.mode = 1; flight.linkMode = 0; // ENGINEERING link: commands allowed without contact
+  beat = setInterval(() => { if (flight.open) flight.beacon(); }, 100);
+});
+afterAll(async () => { clearInterval(beat); for (const s of socks) try { s.close(); } catch { /* ignore */ } try { flight.close(); } catch { /* ignore */ } await srv.close(); await sleep(300); rmSync(dir, { recursive: true, force: true }); });
+
+const run = (c: ReturnType<typeof consoleAt>) => c.last?.view?.procedures.run ?? null;
+
+describe('procedures on the ground', () => {
+  it('flies the pass start checkout to completion; every console sees the run, the timeline marks the command, the report is served', async () => {
+    const flightCon = consoleAt('operator', 'FLIGHT'); const wall = consoleAt('operator', 'WALL'); const eps = consoleAt('operator', 'EPS');
+    await until(() => flightCon.last?.view?.mode === 'NOMINAL' && wall.last?.view && eps.last?.view, 'views');
+    flightCon.send({ type: 'proc', action: 'start', procedureId: 'pass-start-checkout' });
+    await until(() => run(flightCon)?.state === 'waiting-operator' && run(flightCon)?.prompt?.kind === 'confirm', 'confirm prompt');
+    // every console, including the wall, sees the same run and the current step
+    await until(() => run(wall)?.current === run(flightCon)?.current && run(eps)?.runId === run(flightCon)?.runId, 'run seen by all');
+    const v = run(flightCon)!;
+    expect(v.steps.slice(0, 8).map((s) => s.result)).toEqual(Array(8).fill('passed'));
+    // EPS did not start it and may not control it
+    eps.send({ type: 'proc', action: 'continue' });
+    await until(() => eps.notices.find((n) => /only the console that started the run \(FLIGHT\)/.test(n)), 'refusal notice');
+    wall.send({ type: 'proc', action: 'continue' });
+    await until(() => wall.notices.find((n) => /read-only/.test(n)), 'wall refused');
+    flightCon.send({ type: 'proc', action: 'continue' });
+    await until(() => run(flightCon)?.state === 'completed', 'completed');
+    const done = run(flightCon)!;
+    expect(done.reportId).toBe(done.runId);
+    const tl = flightCon.last!.view!.timeline.find((r) => r.name === 'PING' && r.procedure);
+    expect(tl?.procedure).toEqual({ id: 'pass-start-checkout', step: 5 });
+    expect(tl?.final).toBe('COMPLETED');
+    const j = await (await fetch(`http://127.0.0.1:${srv.port}/api/procedure-report/${done.runId}.json`)).json() as any;
+    expect(j.outcome).toBe('completed'); expect(j.startedBy).toEqual({ role: 'operator', position: 'FLIGHT' });
+    expect(j.steps[4].commands[0].finalStage).toBe('completed'); expect(j.steps[6].seen).toMatch(/BATT_SOC nominal/);
+    const md = await (await fetch(`http://127.0.0.1:${srv.port}/api/procedure-report/${done.runId}.md`)).text();
+    expect(md).toMatch(/Pass start checkout/);
+    expect((await fetch(`http://127.0.0.1:${srv.port}/api/procedure-report/nope.md`)).status).toBe(404);
+    const cat = await (await fetch(`http://127.0.0.1:${srv.port}/api/procedures`)).json() as any[];
+    expect(cat.map((p) => p.id)).toContain('safe-recovery'); expect(cat[0].steps[0].n).toBe(1);
+    expect(flightCon.last!.view!.procedures.reports[0].runId).toBe(done.runId);
+    expect(existsSync(join(dir, 'sessions', srv.ground.missionId, 'procedures', `${done.runId}.md`))).toBe(true);
+  });
+
+  it('a hazardous step needs the typed word, and a position without authority has its command refused', async () => {
+    const eps = consoleAt('operator', 'EPS');
+    await until(() => eps.last?.view, 'eps view');
+    eps.send({ type: 'proc', action: 'start', procedureId: 'power-save' });
+    await until(() => run(eps)?.prompt?.kind === 'confirm', 'confirm');
+    eps.send({ type: 'proc', action: 'continue' });
+    await until(() => run(eps)?.prompt?.kind === 'hazard', 'hazard prompt');
+    const sent = flight.received.length;
+    eps.send({ type: 'proc', action: 'confirm', text: 'WRONG' });
+    await until(() => eps.notices.find((n) => /does not match/.test(n)), 'wrong word notice');
+    expect(flight.received.length).toBe(sent);
+    eps.send({ type: 'proc', action: 'confirm', text: 'sleep' });
+    await until(() => flight.received.length === sent + 1, 'command sent');
+    // the fake craft takes the mode; the run waits for contact (canCommand stays true on ENGINEERING) and leaves power save by itself
+    await until(() => run(eps)?.state === 'completed' || run(eps)?.state === 'failed', 'end of power save run', 15000);
+    const r = run(eps)!;
+    expect(r.steps[5].commandIds).toHaveLength(1);
+    expect(flight.effects.setMode).toBeGreaterThanOrEqual(1);
+    await until(() => !run(eps) || run(eps)!.state !== 'running', 'idle');
+    eps.send({ type: 'proc', action: 'dismiss' });
+    // PAYLOAD may not send SET_MODE: the take-picture procedure's first command is CAPTURE (allowed), so use an instructor-free check via EPS and CAPTURE
+    eps.send({ type: 'proc', action: 'start', procedureId: 'take-and-retrieve-picture' });
+    await until(() => run(eps)?.state === 'failed', 'authority failure', 8000);
+    const f = run(eps)!;
+    expect(f.steps.find((s) => s.result === 'failed')?.detail).toMatch(/CAPTURE refused: CAPTURE is outside the EPS position's authority/);
+    eps.send({ type: 'proc', action: 'abort' });
+    await until(() => run(eps)?.state === 'aborted', 'aborted');
+    const j = JSON.parse(readFileSync(join(dir, 'sessions', srv.ground.missionId, 'procedures', `${run(eps)!.runId}.json`), 'utf8'));
+    expect(j.outcome).toBe('aborted');
+  });
+});

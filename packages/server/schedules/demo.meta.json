@@ -1,0 +1,38 @@
+{
+ "generator": "ootk-live",
+ "label": "KLSAT-1 demo: pass, loss of signal with eclipse and capture, reacquisition on the next pass",
+ "station": {
+  "name": "Wallops Island, VA",
+  "latDeg": 37.94,
+  "lonDeg": -75.46,
+  "altM": 10,
+  "maskDeg": 5
+ },
+ "windowSimS": 5695,
+ "realDurationS": 475,
+ "startIso": "2026-12-19T09:40:30.000Z",
+ "passes": [
+  {
+   "aosS": -461,
+   "losS": 120,
+   "maxElDeg": 69.9
+  },
+  {
+   "aosS": 5515,
+   "losS": 5940,
+   "maxElDeg": 14
+  }
+ ],
+ "eclipses": [
+  {
+   "enterS": 3579,
+   "exitS": 5633
+  }
+ ],
+ "captureTS": 2818,
+ "notes": [
+  "Consecutive passes over one station are about 90 minutes apart; the second pass is the genuine next pass.",
+  "rate 12 simulated s per real s makes the 5695 s window last about 475 real s.",
+  "Penumbra counts as sunlit. Sun state = umbra while ECLIPSE_ENTER is open, else penumbra while PENUMBRA_ENTER is open, else sunlit."
+ ]
+}

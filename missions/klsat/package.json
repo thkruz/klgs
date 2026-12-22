@@ -1,0 +1,19 @@
+{
+  "name": "@klgs/mission-klsat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "KLSAT-1 wire codec, profiles, limits and procedures",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./protocol/*": "./protocol/*",
+    "./assets/*": "./assets/*",
+    "./profiles/*.json": "./profiles/*.json",
+    "./profiles/*": "./profiles/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@klgs/mission": "*"
+  }
+}

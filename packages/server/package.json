@@ -1,0 +1,27 @@
+{
+  "name": "@klgs/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Headless ground session with its HTTP and WebSocket interface",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": "./src/app.ts",
+    "./schedules/*": "./schedules/*",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "schedule": "tsx scripts/make-schedule.ts",
+    "fixtures": "tsx scripts/make-fixtures.ts"
+  },
+  "dependencies": {
+    "@klgs/mission": "*",
+    "@klgs/mission-klsat": "*",
+    "@klgs/passes": "*",
+    "@klgs/payload": "*",
+    "@klgs/station": "*",
+    "ootk": "8.4.0",
+    "ws": "8.23.4"
+  }
+}

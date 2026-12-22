@@ -1,0 +1,7 @@
+{"t":1767225599000,"kind":"mission_start","detail":{"missionId":"m-20260101-01"}}
+{"t":1767225600000,"kind":"hello","target":"phone","detail":{"type":"hello","protocol":2,"target":"phone","build":"0.0.0-fixture","capabilities":{"battery":true,"camera":true},"device":{"manufacturer":"LGE","model":"Nexus 5"}}}
+{"t":1767225620000,"kind":"contact_changed","target":"phone","detail":{"contact":"YES"}}
+{"t":1767225630000,"kind":"command_sent","target":"phone","detail":{"commandId":7,"name":"PING","args":{},"sends":1,"role":"operator","position":"FLIGHT"}}
+{"t":1767225660000,"kind":"contact_changed","target":"phone","detail":{"contact":"NO"}}
+{"t":1767225690000,"kind":"sys_event","target":"phone","detail":{"kind":"LIMIT","level":"warning","tag":"EPS_SOC","text":"EPS_SOC 76.0 % below red low"}}
+{"t":1767225700000,"kind":"command_refused","target":"phone","detail":{"name":"CAPTURE","reason":"no contact (ground refused, MISSION link mode)"}}

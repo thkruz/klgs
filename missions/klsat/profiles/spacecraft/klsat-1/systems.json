@@ -1,0 +1,1859 @@
+{
+ "schema": "klsat.systems/1",
+ "note": "Block diagram of the simulated system of systems, drawn by the Systems tab of the ground console. Positions are layout hints in diagram units (1830 x 800). Format: ground/README.md. Rows carry a mnemonic, optional limits (redLow, yellowLow, yellowHigh, redHigh; min and max span the range bar) and optional num (numeric source when the binding is not a channel or sensor) and staleAfterS.",
+ "size": {
+  "w": 1830,
+  "h": 800
+ },
+ "segments": [
+  {
+   "id": "space",
+   "label": "SPACE SEGMENT: KLSAT-1",
+   "box": {
+    "x": 4,
+    "y": 0,
+    "w": 1202,
+    "h": 700
+   }
+  },
+  {
+   "id": "link",
+   "label": "RF LINK",
+   "box": {
+    "x": 1230,
+    "y": 230,
+    "w": 264,
+    "h": 470
+   }
+  },
+  {
+   "id": "ground",
+   "label": "GROUND SEGMENT",
+   "box": {
+    "x": 1514,
+    "y": 230,
+    "w": 312,
+    "h": 470
+   }
+  }
+ ],
+ "blocks": [
+  {
+   "id": "solar",
+   "short": {
+    "phone": "Modeled from the schedule",
+    "sim": "Modeled from the schedule"
+   },
+   "label": "Solar panels",
+   "segment": "space",
+   "subsystem": "EPS",
+   "box": {
+    "x": 18,
+    "y": 40,
+    "w": 206,
+    "h": 176
+   },
+   "tab": "power",
+   "parts": [
+    "eps"
+   ],
+   "mode": {
+    "view": "sun",
+    "kind": "modeled"
+   },
+   "values": [
+    {
+     "label": "Generation",
+     "bind": {
+      "channel": "EPS_GEN"
+     },
+     "unit": "W",
+     "decimals": 1,
+     "mnemonic": "PNL_GEN",
+     "limits": {
+      "min": 0,
+      "max": 4
+     }
+    },
+    {
+     "label": "Sunlight (modeled)",
+     "bind": {
+      "channel": "SUN_ILLUM",
+      "kind": "modeled"
+     },
+     "unit": "lx",
+     "decimals": 0,
+     "mnemonic": "SUN_ILLUM",
+     "limits": {
+      "min": 0,
+      "max": 130000
+     }
+    },
+    {
+     "label": "Phone light (not used)",
+     "bind": {
+      "sensor": "SENS_LIGHT"
+     },
+     "unit": "lx",
+     "decimals": 0,
+     "unused": true,
+     "mnemonic": "PHN_LUX",
+     "limits": {
+      "min": 0,
+      "max": 1000
+     }
+    }
+   ],
+   "about": "Cells on the outer faces turn sunlight into electrical power. In eclipse they make nothing.",
+   "standIn": {
+    "phone": "There are no real solar cells and no real Sun. The mission schedule says whether the craft is in sunlight or in Earth's shadow, and the console makes up both numbers from that: how bright the sunlight is, and how much power the panels make (a fixed power in sunlight or partial shadow, none in full shadow). The phone's own light sensor is shown too, but it only reads the room around the phone. It is not used for either number.",
+    "sim": "There are no real solar cells and no real Sun. The mission schedule says whether the craft is in sunlight or in Earth's shadow, and the simulator makes up both numbers from that: how bright the sunlight is, and how much power the panels make. The simulator's own light reading is shown too, but it is not used for either number."
+   }
+  },
+  {
+   "id": "reg",
+   "short": {
+    "phone": "Not modeled",
+    "sim": "Not modeled"
+   },
+   "label": "Charge regulation",
+   "segment": "space",
+   "subsystem": "EPS",
+   "box": {
+    "x": 260,
+    "y": 40,
+    "w": 206,
+    "h": 176
+   },
+   "tab": "power",
+   "parts": [
+    "eps"
+   ],
+   "notModeled": true,
+   "values": [],
+   "about": "A regulator (often with maximum power point tracking) matches the panel voltage to the battery and the power bus.",
+   "standIn": {
+    "phone": "Not modeled. There is no regulator and no power bus: the model just adds generation to the battery and subtracts load.",
+    "sim": "Not modeled. There is no regulator and no power bus: the model just adds generation to the battery and subtracts load."
+   }
+  },
+  {
+   "id": "battery",
+   "short": {
+    "phone": "Phone battery",
+    "sim": "Battery model"
+   },
+   "label": "Battery",
+   "segment": "space",
+   "subsystem": "EPS",
+   "box": {
+    "x": 502,
+    "y": 40,
+    "w": 206,
+    "h": 176
+   },
+   "tab": "power",
+   "parts": [
+    "eps.battery",
+    "eps"
+   ],
+   "mode": {
+    "derived": "batteryDirection",
+    "kind": "modeled"
+   },
+   "values": [
+    {
+     "label": "Charge",
+     "bind": {
+      "channel": "BATT_SOC"
+     },
+     "unit": "%",
+     "decimals": 1,
+     "mnemonic": "BATT_SOC",
+     "limits": {
+      "redLow": 15,
+      "yellowLow": 30,
+      "min": 0,
+      "max": 100
+     }
+    },
+    {
+     "label": "Voltage",
+     "bind": {
+      "channel": "BATT_V"
+     },
+     "unit": "V",
+     "decimals": 2,
+     "mnemonic": "BATT_V",
+     "limits": {
+      "redLow": 3.3,
+      "yellowLow": 3.5,
+      "yellowHigh": 4.2,
+      "redHigh": 4.25,
+      "min": 3,
+      "max": 4.5
+     }
+    },
+    {
+     "label": "Current",
+     "bind": {
+      "channel": "BATT_I"
+     },
+     "unit": "A",
+     "decimals": 2,
+     "mnemonic": "BATT_I",
+     "limits": {
+      "redLow": -2,
+      "yellowLow": -1.2,
+      "yellowHigh": 1.8,
+      "redHigh": 2.4,
+      "min": -3,
+      "max": 3
+     }
+    }
+   ],
+   "about": "Stores energy so the craft can run in eclipse. Positive current charges it, negative current discharges it.",
+   "standIn": {
+    "phone": "The phone battery stands in. Charge, voltage and current are measured from it when the phone reports them; otherwise the model fills in.",
+    "sim": "A simple model stands in (charge follows generation minus load). Nothing is measured."
+   }
+  },
+  {
+   "id": "pdu",
+   "short": {
+    "phone": "One modeled total load",
+    "sim": "One modeled total load"
+   },
+   "label": "Power distribution",
+   "segment": "space",
+   "subsystem": "EPS",
+   "box": {
+    "x": 744,
+    "y": 40,
+    "w": 206,
+    "h": 176
+   },
+   "tab": "power",
+   "parts": [
+    "eps.board",
+    "eps"
+   ],
+   "mode": {
+    "view": "mode",
+    "kind": "software"
+   },
+   "values": [
+    {
+     "label": "Total load",
+     "bind": {
+      "channel": "EPS_LOAD"
+     },
+     "unit": "W",
+     "decimals": 1,
+     "mnemonic": "EPS_LOAD",
+     "limits": {
+      "yellowHigh": 3,
+      "redHigh": 4,
+      "min": 0,
+      "max": 5
+     }
+    },
+    {
+     "label": "Power mode",
+     "mnemonic": "EPS_MODE",
+     "bind": {
+      "view": "mode",
+      "kind": "software"
+     },
+     "unit": "",
+     "decimals": 0
+    }
+   ],
+   "about": "Switches power from the bus to each subsystem and protects against faults. Real boards also measure each rail.",
+   "standIn": {
+    "phone": "Not modeled in detail. Only one total load figure exists: a fixed power in NOMINAL mode and a lower one in SAFE. Per-load power, switches and rail voltages are not modeled.",
+    "sim": "Not modeled in detail. Only one total load figure exists: a fixed power in NOMINAL mode and a lower one in SAFE. Per-load power, switches and rail voltages are not modeled."
+   }
+  },
+  {
+   "id": "adcs",
+   "short": {
+    "phone": "Simulated sun; phone gyro, mag",
+    "sim": "Simulated sensors"
+   },
+   "label": "Attitude (ADCS)",
+   "segment": "space",
+   "subsystem": "ADCS",
+   "box": {
+    "x": 18,
+    "y": 262,
+    "w": 206,
+    "h": 206
+   },
+   "tab": "attitude",
+   "parts": [
+    "adcs"
+   ],
+   "mode": {
+    "subsystem": "ADCS",
+    "field": "Attitude quality",
+    "kind": "software"
+   },
+   "values": [
+    {
+     "label": "Sun sensor (modeled)",
+     "bind": {
+      "channel": "SUN_ILLUM",
+      "kind": "modeled"
+     },
+     "unit": "lx",
+     "decimals": 0,
+     "mnemonic": "SUN_SENS",
+     "limits": {
+      "min": 0,
+      "max": 130000
+     }
+    },
+    {
+     "label": "Gyro rate",
+     "bind": {
+      "sensor": [
+       "SENS_GYRO_X",
+       "SENS_GYRO_Y",
+       "SENS_GYRO_Z"
+      ],
+      "reduce": "norm"
+     },
+     "unit": "rad/s",
+     "decimals": 2,
+     "mnemonic": "GYR_RATE",
+     "limits": {
+      "yellowHigh": 1.5,
+      "redHigh": 3,
+      "min": 0,
+      "max": 4
+     }
+    },
+    {
+     "label": "Magnetic field",
+     "bind": {
+      "sensor": [
+       "SENS_MAG_X",
+       "SENS_MAG_Y",
+       "SENS_MAG_Z"
+      ],
+      "reduce": "norm"
+     },
+     "unit": "uT",
+     "decimals": 0,
+     "mnemonic": "MAG_B",
+     "limits": {
+      "redLow": 10,
+      "yellowLow": 20,
+      "yellowHigh": 80,
+      "redHigh": 120,
+      "min": 0,
+      "max": 140
+     }
+    },
+    {
+     "label": "Attitude",
+     "bind": {
+      "attitude": "euler"
+     },
+     "unit": "deg",
+     "decimals": 0,
+     "mnemonic": "ATT_EUL"
+    },
+    {
+     "label": "Roll",
+     "mnemonic": "ATT_ROLL",
+     "bind": {
+      "sensor": "ATT_ROLL",
+      "kind": "software"
+     },
+     "unit": "deg",
+     "decimals": 1,
+     "wall": false,
+     "limits": {
+      "min": -180,
+      "max": 180
+     }
+    },
+    {
+     "label": "Pitch",
+     "mnemonic": "ATT_PITCH",
+     "bind": {
+      "sensor": "ATT_PITCH",
+      "kind": "software"
+     },
+     "unit": "deg",
+     "decimals": 1,
+     "wall": false,
+     "limits": {
+      "min": -90,
+      "max": 90
+     }
+    },
+    {
+     "label": "Yaw",
+     "mnemonic": "ATT_YAW",
+     "bind": {
+      "sensor": "ATT_YAW",
+      "kind": "software"
+     },
+     "unit": "deg",
+     "decimals": 1,
+     "wall": false,
+     "limits": {
+      "min": -180,
+      "max": 180
+     }
+    },
+    {
+     "label": "Quaternion x",
+     "mnemonic": "QUAT_X",
+     "bind": {
+      "sensor": "ATT_QX",
+      "kind": "software"
+     },
+     "unit": "",
+     "decimals": 3,
+     "wall": false,
+     "limits": {
+      "min": -1,
+      "max": 1
+     }
+    },
+    {
+     "label": "Quaternion y",
+     "mnemonic": "QUAT_Y",
+     "bind": {
+      "sensor": "ATT_QY",
+      "kind": "software"
+     },
+     "unit": "",
+     "decimals": 3,
+     "wall": false,
+     "limits": {
+      "min": -1,
+      "max": 1
+     }
+    },
+    {
+     "label": "Quaternion z",
+     "mnemonic": "QUAT_Z",
+     "bind": {
+      "sensor": "ATT_QZ",
+      "kind": "software"
+     },
+     "unit": "",
+     "decimals": 3,
+     "wall": false,
+     "limits": {
+      "min": -1,
+      "max": 1
+     }
+    },
+    {
+     "label": "Quaternion w",
+     "mnemonic": "QUAT_W",
+     "bind": {
+      "sensor": "ATT_QW",
+      "kind": "software"
+     },
+     "unit": "",
+     "decimals": 3,
+     "wall": false,
+     "limits": {
+      "min": -1,
+      "max": 1
+     }
+    },
+    {
+     "label": "Gyro x",
+     "mnemonic": "GYR_X",
+     "bind": {
+      "sensor": "SENS_GYRO_X",
+      "kind": "measured"
+     },
+     "unit": "rad/s",
+     "decimals": 3,
+     "wall": false,
+     "limits": {
+      "min": -4,
+      "max": 4
+     }
+    },
+    {
+     "label": "Gyro y",
+     "mnemonic": "GYR_Y",
+     "bind": {
+      "sensor": "SENS_GYRO_Y",
+      "kind": "measured"
+     },
+     "unit": "rad/s",
+     "decimals": 3,
+     "wall": false,
+     "limits": {
+      "min": -4,
+      "max": 4
+     }
+    },
+    {
+     "label": "Gyro z",
+     "mnemonic": "GYR_Z",
+     "bind": {
+      "sensor": "SENS_GYRO_Z",
+      "kind": "measured"
+     },
+     "unit": "rad/s",
+     "decimals": 3,
+     "wall": false,
+     "limits": {
+      "min": -4,
+      "max": 4
+     }
+    },
+    {
+     "label": "Accelerometer x",
+     "mnemonic": "ACC_X",
+     "bind": {
+      "sensor": "SENS_ACC_X",
+      "kind": "measured"
+     },
+     "unit": "m/s2",
+     "decimals": 2,
+     "wall": false,
+     "limits": {
+      "min": -20,
+      "max": 20
+     }
+    },
+    {
+     "label": "Accelerometer y",
+     "mnemonic": "ACC_Y",
+     "bind": {
+      "sensor": "SENS_ACC_Y",
+      "kind": "measured"
+     },
+     "unit": "m/s2",
+     "decimals": 2,
+     "wall": false,
+     "limits": {
+      "min": -20,
+      "max": 20
+     }
+    },
+    {
+     "label": "Accelerometer z",
+     "mnemonic": "ACC_Z",
+     "bind": {
+      "sensor": "SENS_ACC_Z",
+      "kind": "measured"
+     },
+     "unit": "m/s2",
+     "decimals": 2,
+     "wall": false,
+     "limits": {
+      "min": -20,
+      "max": 20
+     }
+    },
+    {
+     "label": "Magnetometer x",
+     "mnemonic": "MAG_X",
+     "bind": {
+      "sensor": "SENS_MAG_X",
+      "kind": "measured"
+     },
+     "unit": "uT",
+     "decimals": 1,
+     "wall": false,
+     "limits": {
+      "min": -100,
+      "max": 100
+     }
+    },
+    {
+     "label": "Magnetometer y",
+     "mnemonic": "MAG_Y",
+     "bind": {
+      "sensor": "SENS_MAG_Y",
+      "kind": "measured"
+     },
+     "unit": "uT",
+     "decimals": 1,
+     "wall": false,
+     "limits": {
+      "min": -100,
+      "max": 100
+     }
+    },
+    {
+     "label": "Magnetometer z",
+     "mnemonic": "MAG_Z",
+     "bind": {
+      "sensor": "SENS_MAG_Z",
+      "kind": "measured"
+     },
+     "unit": "uT",
+     "decimals": 1,
+     "wall": false,
+     "limits": {
+      "min": -100,
+      "max": 100
+     }
+    },
+    {
+     "label": "Pressure",
+     "mnemonic": "PRESS",
+     "bind": {
+      "sensor": "SENS_PRESS",
+      "kind": "measured"
+     },
+     "unit": "hPa",
+     "decimals": 2,
+     "wall": false,
+     "limits": {
+      "min": 900,
+      "max": 1100
+     }
+    },
+    {
+     "label": "Proximity",
+     "mnemonic": "PROX",
+     "bind": {
+      "sensor": "SENS_PROX",
+      "kind": "measured"
+     },
+     "unit": "cm",
+     "decimals": 1,
+     "wall": false,
+     "limits": {
+      "min": 0,
+      "max": 10
+     }
+    }
+   ],
+   "about": "Senses which way the craft points (sun sensor, magnetometer, gyro) and computes the attitude. Wheels or magnetorquers would then change it.",
+   "standIn": {
+    "phone": "The sun sensor is simulated: the console makes up its reading from the mission schedule (very bright in sunlight, dark in Earth's shadow), the same schedule that decides how much power the panels make. The phone's own light sensor is shown beside it, but it only reads the room, so it is not used. The magnetometer and gyroscope are the phone's real sensors, and the phone's own rotation vector gives the attitude. There are no wheels or magnetorquers, so attitude is observed, never controlled.",
+    "sim": "Simulated sensors: the sun sensor reading is made up from the mission schedule (very bright in sunlight, dark in Earth's shadow), and the other values follow a fixed slow rotation. The simulator's own light reading is shown beside it and is not used. There are no wheels or magnetorquers, so attitude is observed, never controlled."
+   }
+  },
+  {
+   "id": "thermal",
+   "short": {
+    "phone": "Phone battery temperature",
+    "sim": "Fixed model value"
+   },
+   "label": "Thermal",
+   "segment": "space",
+   "subsystem": "THERMAL",
+   "box": {
+    "x": 260,
+    "y": 262,
+    "w": 206,
+    "h": 206
+   },
+   "tab": "power",
+   "parts": [
+    "eps.battery",
+    "eps"
+   ],
+   "values": [
+    {
+     "label": "Battery temp",
+     "bind": {
+      "channel": "BATT_T"
+     },
+     "unit": "°C",
+     "decimals": 1,
+     "mnemonic": "BATT_T",
+     "limits": {
+      "redLow": 0,
+      "yellowLow": 5,
+      "yellowHigh": 40,
+      "redHigh": 45,
+      "min": -10,
+      "max": 60
+     }
+    }
+   ],
+   "about": "Temperature sensors watch the batteries and electronics; heaters and radiators keep them in range.",
+   "standIn": {
+    "phone": "Only the battery temperature exists, read from the phone battery. Heaters, other temperature sensors and thermal control are not modeled.",
+    "sim": "Only the battery temperature exists, and the simulator holds it at a fixed value. Heaters, other temperature sensors and thermal control are not modeled."
+   }
+  },
+  {
+   "id": "payload",
+   "short": {
+    "phone": "Phone camera",
+    "sim": "Simulated camera"
+   },
+   "label": "Payload: camera",
+   "segment": "space",
+   "subsystem": "PAYLOAD",
+   "box": {
+    "x": 502,
+    "y": 262,
+    "w": 206,
+    "h": 206
+   },
+   "tab": "payload",
+   "parts": [
+    "payload"
+   ],
+   "mode": {
+    "subsystem": "PAYLOAD",
+    "field": "Capture",
+    "kind": "software"
+   },
+   "values": [
+    {
+     "label": "Images stored",
+     "bind": {
+      "subsystem": "PAYLOAD",
+      "field": "Images stored",
+      "kind": "software"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "IMG_CNT"
+    },
+    {
+     "label": "Last image id",
+     "bind": {
+      "subsystem": "PAYLOAD",
+      "field": "Last image id",
+      "kind": "software"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "IMG_LAST"
+    },
+    {
+     "label": "Capture",
+     "mnemonic": "CAM_STATE",
+     "bind": {
+      "subsystem": "PAYLOAD",
+      "field": "Capture",
+      "kind": "software"
+     },
+     "unit": "",
+     "decimals": 0
+    }
+   ],
+   "about": "The reason for the mission: the instrument, here a camera. Pictures are stored on board and sent down in pieces when asked for.",
+   "standIn": {
+    "phone": "The phone camera takes real pictures. The counts shown are kept by the flight app (flight software), not measured by a sensor.",
+    "sim": "A simulated camera makes a test picture. The counts shown are kept by the simulator program."
+   }
+  },
+  {
+   "id": "cdh",
+   "short": {
+    "phone": "The phone app",
+    "sim": "Simulator program"
+   },
+   "label": "Command and data (OBC)",
+   "segment": "space",
+   "subsystem": "OBC",
+   "box": {
+    "x": 744,
+    "y": 262,
+    "w": 206,
+    "h": 206
+   },
+   "tab": "comms",
+   "parts": [
+    "phone"
+   ],
+   "mode": {
+    "view": "mode",
+    "kind": "software"
+   },
+   "values": [
+    {
+     "label": "Recorder",
+     "bind": {
+      "subsystem": "OBC",
+      "field": "Recorder depth",
+      "kind": "software"
+     },
+     "unit": "fr",
+     "decimals": 0,
+     "mnemonic": "REC_DEPTH",
+     "limits": {
+      "yellowHigh": 480,
+      "redHigh": 570,
+      "min": 0,
+      "max": 600
+     },
+     "num": {
+      "channels": [
+       "OBC_RECORDER_DEPTH"
+      ]
+     }
+    },
+    {
+     "label": "Mission time",
+     "bind": {
+      "subsystem": "OBC",
+      "field": "Mission elapsed",
+      "kind": "software"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "MET"
+    },
+    {
+     "label": "Boot count",
+     "bind": {
+      "subsystem": "OBC",
+      "field": "Boot count",
+      "kind": "software"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "BOOT_CNT"
+    }
+   ],
+   "about": "The on-board computer. It collects housekeeping from every subsystem, follows the schedule and modes, stores frames while out of contact, plays them back later and carries out commands.",
+   "standIn": {
+    "phone": "The phone app is the on-board computer. This is real software running on the phone, so these values are flight software state.",
+    "sim": "The desktop simulator program plays the on-board computer: flight software state."
+   }
+  },
+  {
+   "id": "comms",
+   "short": {
+    "phone": "Wi-Fi WebSocket, no radio",
+    "sim": "Local WebSocket, no radio"
+   },
+   "label": "Communications",
+   "segment": "space",
+   "subsystem": "COM",
+   "box": {
+    "x": 986,
+    "y": 262,
+    "w": 206,
+    "h": 206
+   },
+   "tab": "comms",
+   "parts": [
+    "com"
+   ],
+   "mode": {
+    "view": "contact",
+    "kind": "modeled"
+   },
+   "values": [
+    {
+     "label": "Link mode",
+     "bind": {
+      "view": "linkMode",
+      "kind": "modeled"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "LNK_MODE"
+    },
+    {
+     "label": "Last packet",
+     "bind": {
+      "derived": "frameAgeS"
+     },
+     "unit": "s",
+     "decimals": 1,
+     "mnemonic": "PKT_AGE",
+     "limits": {
+      "yellowHigh": 2,
+      "redHigh": 3,
+      "min": 0,
+      "max": 4
+     },
+     "num": {
+      "derived": "frameAgeS"
+     }
+    },
+    {
+     "label": "Housekeeping gap",
+     "mnemonic": "GAP_HK",
+     "bind": {
+      "sensor": "LINK_HK_GAP_MS",
+      "kind": "software"
+     },
+     "unit": "ms",
+     "decimals": 0,
+     "wall": false,
+     "limits": {
+      "min": 0,
+      "max": 5000
+     }
+    },
+    {
+     "label": "Attitude gap",
+     "mnemonic": "GAP_ATT",
+     "bind": {
+      "sensor": "LINK_ATT_GAP_MS",
+      "kind": "software"
+     },
+     "unit": "ms",
+     "decimals": 0,
+     "wall": false,
+     "limits": {
+      "min": 0,
+      "max": 5000
+     }
+    },
+    {
+     "label": "Sensors gap",
+     "mnemonic": "GAP_SNS",
+     "bind": {
+      "sensor": "LINK_SENS_GAP_MS",
+      "kind": "software"
+     },
+     "unit": "ms",
+     "decimals": 0,
+     "wall": false,
+     "limits": {
+      "min": 0,
+      "max": 5000
+     }
+    }
+   ],
+   "about": "Transceiver and antenna: packs telemetry into frames, sends them to the ground and receives commands.",
+   "standIn": {
+    "phone": "No radio. Frames travel over Wi-Fi as a WebSocket. Contact and loss of signal come from an uploaded schedule. Antenna, transmit power, data rate and link budget are not modeled.",
+    "sim": "No radio. Frames travel over a local WebSocket. Contact and loss of signal come from an uploaded schedule. Antenna, transmit power, data rate and link budget are not modeled."
+   }
+  },
+  {
+   "id": "structure",
+   "short": {
+    "phone": "Printed frame, no sensors",
+    "sim": "3D model only, no sensors"
+   },
+   "label": "Structure",
+   "segment": "space",
+   "subsystem": "STRUCTURE",
+   "box": {
+    "x": 18,
+    "y": 520,
+    "w": 206,
+    "h": 150
+   },
+   "tab": "overview",
+   "parts": [
+    "structure"
+   ],
+   "notModeled": true,
+   "values": [],
+   "about": "The frame that holds everything and survives launch. KLSAT-1 is a printed shell, 100 mm square and 222 mm long, with the phone on a tray inside it, similar in size to a 2U CubeSat.",
+   "standIn": {
+    "phone": "A printed shell holds the phone on a tray, with cosmetic solar panels and antenna (see the 3D view). It has no sensors; vibration, strain and deployment are not modeled.",
+    "sim": "Drawn in the 3D view only. It has no sensors; vibration, strain and deployment are not modeled."
+   }
+  },
+  {
+   "id": "gps",
+   "short": {
+    "phone": "Simulated orbit; phone GNSS receiver",
+    "sim": "Simulated orbit; fake receiver"
+   },
+   "label": "GPS receiver",
+   "segment": "space",
+   "subsystem": "GPS",
+   "box": {
+    "x": 260,
+    "y": 520,
+    "w": 448,
+    "h": 150
+   },
+   "tab": "sensors",
+   "parts": [
+    "gps"
+   ],
+   "mode": {
+    "subsystem": "GPS",
+    "field": "Receiver",
+    "kind": "measured"
+   },
+   "values": [
+    {
+     "label": "Simulated altitude",
+     "bind": {
+      "sensor": "GPS_SIM_ALT",
+      "kind": "modeled"
+     },
+     "unit": "km",
+     "decimals": 1,
+     "mnemonic": "GPS_ALT",
+     "limits": {
+      "min": 0,
+      "max": 1000
+     },
+     "staleAfterS": 20
+    },
+    {
+     "label": "Satellites used",
+     "bind": {
+      "sensor": "GPS_SATS_USED",
+      "kind": "measured"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "GPS_SATS",
+     "limits": {
+      "min": 0,
+      "max": 20
+     },
+     "staleAfterS": 20
+    },
+    {
+     "label": "Real coordinates",
+     "bind": {
+      "subsystem": "GPS",
+      "field": "Real coordinates",
+      "kind": "measured"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "GPS_COORD"
+    },
+    {
+     "label": "Wi-Fi position",
+     "bind": {
+      "subsystem": "GPS",
+      "field": "Wi-Fi position",
+      "kind": "measured"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "WIFI_STATE"
+    },
+    {
+     "label": "Wi-Fi accuracy",
+     "mnemonic": "WIFI_ACC",
+     "bind": {
+      "sensor": "NETPOS_ACC",
+      "kind": "measured"
+     },
+     "unit": "m",
+     "decimals": 0,
+     "staleAfterS": 20,
+     "limits": {
+      "yellowHigh": 150,
+      "redHigh": 500,
+      "min": 0,
+      "max": 600
+     }
+    },
+    {
+     "label": "Simulated latitude",
+     "mnemonic": "GPS_LAT",
+     "bind": {
+      "sensor": "GPS_SIM_LAT",
+      "kind": "modeled"
+     },
+     "unit": "deg",
+     "decimals": 3,
+     "wall": false,
+     "limits": {
+      "min": -90,
+      "max": 90
+     },
+     "staleAfterS": 20
+    },
+    {
+     "label": "Simulated longitude",
+     "mnemonic": "GPS_LON",
+     "bind": {
+      "sensor": "GPS_SIM_LON",
+      "kind": "modeled"
+     },
+     "unit": "deg",
+     "decimals": 3,
+     "wall": false,
+     "limits": {
+      "min": -180,
+      "max": 180
+     },
+     "staleAfterS": 20
+    },
+    {
+     "label": "Simulated speed",
+     "mnemonic": "GPS_SPD",
+     "bind": {
+      "sensor": "GPS_SIM_SPEED",
+      "kind": "modeled"
+     },
+     "unit": "km/s",
+     "decimals": 2,
+     "wall": false,
+     "limits": {
+      "min": 0,
+      "max": 10
+     },
+     "staleAfterS": 20
+    },
+    {
+     "label": "Satellites in view",
+     "mnemonic": "GPS_VIEW",
+     "bind": {
+      "sensor": "GPS_SATS_VIEW",
+      "kind": "measured"
+     },
+     "unit": "",
+     "decimals": 0,
+     "wall": false,
+     "limits": {
+      "min": 0,
+      "max": 30
+     },
+     "staleAfterS": 20
+    },
+    {
+     "label": "Mean C/N0",
+     "mnemonic": "GPS_CN0",
+     "bind": {
+      "sensor": "GPS_CN0",
+      "kind": "measured"
+     },
+     "unit": "dB-Hz",
+     "decimals": 1,
+     "wall": false,
+     "limits": {
+      "min": 0,
+      "max": 60
+     },
+     "staleAfterS": 20
+    },
+    {
+     "label": "Horizontal accuracy",
+     "mnemonic": "GPS_HACC",
+     "bind": {
+      "sensor": "GPS_HACC",
+      "kind": "measured"
+     },
+     "unit": "m",
+     "decimals": 1,
+     "wall": false,
+     "limits": {
+      "min": 0,
+      "max": 100
+     },
+     "staleAfterS": 20
+    },
+    {
+     "label": "Wi-Fi position age",
+     "mnemonic": "WIFI_AGE",
+     "bind": {
+      "sensor": "NETPOS_AGE",
+      "kind": "measured"
+     },
+     "unit": "s",
+     "decimals": 0,
+     "wall": false,
+     "limits": {
+      "min": 0,
+      "max": 300
+     },
+     "staleAfterS": 20
+    },
+    {
+     "label": "GPS receiver",
+     "bind": {
+      "subsystem": "GPS",
+      "field": "Receiver",
+      "kind": "measured"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "GPS_RX",
+     "wall": false
+    }
+   ],
+   "about": "A GPS receiver tells the craft where it is. The position the mission uses is simulated from the fictional orbit. The phone's own receiver is also read, but its coordinates reach the ground only when an instructor switches real coordinates on. The Wi-Fi position row is a different sensor (the phone's network positioning), shown apart from the receiver.",
+   "standIn": {
+    "phone": "The orbit position (latitude, longitude, altitude, speed) is modeled: the ground computes it from the fictional orbit and uploads it with the schedule. The receiver status (fix, satellites, signal strength, accuracy) is measured on the phone and may show no fix indoors. Real coordinates are off unless switched on.",
+    "sim": "The orbit position is modeled from the fictional orbit. The receiver is a fake one with fixed coordinates, so the real-coordinates path can be tested."
+   }
+  },
+  {
+   "id": "environment",
+   "short": {
+    "phone": "Schedule from a fictional orbit",
+    "sim": "Schedule from a fictional orbit"
+   },
+   "label": "Orbit environment (from the schedule)",
+   "segment": "space",
+   "subsystem": "ENV",
+   "box": {
+    "x": 744,
+    "y": 520,
+    "w": 448,
+    "h": 150
+   },
+   "values": [
+    {
+     "label": "Sun",
+     "bind": {
+      "view": "sun",
+      "kind": "modeled"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "SUN_STATE"
+    },
+    {
+     "label": "Next event",
+     "bind": {
+      "derived": "nextEvent"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "NEXT_EVT"
+    },
+    {
+     "label": "Mission clock",
+     "bind": {
+      "derived": "missionClock"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "ENV_CLK"
+    }
+   ],
+   "about": "In orbit the Sun, Earth shadow and ground station passes decide when the craft makes power and when it can talk.",
+   "standIn": {
+    "phone": "Not part of the craft. The ground computes sunlit, eclipse and contact windows from a fictional orbit and uploads them as a schedule; the flight app follows it. Real orbit effects are not simulated beyond that.",
+    "sim": "Not part of the craft. The ground computes sunlit, eclipse and contact windows from a fictional orbit and uploads them as a schedule; the simulator follows it."
+   }
+  },
+  {
+   "id": "rflink",
+   "short": {
+    "phone": "Schedule sets contact",
+    "sim": "Schedule sets contact"
+   },
+   "label": "Radio link",
+   "segment": "link",
+   "subsystem": "LINK",
+   "box": {
+    "x": 1262,
+    "y": 262,
+    "w": 200,
+    "h": 206
+   },
+   "tab": "comms",
+   "mode": {
+    "derived": "linkStatus",
+    "kind": "modeled"
+   },
+   "values": [
+    {
+     "label": "Contact",
+     "bind": {
+      "view": "contact",
+      "kind": "modeled"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "CONTACT"
+    },
+    {
+     "label": "Link mode",
+     "bind": {
+      "view": "linkMode",
+      "kind": "modeled"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "RF_MODE"
+    },
+    {
+     "label": "Playback",
+     "bind": {
+      "derived": "playback"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "PLAYBACK"
+    }
+   ],
+   "about": "Space between the antennas. It only works while the craft can see the ground station, and a real link has a budget: power, distance, antenna gain and noise.",
+   "standIn": {
+    "phone": "A schedule decides contact (modeled). Distance, signal strength and link budget are not modeled. In MISSION mode the craft records during loss of signal and plays it back afterwards; ENGINEERING mode keeps the link open.",
+    "sim": "A schedule decides contact (modeled). Distance, signal strength and link budget are not modeled. In MISSION mode the craft records during loss of signal and plays it back afterwards; ENGINEERING mode keeps the link open."
+   }
+  },
+  {
+   "id": "gs",
+   "short": {
+    "phone": "Flight server + SignalBench monitor",
+    "sim": "Flight server + SignalBench monitor"
+   },
+   "label": "Ground station",
+   "segment": "ground",
+   "subsystem": "GS",
+   "box": {
+    "x": 1534,
+    "y": 262,
+    "w": 268,
+    "h": 206
+   },
+   "tab": "comms",
+   "mode": {
+    "view": "sourceLabel",
+    "kind": "software"
+   },
+   "values": [
+    {
+     "label": "Last frame",
+     "bind": {
+      "derived": "frameAgeS"
+     },
+     "unit": "s",
+     "decimals": 1,
+     "mnemonic": "FRM_AGE",
+     "limits": {
+      "yellowHigh": 2,
+      "redHigh": 3,
+      "min": 0,
+      "max": 4
+     },
+     "num": {
+      "derived": "frameAgeS"
+     }
+    },
+    {
+     "label": "Craft link",
+     "bind": {
+      "derived": "craftLink"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "CRAFT_LNK"
+    }
+   ],
+   "about": "The antenna, radio and modem on the ground. It receives frames, checks them, and sends the commands up.",
+   "standIn": {
+    "phone": "Flight links exchange packets over WebSocket. SignalBench adds separate receive-only telemetry from a simulated beacon or the HackRF.",
+    "sim": "Flight links exchange packets over WebSocket. SignalBench adds separate receive-only telemetry from a simulated beacon or the HackRF."
+   }
+  },
+  {
+   "id": "mc",
+   "short": {
+    "phone": "Real console software",
+    "sim": "Real console software"
+   },
+   "label": "Mission control (this console)",
+   "segment": "ground",
+   "subsystem": "MC",
+   "box": {
+    "x": 1534,
+    "y": 520,
+    "w": 268,
+    "h": 170
+   },
+   "tab": "overview",
+   "values": [
+    {
+     "label": "Latest command",
+     "bind": {
+      "derived": "lastCommand"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "LAST_CMD"
+    },
+    {
+     "label": "Mission",
+     "bind": {
+      "derived": "missionId"
+     },
+     "unit": "",
+     "decimals": 0,
+     "mnemonic": "MISSION"
+    }
+   ],
+   "about": "People and software that watch telemetry, decide what to do, send commands, check that each one worked and archive everything.",
+   "standIn": {
+    "phone": "This console is real: telemetry display, command verification and the archive of every packet are real software.",
+    "sim": "This console is real: telemetry display, command verification and the archive of every packet are real software."
+   }
+  }
+ ],
+ "links": [
+  {
+   "id": "p-gen",
+   "kind": "power",
+   "from": "solar",
+   "to": "reg",
+   "path": [
+    [
+     224,
+     128
+    ],
+    [
+     260,
+     128
+    ]
+   ],
+   "rule": "generation"
+  },
+  {
+   "id": "p-chg",
+   "kind": "power",
+   "from": "reg",
+   "to": "battery",
+   "path": [
+    [
+     466,
+     128
+    ],
+    [
+     502,
+     128
+    ]
+   ],
+   "rule": "charge"
+  },
+  {
+   "id": "p-bus",
+   "kind": "power",
+   "from": "battery",
+   "to": "pdu",
+   "path": [
+    [
+     708,
+     128
+    ],
+    [
+     744,
+     128
+    ]
+   ],
+   "rule": "load"
+  },
+  {
+   "id": "p-adcs",
+   "kind": "power",
+   "from": "pdu",
+   "to": "adcs",
+   "path": [
+    [
+     835,
+     216
+    ],
+    [
+     835,
+     238
+    ],
+    [
+     121,
+     238
+    ],
+    [
+     121,
+     262
+    ]
+   ],
+   "rule": "load"
+  },
+  {
+   "id": "p-thermal",
+   "kind": "power",
+   "from": "pdu",
+   "to": "thermal",
+   "path": [
+    [
+     835,
+     216
+    ],
+    [
+     835,
+     238
+    ],
+    [
+     363,
+     238
+    ],
+    [
+     363,
+     262
+    ]
+   ],
+   "rule": "load"
+  },
+  {
+   "id": "p-payload",
+   "kind": "power",
+   "from": "pdu",
+   "to": "payload",
+   "path": [
+    [
+     835,
+     216
+    ],
+    [
+     835,
+     238
+    ],
+    [
+     605,
+     238
+    ],
+    [
+     605,
+     262
+    ]
+   ],
+   "rule": "load"
+  },
+  {
+   "id": "p-cdh",
+   "kind": "power",
+   "from": "pdu",
+   "to": "cdh",
+   "path": [
+    [
+     835,
+     216
+    ],
+    [
+     835,
+     262
+    ]
+   ],
+   "rule": "load"
+  },
+  {
+   "id": "p-comms",
+   "kind": "power",
+   "from": "pdu",
+   "to": "comms",
+   "path": [
+    [
+     950,
+     100
+    ],
+    [
+     1089,
+     100
+    ],
+    [
+     1089,
+     262
+    ]
+   ],
+   "rule": "load"
+  },
+  {
+   "id": "d-eps",
+   "kind": "data",
+   "from": "pdu",
+   "to": "cdh",
+   "path": [
+    [
+     859,
+     216
+    ],
+    [
+     859,
+     262
+    ]
+   ],
+   "rule": "fresh",
+   "bind": [
+    {
+     "channel": "BATT_SOC"
+    }
+   ]
+  },
+  {
+   "id": "d-adcs",
+   "kind": "data",
+   "from": "adcs",
+   "to": "cdh",
+   "path": [
+    [
+     121,
+     468
+    ],
+    [
+     121,
+     492
+    ],
+    [
+     827,
+     492
+    ],
+    [
+     827,
+     468
+    ]
+   ],
+   "rule": "fresh",
+   "bind": [
+    {
+     "attitude": "euler"
+    },
+    {
+     "channel": "SUN_ILLUM"
+    }
+   ]
+  },
+  {
+   "id": "d-thermal",
+   "kind": "data",
+   "from": "thermal",
+   "to": "cdh",
+   "path": [
+    [
+     363,
+     468
+    ],
+    [
+     363,
+     492
+    ],
+    [
+     827,
+     492
+    ],
+    [
+     827,
+     468
+    ]
+   ],
+   "rule": "fresh",
+   "bind": [
+    {
+     "channel": "BATT_T"
+    }
+   ]
+  },
+  {
+   "id": "d-gps",
+   "kind": "data",
+   "from": "gps",
+   "to": "cdh",
+   "path": [
+    [
+     606,
+     520
+    ],
+    [
+     606,
+     492
+    ],
+    [
+     827,
+     492
+    ],
+    [
+     827,
+     468
+    ]
+   ],
+   "rule": "fresh",
+   "bind": [
+    {
+     "sensor": "GPS_SIM_LAT"
+    }
+   ]
+  },
+  {
+   "id": "d-payload",
+   "kind": "data",
+   "from": "payload",
+   "to": "cdh",
+   "path": [
+    [
+     708,
+     355
+    ],
+    [
+     744,
+     355
+    ]
+   ],
+   "rule": "fresh",
+   "bind": [
+    {
+     "subsystem": "PAYLOAD",
+     "field": "Images stored"
+    }
+   ]
+  },
+  {
+   "id": "d-cdh-comms",
+   "kind": "data",
+   "from": "cdh",
+   "to": "comms",
+   "path": [
+    [
+     950,
+     355
+    ],
+    [
+     986,
+     355
+    ]
+   ],
+   "rule": "onboard-tm"
+  },
+  {
+   "id": "d-down",
+   "kind": "data",
+   "from": "comms",
+   "to": "rflink",
+   "path": [
+    [
+     1192,
+     355
+    ],
+    [
+     1262,
+     355
+    ]
+   ],
+   "rule": "downlink"
+  },
+  {
+   "id": "d-ground",
+   "kind": "data",
+   "from": "rflink",
+   "to": "gs",
+   "path": [
+    [
+     1462,
+     355
+    ],
+    [
+     1534,
+     355
+    ]
+   ],
+   "rule": "downlink"
+  },
+  {
+   "id": "d-mc",
+   "kind": "data",
+   "from": "gs",
+   "to": "mc",
+   "path": [
+    [
+     1650,
+     468
+    ],
+    [
+     1650,
+     520
+    ]
+   ],
+   "rule": "ground-tm"
+  },
+  {
+   "id": "c-mc",
+   "kind": "command",
+   "from": "mc",
+   "to": "gs",
+   "path": [
+    [
+     1690,
+     520
+    ],
+    [
+     1690,
+     468
+    ]
+   ],
+   "rule": "command",
+   "reach": 0
+  },
+  {
+   "id": "c-gs",
+   "kind": "command",
+   "from": "gs",
+   "to": "rflink",
+   "path": [
+    [
+     1534,
+     385
+    ],
+    [
+     1462,
+     385
+    ]
+   ],
+   "rule": "command",
+   "reach": 1
+  },
+  {
+   "id": "c-up",
+   "kind": "command",
+   "from": "rflink",
+   "to": "comms",
+   "path": [
+    [
+     1262,
+     385
+    ],
+    [
+     1192,
+     385
+    ]
+   ],
+   "rule": "command",
+   "reach": 2
+  },
+  {
+   "id": "c-comms",
+   "kind": "command",
+   "from": "comms",
+   "to": "cdh",
+   "path": [
+    [
+     986,
+     385
+    ],
+    [
+     950,
+     385
+    ]
+   ],
+   "rule": "command",
+   "reach": 3
+  },
+  {
+   "id": "c-payload",
+   "kind": "command",
+   "from": "cdh",
+   "to": "payload",
+   "path": [
+    [
+     744,
+     385
+    ],
+    [
+     708,
+     385
+    ]
+   ],
+   "rule": "command",
+   "reach": 4,
+   "onlyFor": [
+    "CAPTURE",
+    "LIST_IMAGES",
+    "GET_IMAGE"
+   ]
+  }
+ ]
+}

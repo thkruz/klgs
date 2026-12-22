@@ -1,0 +1,47 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { startServer } from './app';
+import { Station } from './station';
+
+export interface RunOptions {
+  /** Folder of an optional desktop receiver; KLGS_STATION_DIR overrides it. Without one the station reports unavailable. */
+  stationDir?: string;
+  /** Built web console to serve; KLSAT_WEB_DIR overrides it. Without one only the API and the flight link answer. */
+  webDir?: string;
+  /** Folder that holds the console's assets/ and profiles/. Defaults to the KLSAT mission package. */
+  repoRoot?: string;
+  /** Session folders and the image cache; KLSAT_SESSIONS overrides it. */
+  sessionsDir?: string;
+}
+
+/** Starts the ground server from the environment and stops it on SIGINT or SIGTERM. */
+export async function run(opts: RunOptions = {}) {
+  const env = process.env;
+  const dir = env.KLGS_STATION_DIR ?? opts.stationDir;
+  const stationDir = dir ? resolve(dir) : null;
+  // Match Electron's Linux userData location so a separate checkout can own the receiver.
+  const station = stationDir
+    ? new Station(stationDir, existsSync(join(stationDir, 'gpsdo-10mhz.local')), join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'SignalBench'))
+    : undefined;
+  const srv = await startServer({
+    station, port: Number(env.PORT ?? 8787), repoRoot: opts.repoRoot,
+    sessionsDir: env.KLSAT_SESSIONS || opts.sessionsDir, webDir: env.KLSAT_WEB_DIR || opts.webDir,
+    // KLSAT_NEW_SESSION=1 never resumes; KLSAT_RESUME_SESSION=<id> adopts a session that predates current-run.json
+    // (also needs KLSAT_SCHEDULE_FILE when its mission.json lacks the schedule)
+    newSession: env.KLSAT_NEW_SESSION === '1', listenS: env.KLSAT_LISTEN_S ? Number(env.KLSAT_LISTEN_S) : undefined,
+    resumeSession: env.KLSAT_RESUME_SESSION || undefined,
+  });
+  const g = srv.ground;
+  console.log(`KLSAT-1 ground station, mission ${g.missionId}${g.resumed ? ' (resumed)' : ''}`);
+  if (env.KLSAT_WEB_DIR || opts.webDir) {
+    console.log(`  console (this computer only): http://localhost:${srv.port}/`);
+    console.log(`  instructor view (this computer only): http://localhost:${srv.port}/?view=instructor`);
+  } else console.log(`  state (this computer only): http://localhost:${srv.port}/api/state?role=operator`);
+  console.log(`  flight endpoint: ws://<host>:${srv.port}/flight?token=<pairing token>`);
+  if (env.KLSAT_DEV_TOKEN) console.log('  KLSAT_DEV_TOKEN is set: a fixed reusable token is accepted');
+  const stop = async () => { station?.close(); await srv.close(); process.exit(0); };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  return srv;
+}

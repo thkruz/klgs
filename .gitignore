@@ -1,0 +1,13 @@
+node_modules/
+dist/
+sessions/
+e2e-out/
+.run/
+*.log
+*.local
+*.local.*
+.env*
+packages/server/schedules/endurance*.json
+# local notes, never public
+PROJECT_STATE.md
+AGENTS.local.md

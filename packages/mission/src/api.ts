@@ -1,0 +1,332 @@
+/** Types shared between the server and the console (browser). JSON only. */
+import type { ProcedureView, RunAction } from './procedures/types';
+export type TargetId = 'sim' | 'phone' | 'bench' | 'hackrf' | 'replay';
+export type Role = 'operator' | 'instructor';
+/** Console position, chosen per console apart from the role. WALL is the read-only projector page. */
+export type PositionId = 'FLIGHT' | 'EPS' | 'COMMS' | 'PAYLOAD';
+export type ConsolePosition = PositionId | 'WALL';
+export type GoStatus = 'GO' | 'NO-GO' | 'none';
+/** One row of the authority table (src/server/positions.ts); allow lists command keys (PING, CAPTURE, LIST_IMAGES, GET_IMAGE, SET_GPS, NOMINAL, SAFE, POWER_SAVE). */
+export interface PositionInfo { id: ConsolePosition; label: string; home: string; allow: 'all' | string[]; reports: boolean }
+export interface BoardEntry { position: PositionId; status: GoStatus; atMs: number | null; connected: boolean }
+export type Band = 'green' | 'yellow' | 'red' | 'none';
+
+export type ImageListStatus = 'current' | 'refreshing' | 'waiting for contact';
+
+export interface CommandRecord {
+  commandId: number;
+  name: string;
+  opcode: number;
+  args: Record<string, number>;
+  channel: Role;
+  target: TargetId;
+  issuedAtMs: number;
+  /** sent | accepted | completed | rejected | refused */
+  stage: string;
+  reason: string | null;
+  duplicate: boolean;
+  sends: number;
+  payloadText: string | null;
+  updatedAtMs: number;
+  /** True for a command the ground issued by itself (automatic list refresh), not an operator. */
+  auto?: boolean;
+  /** Role of the console that sent it. */
+  sentBy: Role;
+  /** Position of the console that sent it. */
+  sentAt: ConsolePosition;
+  /** Set when a procedure run sent this command: procedure id and 1 based step number. */
+  procedure?: { id: string; step: number; runId: string };
+  /** Every stage the command reached, with the server time. */
+  stages: { stage: string; t: number; reason?: string | null }[];
+}
+
+/** One row of the command timeline, built by the server from the command records. */
+export interface TimelineRow {
+  commandId: number;
+  name: string;
+  args: Record<string, number>;
+  /** Name plus parameters as text, for example "SET_MODE mode=2 engineeringIntervalS=10". */
+  text: string;
+  sentBy: Role;
+  sentAt: ConsolePosition;
+  auto: boolean;
+  sentAtMs: number;
+  /** Procedure id and step number when a procedure run sent it. */
+  procedure?: { id: string; step: number };
+  chips: { stage: 'SENT' | 'ACCEPTED' | 'COMPLETED' | 'REJECTED' | 'REFUSED' | 'NO RESPONSE'; t: number; reason?: string }[];
+  /** Last chip stage. */
+  final: 'SENT' | 'ACCEPTED' | 'COMPLETED' | 'REJECTED' | 'REFUSED' | 'NO RESPONSE';
+}
+
+export interface ImageInfo {
+  imageId: number;
+  status: 'receiving' | 'ok' | 'bad' | 'incomplete';
+  chunksHave: number;
+  chunksTotal: number;
+  length: number;
+  crc32Hex: string;
+  computedCrc32Hex: string | null;
+  capturedUtcMs: number | null;
+  url: string | null;
+  detail: string;
+}
+
+/** The attitude at capture of a cached picture: found (with where it came from) or a definite "none found" with the reason. */
+export type StoredAttitude =
+  | { found: true; q: [number, number, number, number]; sampleUtcMs: number; offsetMs: number; session: string }
+  | { found: false; reason: 'no-telemetry' | 'session-log-missing' | 'no-capture-time'; searchedAtMs: number; sessionsSearched: number };
+
+/** One picture known to the ground for a target: reported by the craft's last LIST_IMAGES and/or held in the verified cache. */
+export interface ImageCatalogEntry {
+  imageId: number;
+  length: number;
+  crc32Hex: string;
+  capturedUtcMs: number | null;
+  /** In the craft's last image list. */
+  onBoard: boolean;
+  /** A verified copy is in the ground cache. */
+  retrieved: boolean;
+  url: string | null;
+  /** Null until resolved (not retrieved yet, or the search has not run). */
+  attitude: StoredAttitude | null;
+}
+
+export interface ChannelView {
+  id: string;
+  unit: string;
+  group: string;
+  part: string;
+  value: number | null;
+  band: Band;
+  quality: string;
+  stale: boolean;
+  ageMs: number;
+}
+export interface ChannelFull extends ChannelView {
+  physical: number | null;
+  simulated: number | null;
+  effective: number | null;
+  source: string;
+  policy: string;
+  override: { value: number; expiresAtMs: number } | null;
+}
+
+export interface NextEvent { kind: string; inS: number; tS: number }
+export interface HistoryPoint { t: number; v: number | null; playback: boolean }
+export interface HistoryFull { t: number; physical: number | null; simulated: number | null; effective: number | null; playback: boolean }
+
+export interface GpsView {
+  /** a live GPS packet arrived within the staleness window */
+  fresh: boolean;
+  ageMs: number | null;
+  /** simulated (modeled) sub-satellite point from the schedule track */
+  sim: { latDeg: number; lonDeg: number; altKm: number; speedKmS: number } | null;
+  receiverState: number;
+  receiverText: string;
+  receiverEnabled: boolean;
+  /** the real-coordinates switch as the craft reports it */
+  realSent: boolean;
+  satsInView: number | null;
+  satsUsed: number | null;
+  meanCn0DbHz: number | null;
+  hAccM: number | null;
+  fixAgeS: number | null;
+  /** real receiver position, present only while the craft sends it */
+  real: { latDeg: number; lonDeg: number; altM: number } | null;
+  /**
+   * Network (Wi-Fi) position: a separate sensor from the GPS receiver and never merged into [real]. state is the
+   * NetPosState name, or null when the craft has not reported the block (older flight side). Coordinates are present only while
+   * the real-coordinates switch is on and there is a current position.
+   */
+  network: { state: number | null; stateText: string; accM: number | null; ageS: number | null; position: { latDeg: number; lonDeg: number; altM: number } | null };
+  /** planned track from the schedule, every 30 s: [latDeg, lonDeg]; empty without a schedule track */
+  track: [number, number][];
+  trackStepS: number;
+}
+
+/** Limit state of a row: nominal, caution (yellow limit crossed) or warning (red limit crossed). */
+export type LimitState = 'nominal' | 'caution' | 'warning';
+export interface SysLimits { redLow?: number | null; yellowLow?: number | null; yellowHigh?: number | null; redHigh?: number | null; min?: number | null; max?: number | null }
+/** One numeric row of the Systems tab, as the ground evaluated it. state is null with no limits, or while the value is stale. */
+export interface SysRowView { v: number | null; state: LimitState | null; stale: boolean; lim: SysLimits | null; limFrom: 'craft' | 'device' | 'override' | null; min: number | null; max: number | null; trend: (number | null)[]; since: number | null }
+export interface SysEvent { t: number; kind: string; text: string; tag?: string; level?: 'caution' | 'warning' | 'clear' | 'ok' | 'stale' | 'info' }
+export interface SysView {
+  rows: Record<string, SysRowView>;
+  /** Rows in caution or warning, worst first, then profile order. */
+  master: { count: number; unacked: number; ackedBy: Role | null; ackedAt: ConsolePosition | null; ackedAtMs: number | null;
+    items: { mnemonic: string; blockId: string; blockLabel: string; level: 'caution' | 'warning'; since: number; text: string; acked: boolean }[] };
+  /** About the last 12 events, newest first. */
+  events: SysEvent[];
+}
+
+/** The phone model behind a target and which device profile its limits come from. */
+export interface DeviceView {
+  /** Device profile id: 'generic' until a model is reported that has a profile. */
+  id: string;
+  displayName: string;
+  /** Manufacturer and model as the craft reported them in hello; null when it reported none. */
+  reported: { manufacturer: string; model: string } | null;
+  /** True when the reported model matched a device profile; false means the generic limits are in force. */
+  exact: boolean;
+  /** The profile's hardware section (per-phone facts). */
+  hardware: Record<string, unknown>;
+}
+
+export interface View {
+  target: TargetId;
+  sourceLabel: 'SIM' | 'PHONE' | 'REPLAY' | 'SIM RX' | 'HACKRF';
+  connected: boolean;
+  build: string | null;
+  mode: string | null;
+  linkMode: string | null;
+  contact: string;
+  contactFresh: boolean;
+  sun: string;
+  clockS: number | null;
+  clockEstimated: boolean;
+  /** 'schedule' = mission elapsed time counts from the schedule receipt; 'none' = no schedule on the craft, clockS is null. */
+  metKind: 'schedule' | 'none';
+  /** Server time at which this view was built; consoles tick UTC from it. */
+  serverNowMs: number;
+  nextEvent: NextEvent | null;
+  /** The schedule last uploaded to this target (mission seconds), for the contact timeline; null before any upload. */
+  schedule: { validForS: number; rate: number; initial: { contact: boolean; sun: number }; events: { tS: number; kind: string }[] } | null;
+  frameAgeMs: number | null;
+  stale: boolean;
+  /**
+   * Power save as the console can know it: active = the craft last reported POWER_SAVE mode; asleep = active, MISSION link and the schedule
+   * says out of contact, so a closed link is expected. nextContactInS counts down to the next AOS in real seconds (null if none).
+   */
+  powerSave: {
+    active: boolean; asleep: boolean; nextContactInS: number | null;
+    /** contact handshake: armed "hold at next contact", end of the active hold, and whether a procedure holds */
+    hold: { armedS: number | null; untilMs: number | null; procedure: boolean };
+    /** until when the craft said its radio is off */
+    radioOffUntilMs: number | null;
+    /** from the device profile, for display only */
+    radioControl: 'app' | 'none';
+  };
+  /** GPS packet (APID 10) as last received plus the planned ground track. Null before the first GPS packet and the first schedule. */
+  gps: GpsView;
+  channels: ChannelView[];
+  subsystems: Record<string, { label: string; value: string }[]>;
+  parts: Record<string, Record<string, string>>;
+  attitude: { q: [number, number, number, number]; stale: boolean; ageMs: number } | null;
+  commands: CommandRecord[];
+  /** Command timeline, newest first, all commands of this target (operator and instructor), identical for every console. */
+  timeline: TimelineRow[];
+  images: ImageInfo[];
+  /** Last LIST_IMAGES result merged with the verified cache, newest first. Survives restarts. */
+  imageCatalog: ImageCatalogEntry[];
+  imageListedAtMs: number | null;
+  /** Whether the stored list matches housekeeping, and what the ground is doing when it does not. */
+  imageListStatus: ImageListStatus;
+  /** Times the flight socket was down (simulator or phone restarted, Wi-Fi lost). endMs null while still down. */
+  linkGaps: { startMs: number; endMs: number | null }[];
+  playback: { count: number; firstUtcMs: number | null; lastUtcMs: number | null; receivedAtMs: number | null; freshAfter: number;
+    frames: { utcMs: number; mode: string; soc: number | null; contact: string; sun: string }[]; sunCounts: Record<string, number> };
+  history: HistoryPoint[];
+  /** Systems tab: limits, trends, master caution and the event log. */
+  sys: SysView;
+  /** Phone model and device profile in force for this target. */
+  device: DeviceView;
+  canCommand: boolean;
+  refuseReason: string | null;
+  /** GO / NO-GO board of this target: EPS, COMMS, PAYLOAD. */
+  board: BoardEntry[];
+  /** When FLIGHT last polled the board, or null. */
+  polledAtMs: number | null;
+  /** Procedure run of this target (visible to every console) and the last reports. */
+  procedures: ProcedureView;
+}
+
+export interface InstructorView {
+  channels: ChannelFull[];
+  history: HistoryFull[];
+  commands: CommandRecord[];
+  packets: { t: number; dir: 'rx' | 'tx'; target: TargetId; hex: string; summary: string }[];
+  events: { t: number; kind: string; target?: TargetId; detail?: unknown }[];
+  schedule: ScheduleInfo;
+  lastExport: string | null;
+  capabilities: unknown;
+  scheduleAck: { sentAtMs: number; ackAtMs: number | null; missionId: string } | null;
+}
+
+export interface ScheduleInfo {
+  current: unknown;
+  currentMeta: unknown;
+  currentSource: string;
+  pending: unknown | null;
+  pendingMeta: unknown | null;
+  linkModeConfigured: 'MISSION' | 'ENGINEERING';
+}
+
+export interface Snapshot {
+  station?: import('@klgs/station/types').StationView;
+  type: 'state';
+  role: Role;
+  /** Position of the console this snapshot goes to. */
+  position: ConsolePosition;
+  /** The authority table, keyed by position. */
+  positions: Record<ConsolePosition, PositionInfo>;
+  nowMs: number;
+  mission: { id: string; station: unknown; ootk: string; protocol: number };
+  pairing: { token: string; expiresAtMs: number; hosts: string[]; port: number; devToken: boolean };
+  selected: TargetId | null;
+  targets: Record<TargetId, { connected: boolean; build: string | null; frameAgeMs: number | null }>;
+  view: View | null;
+  /** Set while a past session is open for replay (see replay.ts); the replay target is then selectable and shown as REPLAY. */
+  replay: ReplayStatus | null;
+  /** True when this console views the replay target (it opened the replay or chose it); other consoles keep their live target. */
+  replayViewing: boolean;
+  instructor?: InstructorView;
+  /** Ground station interface statistics (per craft link and connected consoles). */
+  interfaces: import('./interfaces').InterfacesView;
+}
+
+/** Messages from the console to the server. */
+export type ClientMessage =
+  | { type: 'station_open' }
+  | { type: 'station_mode'; mode: 'bench' | 'hackrf' | 'off' }
+  | { type: 'select'; target: TargetId | null }
+  | { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS'; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean }
+  | { type: 'resend'; commandId: number }
+  | { type: 'proc'; action: RunAction; procedureId?: string; singleStep?: boolean; text?: string }
+  | { type: 'new_token' }
+  | { type: 'ack_caution' }
+  | { type: 'set_position'; position: ConsolePosition }
+  /** HOLD control of the contact handshake: arm (or apply at once) a hold of durationS, or release and disarm. */
+  | { type: 'contact_hold'; action: 'arm' | 'release'; durationS?: number; target?: 'sim' | 'phone' }
+  | { type: 'go_status'; status: GoStatus }
+  | { type: 'poll' }
+  | { type: 'override'; channel: number; value: number; durationS: number }
+  | { type: 'clear_override'; channel: number }
+  | { type: 'link_mode'; mode: 'MISSION' | 'ENGINEERING' }
+  | { type: 'schedule_generate'; options?: { rate?: number; fromIso?: string; linkMode?: 'MISSION' | 'ENGINEERING'; fixture?: 'timer'; latDeg?: number; lonDeg?: number; altM?: number; maskDeg?: number } }
+  | { type: 'schedule_load_bundled' }
+  | { type: 'schedule_send' }
+  | { type: 'export_evidence' }
+  | { type: 'iface_disconnect'; target: TargetId }
+  | { type: 'iface_reset'; target: TargetId }
+  | { type: 'replay_open'; session: string; source?: 'phone' | 'sim' | 'bench' | 'hackrf' }
+  | { type: 'replay_close' }
+  | { type: 'replay_leave' }
+  | { type: 'replay_play' }
+  | { type: 'replay_pause' }
+  | { type: 'replay_speed'; speed: number }
+  | { type: 'replay_seek'; ms: number }
+  | { type: 'replay_next' };
+
+export type ServerMessage = Snapshot | { type: 'notice'; level: 'info' | 'error'; text: string };
+
+export interface ReplayMarker { t: number; kind: 'limit' | 'mode' | 'command'; level: string; text: string }
+export interface ReplayStatus {
+  session: string; label: string; source: 'phone' | 'sim' | 'bench' | 'hackrf';
+  startMs: number; endMs: number; positionMs: number; speed: number; playing: boolean; finished: boolean;
+  /** windows where the housekeeping said contact YES */
+  contacts: { startMs: number; endMs: number }[];
+  markers: ReplayMarker[];
+  packets: number; fed: number;
+  /** the device profile came from the session's own hello (true) or is the current one (false) */
+  recordedDevice: boolean;
+}

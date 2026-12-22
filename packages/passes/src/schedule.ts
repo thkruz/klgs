@@ -1,0 +1,334 @@
+import { OrbitModel, SUN_CODE, DEFAULT_STATION } from './orbit';
+import type { Station, SunState } from './orbit';
+import { KLSAT_TLE } from './tle';
+
+export type EventKind = 'AOS' | 'LOS' | 'ECLIPSE_ENTER' | 'ECLIPSE_EXIT' | 'PENUMBRA_ENTER' | 'PENUMBRA_EXIT' | 'CAPTURE';
+export interface ScheduleEvent { tS: number; kind: EventKind }
+export interface PowerConfig {
+  capacityWh: number; loadW: { SAFE: number; NOMINAL: number }; generationSunlitW: number; initialSocPct: number;
+}
+/** The wire message of PROTOCOL.md. */
+export interface Schedule {
+  type: 'schedule';
+  missionId: string;
+  linkMode: 'MISSION' | 'ENGINEERING';
+  tle: [string, string];
+  startUtcMs: number;
+  rate: number;
+  validForS: number;
+  initial: { contact: boolean; sun: 0 | 1 | 2 };
+  events: ScheduleEvent[];
+  power: PowerConfig;
+  /** Simulated ground track, sample i at mission time i * stepS: [latDeg, lonDeg, altKm, speedKmS]. */
+  track?: GroundTrack;
+}
+export interface GroundTrack { stepS: number; samples: [number, number, number, number][] }
+export interface ScheduleMeta {
+  generator: 'ootk-live' | 'timer-fixture';
+  label: string;
+  station: Station;
+  windowSimS: number;
+  realDurationS: number;
+  startIso: string;
+  passes: { aosS: number; losS: number; maxElDeg: number }[];
+  eclipses: { enterS: number | null; exitS: number | null }[];
+  captureTS: number;
+  notes: string[];
+  /** only for endurance schedules */
+  endurance?: { hours: number; passCount: number; contactS: number; contactFraction: number; packetBytes: number; trackStepS: number; trackSamples: number; trackMaxErrorKm: number };
+}
+
+/**
+ * The craft's position for the whole schedule window, from the same ootk model and start time as the pass and eclipse
+ * events. Mission time t is startUtcMs + t * 1000 (the schedule rate only changes how fast the flight clock runs).
+ * Rounded to keep the upload small (about 20 KB for 90 minutes at 10 s).
+ */
+export function buildTrack(model: OrbitModel, startUtcMs: number, validForS: number, stepS = 10): GroundTrack {
+  const r = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
+  const samples: GroundTrack['samples'] = [];
+  for (let t = 0; t <= validForS + stepS; t += stepS) {
+    const p = model.position(startUtcMs + t * 1000);
+    samples.push([r(p.latDeg, 4), r(p.lonDeg, 4), r(p.altKm, 1), r(p.speedKmS, 3)]);
+  }
+  return { stepS, samples };
+}
+
+export const DEFAULT_POWER: PowerConfig = {
+  capacityWh: 8.7, loadW: { SAFE: 0.8, NOMINAL: 1.6 }, generationSunlitW: 2.4, initialSocPct: 80,
+};
+
+interface Passes { aosMs: number; losMs: number; maxElDeg: number }
+
+/** Bisect a boolean transition to whole seconds. `a` has f(a)=from, `b` has f(b)=!from. Returns first ms where state differs. */
+function refine<T>(f: (ms: number) => T, a: number, b: number): number {
+  const va = f(a);
+  let lo = a; let hi = b;
+  while (hi - lo > 1000) {
+    const mid = lo + Math.floor((hi - lo) / 2000) * 1000;
+    if (mid === lo) break;
+    if (f(mid) === va) lo = mid; else hi = mid;
+  }
+  return hi;
+}
+
+/** Contact passes found by scanning [fromMs, toMs]; transitions refined to 1 s. */
+export function findPasses(model: OrbitModel, fromMs: number, toMs: number, stepS = 20): Passes[] {
+  const out: Passes[] = [];
+  const contact = (ms: number) => model.look(ms).contact;
+  let prev = contact(fromMs);
+  let cur: Partial<Passes> | null = prev ? { aosMs: fromMs, maxElDeg: model.look(fromMs).elDeg } : null;
+  for (let ms = fromMs + stepS * 1000; ms <= toMs; ms += stepS * 1000) {
+    const l = model.look(ms);
+    if (cur) cur.maxElDeg = Math.max(cur.maxElDeg ?? -90, l.elDeg);
+    if (l.contact !== prev) {
+      const t = refine(contact, ms - stepS * 1000, ms);
+      if (l.contact) cur = { aosMs: t, maxElDeg: l.elDeg };
+      else if (cur) { out.push({ aosMs: cur.aosMs!, losMs: t, maxElDeg: cur.maxElDeg ?? 0 }); cur = null; }
+      prev = l.contact;
+    }
+  }
+  return out;
+}
+
+/** Sun-state events in [startMs, endMs], each refined to 1 s. */
+export function sunEvents(model: OrbitModel, startMs: number, endMs: number, stepS = 10): { tMs: number; kind: EventKind }[] {
+  const ev: { tMs: number; kind: EventKind }[] = [];
+  let prev: SunState = model.sun(startMs);
+  for (let ms = startMs + stepS * 1000; ms <= endMs + stepS * 1000; ms += stepS * 1000) {
+    const s = model.sun(Math.min(ms, endMs));
+    if (s !== prev) {
+      const t = refine((x) => model.sun(x), ms - stepS * 1000, Math.min(ms, endMs));
+      if (prev === 'penumbra' && s === 'umbra') { ev.push({ tMs: t, kind: 'PENUMBRA_EXIT' }, { tMs: t, kind: 'ECLIPSE_ENTER' }); }
+      else if (s === 'umbra') ev.push({ tMs: t, kind: 'ECLIPSE_ENTER' });
+      else if (prev === 'umbra' && s === 'penumbra') ev.push({ tMs: t, kind: 'ECLIPSE_EXIT' }, { tMs: t, kind: 'PENUMBRA_ENTER' });
+      else if (prev === 'umbra') ev.push({ tMs: t, kind: 'ECLIPSE_EXIT' });
+      else if (s === 'penumbra') ev.push({ tMs: t, kind: 'PENUMBRA_ENTER' });
+      else ev.push({ tMs: t, kind: 'PENUMBRA_EXIT' });
+      prev = s;
+    }
+    if (ms >= endMs) break;
+  }
+  return ev;
+}
+
+export interface DemoOptions {
+  missionId: string;
+  tle?: [string, string];
+  station?: Station;
+  /** earliest start of the search */
+  fromMs?: number;
+  searchHours?: number;
+  linkMode?: 'MISSION' | 'ENGINEERING';
+  /** override the computed rate (simulated seconds per real second) */
+  rate?: number;
+  targetRealMinutes?: number;
+  power?: PowerConfig;
+  /** seconds of contact kept before the first LOS and after the second AOS */
+  leadInS?: number;
+  tailS?: number;
+}
+
+export interface DemoResult { schedule: Schedule; meta: ScheduleMeta }
+
+/**
+ * Finds a demo window: contact, then loss of signal, then reacquisition of the next pass, with an umbra
+ * interval inside the window. Passes over one station are about 90 minutes apart, so the window is about
+ * 90 simulated minutes and the rate is chosen so it lasts about 8 real minutes.
+ */
+export function buildDemoSchedule(opts: DemoOptions): DemoResult {
+  const tle = opts.tle ?? KLSAT_TLE;
+  const station = opts.station ?? DEFAULT_STATION;
+  const model = new OrbitModel(tle, station);
+  const from = opts.fromMs ?? Date.UTC(2026, 11, 19, 0, 0, 0);
+  const to = from + (opts.searchHours ?? 24) * 3600_000;
+  const lead = opts.leadInS ?? 120;
+  const tail = opts.tailS ?? 180;
+  const passes = findPasses(model, from, to).filter((p) => p.maxElDeg >= station.maskDeg + 2);
+  type Cand = { a: Passes; b: Passes; startMs: number; endMs: number; ev: ReturnType<typeof sunEvents> };
+  let best: Cand | null = null;
+  for (let i = 0; i + 1 < passes.length; i++) {
+    const a = passes[i]; const b = passes[i + 1];
+    if (a.losMs - a.aosMs < (lead + 60) * 1000 || b.losMs - b.aosMs < (tail + 30) * 1000) continue;
+    const startMs = a.losMs - lead * 1000;
+    const endMs = b.aosMs + tail * 1000;
+    const ev = sunEvents(model, startMs, endMs);
+    const hasEclipse = ev.some((e) => e.kind === 'ECLIPSE_ENTER') || model.sun(startMs) === 'umbra';
+    if (!hasEclipse) continue;
+    if (!best || endMs - startMs < best.endMs - best.startMs) best = { a, b, startMs, endMs, ev };
+  }
+  if (!best) throw new Error('no demo window with contact, loss of signal, reacquisition and eclipse found');
+  const { a, b, startMs, endMs, ev } = best;
+  const windowS = Math.round((endMs - startMs) / 1000);
+  const rate = opts.rate ?? Math.max(1, Math.round(windowS / ((opts.targetRealMinutes ?? 8) * 60)));
+  const t = (ms: number) => Math.round((ms - startMs) / 1000);
+  const events: ScheduleEvent[] = [
+    { tS: t(a.losMs), kind: 'LOS' }, { tS: t(b.aosMs), kind: 'AOS' },
+    ...ev.map((e) => ({ tS: t(e.tMs), kind: e.kind })),
+  ];
+  const captureTS = Math.round((t(a.losMs) + t(b.aosMs)) / 2);
+  events.push({ tS: captureTS, kind: 'CAPTURE' });
+  events.sort((x, y) => x.tS - y.tS);
+  const initialSun = model.sun(startMs);
+  const schedule: Schedule = {
+    type: 'schedule', missionId: opts.missionId, linkMode: opts.linkMode ?? 'MISSION', tle, startUtcMs: startMs, rate,
+    validForS: windowS + 600, initial: { contact: model.look(startMs).contact, sun: SUN_CODE[initialSun] },
+    events, power: opts.power ?? DEFAULT_POWER,
+  };
+  schedule.track = buildTrack(model, startMs, schedule.validForS);
+  const eclipses: ScheduleMeta['eclipses'] = [];
+  const insideUmbraAtStart = initialSun === 'umbra';
+  let open: number | null = insideUmbraAtStart ? 0 : null;
+  for (const e of events) {
+    if (e.kind === 'ECLIPSE_ENTER') open = e.tS;
+    if (e.kind === 'ECLIPSE_EXIT') { eclipses.push({ enterS: open, exitS: e.tS }); open = null; }
+  }
+  if (open !== null) eclipses.push({ enterS: open, exitS: null });
+  const meta: ScheduleMeta = {
+    generator: 'ootk-live', label: 'KLSAT-1 demo: pass, loss of signal with eclipse and capture, reacquisition on the next pass',
+    station, windowSimS: windowS, realDurationS: Math.round(windowS / rate), startIso: new Date(startMs).toISOString(),
+    passes: [a, b].map((p) => ({ aosS: t(p.aosMs), losS: t(p.losMs), maxElDeg: Math.round(p.maxElDeg * 10) / 10 })),
+    eclipses, captureTS,
+    notes: [
+      'Consecutive passes over one station are about 90 minutes apart; the second pass is the genuine next pass.',
+      `rate ${rate} simulated s per real s makes the ${windowS} s window last about ${Math.round(windowS / rate)} real s.`,
+      'Penumbra counts as sunlit. Sun state = umbra while ECLIPSE_ENTER is open, else penumbra while PENUMBRA_ENTER is open, else sunlit.',
+    ],
+  };
+  return { schedule, meta };
+}
+
+/** Clearly labeled test fixture: contact and sun on fixed timers, no orbit. Never use as a mission schedule. */
+export function timerFixtureSchedule(missionId: string, startUtcMs: number): DemoResult {
+  const schedule: Schedule = {
+    type: 'schedule', missionId, linkMode: 'MISSION', tle: KLSAT_TLE, startUtcMs, rate: 30, validForS: 3300,
+    initial: { contact: true, sun: 2 },
+    events: [{ tS: 750, kind: 'LOS' }, { tS: 1050, kind: 'ECLIPSE_ENTER' }, { tS: 1350, kind: 'CAPTURE' },
+      { tS: 1650, kind: 'ECLIPSE_EXIT' }, { tS: 1950, kind: 'AOS' }],
+    power: DEFAULT_POWER,
+  };
+  schedule.track = buildTrack(new OrbitModel(KLSAT_TLE), startUtcMs, schedule.validForS);
+  const meta: ScheduleMeta = {
+    generator: 'timer-fixture', label: 'TEST FIXTURE ONLY: scripted timers, not computed from the TLE', station: DEFAULT_STATION,
+    windowSimS: 3300, realDurationS: 110, startIso: new Date(startUtcMs).toISOString(), passes: [], eclipses: [{ enterS: 1050, exitS: 1650 }],
+    captureTS: 1350, notes: ['Scripted timer schedule for tests only.'],
+  };
+  return { schedule, meta };
+}
+
+export interface EnduranceOptions {
+  missionId: string;
+  /** schedule start (UTC ms), whole seconds; default is now */
+  startMs?: number;
+  hours?: number;
+  tle?: [string, string];
+  station?: Station;
+  linkMode?: 'MISSION' | 'ENGINEERING';
+  power?: PowerConfig;
+  /** the whole serialized schedule must stay under this many bytes */
+  maxBytes?: number;
+}
+
+export const SCHEDULE_MAX_BYTES = 65536;
+
+function haversineKm(a: [number, number], b: [number, number]): number {
+  const rad = Math.PI / 180;
+  const dLat = (b[0] - a[0]) * rad; const dLon = (b[1] - a[1]) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** The flight side's interpolation (linear, longitude the short way round), reproduced to measure the thinning error. */
+function interpLatLon(a: number[], b: number[], f: number): [number, number] {
+  let dLon = b[1] - a[1];
+  if (dLon > 180) dLon -= 360; else if (dLon < -180) dLon += 360;
+  return [a[0] + (b[0] - a[0]) * f, a[1] + dLon * f];
+}
+
+/**
+ * A real-time (rate 1) schedule of `hours` hours starting at `startMs`: the genuine passes over the station at its mask
+ * elevation, umbra and penumbra events, and the simulated ground track, as the demo schedule has but unaccelerated. No CAPTURE
+ * events (an endurance test should not add scheduled load). The track is thinned until the whole message fits `maxBytes`
+ * (a 40 h track at 10 s would be about 570 KB); the interpolation error this causes is measured at every interval midpoint
+ * and returned in `meta.endurance`.
+ */
+export function buildEnduranceSchedule(opts: EnduranceOptions): DemoResult {
+  const tle = opts.tle ?? KLSAT_TLE;
+  const station = opts.station ?? DEFAULT_STATION;
+  const hours = opts.hours ?? 40;
+  if (!(hours > 0 && hours <= 72)) throw new Error('hours must be between 0 and 72');
+  const maxBytes = opts.maxBytes ?? SCHEDULE_MAX_BYTES;
+  const model = new OrbitModel(tle, station);
+  const startMs = Math.floor((opts.startMs ?? Date.now()) / 1000) * 1000;
+  const windowS = Math.round(hours * 3600);
+  const endMs = startMs + windowS * 1000;
+  const t = (ms: number) => Math.round((ms - startMs) / 1000);
+  // Scan an hour past the end so a pass in progress at the end still gets its AOS; events after the window are dropped.
+  const passes = findPasses(model, startMs, endMs + 3600_000);
+  const events: ScheduleEvent[] = [];
+  const metaPasses: ScheduleMeta['passes'] = [];
+  let contactS = 0;
+  for (const p of passes) {
+    const aos = t(p.aosMs); const los = t(p.losMs);
+    if (aos >= windowS) continue;
+    if (aos > 0) events.push({ tS: aos, kind: 'AOS' });
+    if (los < windowS) events.push({ tS: los, kind: 'LOS' });
+    contactS += Math.min(los, windowS) - Math.max(aos, 0);
+    metaPasses.push({ aosS: aos, losS: los, maxElDeg: Math.round(p.maxElDeg * 10) / 10 });
+  }
+  const initialSun = model.sun(startMs);
+  for (const e of sunEvents(model, startMs, endMs)) events.push({ tS: t(e.tMs), kind: e.kind });
+  events.sort((x, y) => x.tS - y.tS);
+  const validForS = windowS + 600;
+  const schedule: Schedule = {
+    type: 'schedule', missionId: opts.missionId, linkMode: opts.linkMode ?? 'MISSION', tle, startUtcMs: startMs, rate: 1,
+    validForS, initial: { contact: model.look(startMs).contact, sun: SUN_CODE[initialSun] },
+    events, power: opts.power ?? DEFAULT_POWER,
+  };
+  const bytes = (s: Schedule) => Buffer.byteLength(JSON.stringify(s));
+  const rd = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
+  const makeTrack = (stepS: number): GroundTrack => {
+    const samples: GroundTrack['samples'] = [];
+    for (let s = 0; s <= validForS + stepS; s += stepS) {
+      const p = model.position(startMs + s * 1000);
+      samples.push([rd(p.latDeg, 2), rd(p.lonDeg, 2), Math.round(p.altKm), rd(p.speedKmS, 2)]);
+    }
+    return { stepS, samples };
+  };
+  let stepS = 10;
+  let track = makeTrack(stepS);
+  for (;;) {
+    schedule.track = track;
+    if (bytes(schedule) <= maxBytes) break;
+    stepS = Math.ceil(stepS * 1.1 / 5) * 5;
+    if (stepS > 600) throw new Error(`schedule cannot fit ${maxBytes} bytes even with a ${stepS} s track step`);
+    track = makeTrack(stepS);
+  }
+  // Interpolation error at the midpoint of every interval, against the model at that instant.
+  let maxErrKm = 0;
+  for (let i = 0; i + 1 < track.samples.length; i++) {
+    const mid = (i + 0.5) * stepS;
+    if (mid > validForS) break;
+    const p = model.position(startMs + mid * 1000);
+    maxErrKm = Math.max(maxErrKm, haversineKm(interpLatLon(track.samples[i], track.samples[i + 1], 0.5), [p.latDeg, p.lonDeg]));
+  }
+  const packetBytes = bytes(schedule);
+  const eclipses: ScheduleMeta['eclipses'] = [];
+  let open: number | null = initialSun === 'umbra' ? 0 : null;
+  for (const e of events) {
+    if (e.kind === 'ECLIPSE_ENTER') open = e.tS;
+    if (e.kind === 'ECLIPSE_EXIT') { eclipses.push({ enterS: open, exitS: e.tS }); open = null; }
+  }
+  if (open !== null) eclipses.push({ enterS: open, exitS: null });
+  const meta: ScheduleMeta = {
+    generator: 'ootk-live', label: `KLSAT-1 endurance: ${hours} h real time (rate 1), genuine passes, eclipses and ground track`,
+    station, windowSimS: windowS, realDurationS: windowS, startIso: new Date(startMs).toISOString(),
+    passes: metaPasses, eclipses, captureTS: -1,
+    notes: [
+      `rate 1: ${windowS} s of mission time last ${windowS} real seconds; the schedule stays valid ${validForS - windowS} s longer.`,
+      `Track thinned to one sample every ${stepS} s to fit the ${maxBytes} byte limit; worst interpolation error ${maxErrKm.toFixed(1)} km.`,
+      'Penumbra counts as sunlit. No CAPTURE events are scheduled.',
+    ],
+    endurance: { hours, passCount: metaPasses.length, contactS, contactFraction: Math.round((contactS / windowS) * 10000) / 10000, packetBytes, trackStepS: stepS, trackSamples: track.samples.length, trackMaxErrorKm: Math.round(maxErrKm * 10) / 10 },
+  };
+  return { schedule, meta };
+}

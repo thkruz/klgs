@@ -1,0 +1,32 @@
+{
+  "name": "klgs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kruczek Labs Ground Segment",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/*",
+    "missions/*"
+  ],
+  "scripts": {
+    "check": "npm run check:imports && npm run typecheck && npm test",
+    "check:imports": "node tools/check-imports.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "start": "npm run start -w @klgs/server",
+    "schedule": "npm run schedule -w @klgs/server --",
+    "fixtures": "npm run fixtures -w @klgs/server",
+    "protocol:sync": "node tools/sync-klsat-protocol.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/ws": "8.18.2",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

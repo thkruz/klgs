@@ -1,0 +1,13 @@
+{
+  "name": "@klgs/station",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ground station contracts: receiver state, station view and the station port",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  }
+}

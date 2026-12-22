@@ -1,0 +1,9 @@
+{
+ "schema": "klsat.device/1",
+ "id": "generic",
+ "displayName": "Generic phone",
+ "note": "Used when the craft reports no device model or one that has no file in this folder. It adds no limits of its own, so the conservative defaults of the craft profile (systems.json) apply: a standard 4.2 V lithium-ion cell.",
+ "match": [],
+ "limits": {},
+ "hardware": { "radioControl": "none" }
+}

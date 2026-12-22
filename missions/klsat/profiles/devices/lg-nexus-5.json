@@ -1,0 +1,15 @@
+{
+ "schema": "klsat.device/1",
+ "id": "lg-nexus-5",
+ "displayName": "LG Nexus 5",
+ "note": "Limits that depend on this phone. They override the generic defaults of the craft profile (systems.json) for the listed mnemonics, field by field. The battery is a 3.8 V, 2300 mAh lithium-ion cell charged to 4.35 V.",
+ "match": ["LGE/Nexus 5", "LG/Nexus 5", "LGE/LG-D820", "LGE/LG-D821"],
+ "limits": {
+  "BATT_V": { "redLow": 3.3, "yellowLow": 3.5, "yellowHigh": 4.35, "redHigh": 4.4, "min": 3, "max": 4.5 },
+  "BATT_I": { "redLow": -2, "yellowLow": -1.2, "yellowHigh": 1.8, "redHigh": 2.4, "min": -3, "max": 3 },
+  "BATT_T": { "redLow": 0, "yellowLow": 5, "yellowHigh": 40, "redHigh": 45, "min": -10, "max": 60 },
+  "MAG_B": { "redLow": 10, "yellowLow": 20, "yellowHigh": 80, "redHigh": 120, "min": 0, "max": 140 },
+  "WIFI_ACC": { "yellowHigh": 150, "redHigh": 500, "min": 0, "max": 600 }
+ },
+ "hardware": { "radioControl": "app" }
+}

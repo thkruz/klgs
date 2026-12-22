@@ -1,0 +1,1351 @@
+import { klsatRoot } from './paths';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
+import {
+  CodecError, OPCODE, OPCODE_NAMES, SequenceCounter, crc32, decode, encode, fromHex, seqDelta, toHex,
+} from '@klgs/mission-klsat/codec';
+import type { Attitude, Command, Gps, Housekeeping, ImageChunk, ImageListEntry, Packet, Verification } from '@klgs/mission-klsat/codec';
+import { buildDemoSchedule, timerFixtureSchedule, DEFAULT_STATION } from '@klgs/passes';
+import type { Schedule, ScheduleMeta } from '@klgs/passes';
+import type {
+  Band, ChannelFull, ChannelView, ClientMessage, CommandRecord, HistoryFull, HistoryPoint, ImageInfo, ImageListStatus, InstructorView, Role,
+  DeviceView, GpsView, Snapshot, TargetId, View, ConsolePosition, PositionId, GoStatus,
+} from '@klgs/mission/api';
+import { GoBoard, POSITIONS, authKey, authKeyOfRecord, authorityRefusal } from './positions';
+import { TokenStore } from './pairing';
+import { ImageCache } from '@klgs/payload/imageCache';
+import { AttitudeResolver } from './attitudeResolver';
+import { HistoryStore, channelCatalog, ingestFile } from './history';
+import { planResume, readEventsSync } from './resume';
+import type { ResumePlan } from './resume';
+import { writeRunFile } from './runFile';
+import { LISTEN_S, answerContact, noHold, procedureHold, releaseHold, setHold } from './hold';
+import type { HoldResult, HoldState } from './hold';
+import type { RunFile } from './runFile';
+import type { Appended } from './history';
+import systemsProfile from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/systems.json';
+import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
+import { Replay } from './replay';
+import type { ReplayHost } from './replay';
+import { SysMonitor, buildEventLog } from '@klgs/mission/systems/limits';
+import { loadDeviceProfiles, mergeLimits, parseOverride, resolveDevice, deviceFromHello } from '@klgs/mission/systems/devices';
+import type { DeviceProfile, ResolvedDevice } from '@klgs/mission/systems/devices';
+import { fileURLToPath } from 'node:url';
+import { AckStore } from '@klgs/mission/systems/ack';
+import { buildTimeline, commandText } from '@klgs/mission/systems/timeline';
+import { PacketStore } from './packetStore';
+import type { Limits, RowSample, RowSpec } from '@klgs/mission/systems/limits';
+import { ProcedureRunner } from '@klgs/mission/procedures/runner';
+import type { Telemetry } from '@klgs/mission/procedures/runner';
+import { listReportSummaries, reportPath } from '@klgs/mission/procedures/report';
+import { SESSION_ID } from './sessionData';
+import { PROCEDURES } from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/procedures/index';
+import { FIELD_NAMES } from '@klgs/mission/procedures/define';
+
+const dict = dictionary as any;
+const E = dict.enums as Record<string, Record<string, string>>;
+const name = (group: string, v: number) => E[group][String(v)] ?? `?${v}`;
+const hex32 = (v: number) => v.toString(16).padStart(8, '0');
+const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
+const byTarget = <T>(create: (id: TargetId) => T): Record<TargetId, T> => ({
+  sim: create('sim'), phone: create('phone'), replay: create('replay'), bench: create('bench'), hackrf: create('hackrf'),
+});
+
+export interface FlightLink { send(data: Uint8Array | string): void; close(code: number, reason: string): void }
+
+export interface GroundOptions {
+  station?: import('./station').StationPort;
+  sessionsDir: string;
+  schedulesDir: string;
+  devToken?: string;
+  port: number;
+  hosts: string[];
+  now?: () => number;
+  /** frames older than this mark the operator view STALE (default 3000) */
+  frameStaleMs?: number;
+  autoListMinMs?: number;
+  /** compute the demo schedule at start (default true); otherwise load the bundled file */
+  liveSchedule?: boolean;
+  ootkVersion: string;
+  /** seconds the craft is held at each contact while a console is open; 0 releases it at once (KLSAT_LISTEN_S) */
+  listenS?: number;
+  /** start a fresh session even if current-run.json has an open schedule (KLSAT_NEW_SESSION=1) */
+  newSession?: boolean;
+  /** adopt a session that predates current-run.json (KLSAT_RESUME_SESSION=<id>) */
+  resumeSession?: string;
+}
+
+interface Assembly { chunkCount: number; totalLength: number; crc: number; chunks: Map<number, Uint8Array>; status: ImageInfo['status']; computed: number | null; detail: string }
+interface TargetState {
+  id: TargetId;
+  link: FlightLink | null;
+  hello: any | null;
+  /** contact handshake: the HOLD setting and what was last sent */
+  hold: HoldState;
+  /** the craft announced it went to sleep (cleared by its next hello), and until when its radio is off */
+  sleeping: boolean;
+  radioOffUntilMs: number | null;
+  lastHk: Housekeeping | null; lastHkAt: number;
+  lastFrameAt: number;
+  lastAtt: Attitude | null; lastAttAt: number;
+  lastGps: Gps | null; lastGpsAt: number;
+  gaps: { startMs: number; endMs: number | null }[]; playback: Housekeeping[]; playbackReceivedAt: number | null; freshAfter: number;
+  history: HistoryFull[];
+  commands: CommandRecord[];
+  sentBytes: Map<number, Command>;
+  assemblies: Map<number, Assembly>;
+  imageList: Map<number, ImageListEntry>;
+  lastSeq: Map<number, number>; seqGaps: number;
+  seq: SequenceCounter;
+  scheduleSent: { sentAtMs: number; ackAtMs: number | null; missionId: string; schedule: Schedule } | null;
+  clockAnchor: { realMs: number; missionS: number } | null;
+  overrides: Map<number, { value: number; expiresAtMs: number }>;
+  /** Automatic LIST_IMAGES bookkeeping: the housekeeping state it was last sent for, and when. */
+  autoListKey: string | null; autoListAtMs: number;
+}
+
+const newTarget = (id: TargetId): TargetState => ({
+  id, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, lastHk: null, lastHkAt: 0, lastFrameAt: 0, lastAtt: null, lastAttAt: 0, lastGps: null, lastGpsAt: 0, gaps: [], playback: [],
+  playbackReceivedAt: null, freshAfter: 0, history: [], commands: [], sentBytes: new Map(), assemblies: new Map(),
+  imageList: new Map(), lastSeq: new Map(), seqGaps: 0, seq: new SequenceCounter(), scheduleSent: null, clockAnchor: null,
+  overrides: new Map(), autoListKey: null, autoListAtMs: 0,
+});
+
+/** Where the ground reads the number behind one Systems row. */
+type NumSrc = { kind: 'channel'; id: string } | { kind: 'series'; ids: string[]; norm: boolean } | { kind: 'frameAgeS' };
+interface SysRowDef extends RowSpec { src: NumSrc; staleAfterMs: number }
+
+/**
+ * Rows of the Systems tab that have a number behind them, from profiles/spacecraft/klsat-1/systems.json.
+ * Limits are layered: the craft profile, then [device] (the limits of the phone's device profile, keyed by mnemonic), then [override]
+ * (env KLSAT_LIMITS_OVERRIDE, JSON keyed by mnemonic, the instructor's). A later layer replaces single fields of an earlier one.
+ */
+export function sysRowDefs(profile: any = systemsProfile, override: Record<string, Limits> = {}, device: Record<string, Limits> = {}): SysRowDef[] {
+  const out: SysRowDef[] = [];
+  for (const b of profile.blocks) {
+    if (b.notModeled) continue;
+    for (const v of b.values) {
+      let src: NumSrc | null = null;
+      if (v.num?.derived === 'frameAgeS' || v.bind.derived === 'frameAgeS') src = { kind: 'frameAgeS' };
+      else if (v.num?.channels) src = { kind: 'series', ids: v.num.channels, norm: v.num.reduce === 'norm' };
+      else if (v.bind.channel) src = { kind: 'channel', id: v.bind.channel };
+      else if (v.bind.sensor !== undefined) { const ids = Array.isArray(v.bind.sensor) ? v.bind.sensor : [v.bind.sensor]; src = { kind: 'series', ids, norm: v.bind.reduce === 'norm' }; }
+      if (!src) continue;
+      const { limits, from } = mergeLimits(v.limits, device[v.mnemonic], override[v.mnemonic]);
+      out.push({ mnemonic: v.mnemonic, blockId: b.id, blockLabel: b.label, label: v.label, unit: v.unit === '\u00b0C' ? 'degC' : v.unit ?? '', decimals: v.decimals ?? 1, limits, from, src, staleAfterMs: (v.staleAfterS ?? 5) * 1000 });
+    }
+  }
+  return out;
+}
+
+export class Ground implements ReplayHost {
+  readonly missionId: string;
+  readonly missionDir: string;
+  readonly tokens: TokenStore;
+  readonly now: () => number;
+  readonly sessionsDir: string;
+  autoSend = false;
+  private t: Record<TargetId, TargetState> = byTarget(newTarget);
+  /** Latest packet and counters per APID, served to the Packets tab. */
+  readonly packetStore = new PacketStore();
+  /** Verified retrieved images and the last image list, per target; on disk, so they outlive sessions and restarts. */
+  private imageCaches!: Record<TargetId, ImageCache>;
+  private attResolver!: AttitudeResolver;
+  private attBusy: Record<string, boolean> = {};
+  private attRerun: Record<string, 'full' | 'retry' | undefined> = {};
+  private attTimer: Record<string, ReturnType<typeof setTimeout> | undefined> = {};
+  private selected: TargetId | null = null;
+  private frameStaleMs: number;
+  private nextCommandId: number;
+  private events: InstructorView['events'] = [];
+  private packets: InstructorView['packets'] = [];
+  private schedule!: Schedule;
+  private scheduleMeta!: ScheduleMeta;
+  private scheduleSource = '';
+  private pending: { schedule: Schedule; meta: ScheduleMeta } | null = null;
+  private linkModeConfigured: 'MISSION' | 'ENGINEERING' = 'MISSION';
+  private lastExport: string | null = null;
+  private notices: string[] = [];
+  /** Time series of every numeric channel of this session, built from received packets (see history.ts). */
+  readonly history = new HistoryStore();
+  private appendListeners: ((target: TargetId, points: Appended[]) => void)[] = [];
+  /** Systems tab: numeric rows, limit state, 10 minute trends (see systems/limits.ts). One monitor per target. */
+  /** Device profiles (profiles/devices), the instructor's limit override, and per target the phone model in force and its effective rows. */
+  private deviceProfiles: DeviceProfile[] = loadDeviceProfiles(join(klsatRoot, 'profiles', 'devices'));
+  private limitsOverride: Record<string, Limits> = parseOverride(process.env.KLSAT_LIMITS_OVERRIDE);
+  private device: Record<TargetId, ResolvedDevice> = byTarget(() => resolveDevice(this.deviceProfiles, null));
+  private sysDefs: Record<TargetId, SysRowDef[]> = byTarget(id => this.defsFor(id));
+  private sysMon: Record<TargetId, SysMonitor> = byTarget(id => new SysMonitor(this.sysDefs[id]));
+  /** Latest live (not playback) value of every history channel, by receive time at the ground. */
+  private lastNum: Record<TargetId, Map<string, { v: number; at: number }>> = byTarget(() => new Map());
+  /** Whole-link quiet state last logged: null until the first frame arrived. */
+  private acks: Record<TargetId, AckStore> = byTarget(() => new AckStore());
+  private sysQuiet: Record<TargetId, boolean | null> = byTarget(() => null);
+  /** GO / NO-GO board per target and the time FLIGHT last polled it. */
+  private boards: Record<TargetId, GoBoard> = byTarget(() => new GoBoard());
+  private polledAt: Record<TargetId, number | null> = byTarget(() => null);
+  /** Position of every connected console (the key is the console's socket). */
+  private consolePos = new Map<object, ConsolePosition>();
+  private consoleRole = new Map<object, Role>();
+  readonly ifaces = new InterfaceStats(() => this.now());
+  /** Procedure runner: written procedures flown step by step (src/procedures). */
+  readonly proc: ProcedureRunner;
+  /** Replay: points collected while a burst of packets is fed (one append notification at the end). */
+  private bulk: Appended[] | null = null;
+  private replayLive = false;
+  /** Consoles that view the replay target. Every other console keeps its live target; the global selected target is not touched by a replay. */
+  private replayViewers = new Set<object>();
+  readonly replay: Replay;
+
+  constructor(private opts: GroundOptions) {
+    this.now = opts.now ?? Date.now;
+    this.sessionsDir = opts.sessionsDir;
+    this.frameStaleMs = opts.frameStaleMs ?? 3000;
+    this.tokens = new TokenStore(opts.devToken, 10 * 60_000, this.now);
+    const d = new Date(this.now());
+    const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+    mkdirSync(opts.sessionsDir, { recursive: true });
+    this.resumePlan = planResume({ sessionsDir: opts.sessionsDir, newSession: opts.newSession, resumeSession: opts.resumeSession, scheduleFile: process.env.KLSAT_SCHEDULE_FILE, nowMs: this.now() });
+    const used = readdirSync(opts.sessionsDir).filter((n) => n.startsWith(`m-${ymd}-`)).length;
+    this.missionId = this.resumePlan ? this.resumePlan.run.missionId : `m-${ymd}-${String(used + 1).padStart(2, '0')}`;
+    this.missionDir = join(opts.sessionsDir, this.missionId);
+    mkdirSync(join(this.missionDir, 'images'), { recursive: true });
+    const cacheRoot = join(opts.sessionsDir, '_image-cache');
+    this.imageCaches = byTarget(id => new ImageCache(id === 'replay' ? this.replayCacheRoot() : cacheRoot, id));
+    if (opts.station) opts.station.onFrame = (id, hex) => this.downlink(id, hex);
+    this.attResolver = new AttitudeResolver(opts.sessionsDir, this.missionId, this.history, join(cacheRoot, 'session-att-ranges.json'));
+    for (const t of TARGETS) void this.resolveAttitudes(t);
+    // Command ids must stay unique across restarts: the flight keeps the last 256 ids.
+    this.nextCommandId = (Math.floor((this.now() - Date.UTC(2026, 0, 1)) / 1000) * 16) >>> 0;
+    if (this.resumePlan) this.restoreRun(this.resumePlan);
+    else {
+      const s = this.initialSchedule();
+      this.schedule = s.schedule; this.scheduleMeta = s.meta; this.scheduleSource = s.source;
+    }
+    this.writeMissionConfig();
+    this.proc = this.makeProcedureRunner();
+    this.replay = new Replay(this, opts.sessionsDir, this.missionId, this.now);
+    if (this.resumePlan) {
+      const sent = this.resumePlan.run.sent;
+      this.event('server_resumed', undefined, {
+        missionId: this.missionId, how: this.resumePlan.how,
+        sent: Object.fromEntries(Object.entries(sent).map(([k, v]) => [k, { sentAtMs: v!.sentAtMs, ackAtMs: v!.ackAtMs }])), linkMode: this.linkModeConfigured,
+      });
+    } else this.event('mission_start', undefined, { missionId: this.missionId, scheduleSource: this.scheduleSource });
+    this.saveRun();
+  }
+
+  // ---------- resume ----------
+  private resumePlan: ResumePlan | null;
+  /** true when this start continued an earlier session */
+  get resumed(): boolean { return this.resumePlan !== null; }
+
+  /** The schedule state of the earlier run, put back WITHOUT sending anything to the craft (a re-upload would reset its mission clock). */
+  private restoreRun(plan: ResumePlan) {
+    const r = plan.run;
+    this.schedule = r.schedule; this.scheduleMeta = r.scheduleMeta; this.scheduleSource = r.scheduleSource; this.linkModeConfigured = r.linkMode;
+    this.schedule.linkMode = r.linkMode;
+    for (const id of ['sim', 'phone'] as const) {
+      const rec = r.sent[id];
+      if (!rec) continue;
+      this.t[id].scheduleSent = { sentAtMs: rec.sentAtMs, ackAtMs: rec.ackAtMs, missionId: rec.missionId, schedule: rec.schedule };
+      // The craft's mission clock started when it received the schedule; the first housekeeping packet after the reconnect replaces this estimate.
+      this.t[id].clockAnchor = { realMs: rec.sentAtMs, missionS: 0 };
+    }
+    for (const id of ['sim', 'phone'] as const) { const h = r.hold?.[id]; if (h) this.t[id].hold = { armedS: h.armedS ?? null, untilMs: h.untilMs ?? null, procedure: !!h.procedure }; }
+    // the event log the consoles show: the last 500 events of the session
+    this.events = readEventsSync(join(this.missionDir, 'events.jsonl')).filter((e) => e.target !== 'replay').slice(-500) as InstructorView['events'];
+  }
+  /** Refill the live history store from the session's packets.jsonl (resumed sessions only). Call before accepting connections. */
+  async restoreHistory(): Promise<number> {
+    if (!this.resumePlan) return 0;
+    const n = await ingestFile(this.history, join(this.missionDir, 'packets.jsonl'));
+    this.event('history_restored', undefined, { packets: n });
+    return n;
+  }
+  private saveRun() {
+    const sent: RunFile['sent'] = {};
+    for (const id of ['sim', 'phone'] as const) { const x = this.t[id].scheduleSent; if (x) sent[id] = { ...x }; }
+    const prev = this.resumePlan?.run;
+    const hold: RunFile['hold'] = {};
+    for (const id of ['sim', 'phone'] as const) { const h = this.t[id].hold; if (h.armedS !== null || h.untilMs !== null) hold[id] = h; }
+    try {
+      writeRunFile(this.sessionsDir, {
+        version: 1, missionId: this.missionId, startedAtMs: prev?.startedAtMs ?? this.startedAtMs, updatedAtMs: this.now(), scheduleSource: this.scheduleSource,
+        scheduleFile: process.env.KLSAT_SCHEDULE_FILE ?? prev?.scheduleFile ?? null, linkMode: this.linkModeConfigured,
+        schedule: this.schedule, scheduleMeta: this.scheduleMeta, sent, hold,
+      });
+    } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
+  }
+  private startedAtMs = Date.now();
+
+  // ---------- schedule ----------
+  private initialSchedule(): { schedule: Schedule; meta: ScheduleMeta; source: string } {
+    // KLSAT_SCHEDULE_FILE=<path to a schedule .json with its .meta.json beside it> replaces the demo schedule (endurance runs).
+    const file = process.env.KLSAT_SCHEDULE_FILE;
+    if (file) {
+      const schedule = JSON.parse(readFileSync(file, 'utf8')) as Schedule;
+      const meta = JSON.parse(readFileSync(file.replace(/\.json$/, '.meta.json'), 'utf8')) as ScheduleMeta;
+      schedule.missionId = this.missionId;
+      return { schedule, meta, source: `file ${basename(file)}` };
+    }
+    if (this.opts.liveSchedule !== false) {
+      try {
+        const r = buildDemoSchedule({ missionId: this.missionId });
+        return { ...r, source: 'live ootk calculation' };
+      } catch (e) {
+        this.notices.push(`live schedule failed (${(e as Error).message}); using bundled schedule`);
+      }
+    }
+    return { ...this.loadBundled(), source: 'bundled file schedules/demo.json' };
+  }
+  private loadBundled(): { schedule: Schedule; meta: ScheduleMeta } {
+    const schedule = JSON.parse(readFileSync(join(this.opts.schedulesDir, 'demo.json'), 'utf8')) as Schedule;
+    const meta = JSON.parse(readFileSync(join(this.opts.schedulesDir, 'demo.meta.json'), 'utf8')) as ScheduleMeta;
+    schedule.missionId = this.missionId;
+    return { schedule, meta };
+  }
+  private writeMissionConfig() {
+    let createdUtc = new Date(this.now()).toISOString();
+    if (this.resumePlan) { try { createdUtc = JSON.parse(readFileSync(join(this.missionDir, 'mission.json'), 'utf8')).createdUtc ?? new Date(this.resumePlan.run.startedAtMs).toISOString(); } catch { createdUtc = new Date(this.resumePlan.run.startedAtMs).toISOString(); } }
+    writeFileSync(join(this.missionDir, 'mission.json'), JSON.stringify({
+      missionId: this.missionId, createdUtc, protocol: dictionary.protocol, ootk: this.opts.ootkVersion,
+      station: this.scheduleMeta.station ?? DEFAULT_STATION, linkMode: this.linkModeConfigured, scheduleSource: this.scheduleSource,
+      schedule: this.schedule, scheduleMeta: this.scheduleMeta,
+    }, null, 1));
+  }
+
+  // ---------- logs ----------
+  private append(file: string, line: string) {
+    try { appendFileSync(join(this.missionDir, file), line + '\n'); } catch (e) { console.error(`session log ${file} failed: ${(e as Error).message}`); }
+  }
+  event(kind: string, target?: TargetId, detail?: unknown) {
+    const e = { t: this.now(), kind, target, detail };
+    this.events.push(e);
+    if (this.events.length > 500) this.events.shift();
+    if (target !== 'replay') this.append('events.jsonl', JSON.stringify(e));
+  }
+  private logPacket(dir: 'rx' | 'tx', target: TargetId, bytes: Uint8Array, summary: string) {
+    const rec = { t: this.now(), dir, target, hex: toHex(bytes), summary };
+    this.packets.push(rec);
+    if (this.packets.length > 400) this.packets.shift();
+    if (target !== 'replay') this.append('packets.jsonl', JSON.stringify({ t: rec.t, target, dir, hex: rec.hex }));
+  }
+
+  /**
+   * Store the attitude at capture with every cached image that has none yet: the nearest sample within 10 s from the
+   * current session or from an earlier session whose log covers the capture. A definite "none found" is stored and
+   * not searched again until playback arrives (retry).
+   */
+  async resolveAttitudes(id: TargetId, retry = false): Promise<void> {
+    if (this.attBusy[id]) { this.attRerun[id] = retry && this.attRerun[id] !== 'full' ? 'retry' : 'full'; return; }
+    this.attBusy[id] = true;
+    try {
+      const cache = this.imageCaches[id];
+      for (const im of cache.needingAttitude(retry)) {
+        try {
+          if (im.attitude && !im.attitude.found) {
+            // retry after playback: the current session's memory only
+            const f = im.capturedUtcMs ? this.attResolver.inCurrent(id, im.capturedUtcMs) : null;
+            if (f) cache.setAttitude(im.imageId, im.crc32, f);
+          } else {
+            cache.setAttitude(im.imageId, im.crc32, await this.attResolver.resolve(id, im.capturedUtcMs, this.now()));
+          }
+        } catch (e) { this.notices.push(`attitude at capture, image ${im.imageId}: ${(e as Error).message}`); }
+      }
+    } finally {
+      this.attBusy[id] = false;
+      const again = this.attRerun[id]; this.attRerun[id] = undefined;
+      if (again) void this.resolveAttitudes(id, again === 'retry');
+    }
+  }
+  private scheduleAttRetry(id: TargetId) {
+    if (this.attTimer[id]) return;
+    const t = setTimeout(() => { this.attTimer[id] = undefined; void this.resolveAttitudes(id, true); }, 1000);
+    t.unref?.(); this.attTimer[id] = t;
+  }
+
+  /** Called with the points each received packet adds to the history store. */
+  onHistoryAppend(fn: (target: TargetId, points: Appended[]) => void) { this.appendListeners.push(fn); }
+
+  // ---------- flight side ----------
+  private defsFor(id: TargetId): SysRowDef[] { return sysRowDefs(systemsProfile, this.limitsOverride, this.device[id].profile.limits); }
+
+  /** Resolve the device profile from a hello and rebuild the effective limits when the profile or the reported model changed. */
+  private applyDevice(id: TargetId, hello: any) {
+    const next = resolveDevice(this.deviceProfiles, deviceFromHello(hello));
+    const was = this.device[id];
+    const same = was.profile.id === next.profile.id && was.exact === next.exact && was.reported?.manufacturer === next.reported?.manufacturer && was.reported?.model === next.reported?.model;
+    if (same) return;
+    this.device[id] = next;
+    this.sysDefs[id] = this.defsFor(id);
+    this.sysMon[id].setSpecs(this.sysDefs[id]);
+    this.event('device_resolved', id, { profile: next.profile.id, exact: next.exact, manufacturer: next.reported?.manufacturer ?? null, model: next.reported?.model ?? null });
+  }
+
+  flightConnected(id: TargetId, link: FlightLink, address?: string) {
+    const s = this.t[id];
+    if (s.link) { try { s.link.close(4003, 'replaced by a new connection'); } catch { /* ignore */ } }
+    s.link = link; s.hello = null;
+    const open = s.gaps[s.gaps.length - 1];
+    if (open && open.endMs === null) open.endMs = this.now();
+    this.ifaces.opened(id, classifyAddress(address, id));
+    this.event('target_connected', id);
+  }
+  flightClosed(id: TargetId, link: FlightLink, reason?: string) {
+    const s = this.t[id];
+    if (s.link !== link) return;
+    s.link = null;
+    s.gaps.push({ startMs: this.now(), endMs: null });
+    this.ifaces.closed(id, reason);
+    this.event('target_disconnected', id, { reason: this.ifaces.view([]).targets.find((x) => x.target === id)?.lastDisconnectReason ?? null });
+  }
+  flightText(id: TargetId, text: string) {
+    const s = this.t[id];
+    let m: any;
+    try { m = JSON.parse(text); } catch { this.event('bad_control', id, text.slice(0, 80)); return; }
+    if (m.type === 'hello') {
+      if (!dictionary.protocolsAccepted.includes(m.protocol)) { s.link?.close(4002, 'protocol version mismatch'); this.event('protocol_mismatch', id, m.protocol); return; }
+      if (m.target !== id) { s.link?.close(4002, 'target mismatch'); this.event('target_mismatch', id, m.target); return; }
+      s.hello = m; this.ifaces.hello(id, m);
+      s.sleeping = false; s.radioOffUntilMs = null;
+      this.applyDevice(id, m);
+      this.event('hello', id, m);
+      s.link?.send(JSON.stringify({ type: 'paired', missionId: this.missionId }));
+      if (this.selected === null && id !== 'replay') this.selected = id;
+      if (this.autoSend) this.sendSchedule(id);
+    } else if (m.type === 'schedule_ack') {
+      if (s.scheduleSent) s.scheduleSent.ackAtMs = this.now();
+      this.event('schedule_ack', id, m);
+      this.saveRun();
+    } else if (m.type === 'contact_request') {
+      const r = answerContact(s.hold, this.procedureRunning(id), this.now(), this.consolePos.size > 0 ? this.opts.listenS ?? LISTEN_S : 0);
+      this.event('contact_request', id);
+      this.applyHold(s, r);
+    } else if (m.type === 'sleep_notice') {
+      s.sleeping = true;
+      s.radioOffUntilMs = m.radioOff === true && Number.isFinite(m.wakeInS) ? this.now() + m.wakeInS * 1000 : null;
+      if (s.hold.untilMs !== null) { s.hold = { ...s.hold, untilMs: null, procedure: false }; this.saveRun(); }
+      this.event('craft_sleeping', id, { reason: String(m.reason).slice(0, 20), radioOff: m.radioOff === true, wakeInS: m.wakeInS ?? null });
+    } else this.event('control', id, m);
+  }
+
+  // ---------- contact handshake (hold.ts) ----------
+  private procedureRunning(id: TargetId): boolean {
+    const state = this.proc.view(id).run?.state;
+    return state === 'running' || state === 'paused' || state === 'waiting-operator';
+  }
+  private craftAwake(s: TargetState): boolean { return !!s.link && !!s.hello && !s.sleeping && s.lastHk?.mode === 2; }
+  private applyHold(s: TargetState, r: HoldResult) {
+    const changed = r.state.armedS !== s.hold.armedS || r.state.untilMs !== s.hold.untilMs || r.state.procedure !== s.hold.procedure;
+    s.hold = r.state;
+    if (r.send && s.link) {
+      const j = JSON.stringify(r.send); s.link.send(j); this.ifaces.tx(s.id, j.length, false);
+      this.event('contact_instruction', s.id, { action: r.send.action, holdS: 'holdS' in r.send ? r.send.holdS : undefined, procedure: r.state.procedure || undefined });
+    }
+    if (changed) this.saveRun();
+  }
+  /** Called by the server's broadcast timer: the automatic hold while a procedure runs. */
+  holdTick() {
+    for (const id of ['sim', 'phone'] as const) this.applyHold(this.t[id], procedureHold(this.t[id].hold, this.procedureRunning(id), this.craftAwake(this.t[id]), this.now()));
+  }
+  private handleHold(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'contact_hold' }>): string | null {
+    if (role !== 'instructor' && position !== 'FLIGHT') return 'the hold setting belongs to FLIGHT or the instructor';
+    const id = m.target ?? this.selected;
+    if (id !== 'sim' && id !== 'phone') return 'no live target selected';
+    const s = this.t[id];
+    if (m.action === 'arm' && !Number.isFinite(m.durationS)) return 'bad arguments';
+    const r = m.action === 'arm' ? setHold(s.hold, m.durationS!, this.craftAwake(s), this.now()) : releaseHold(s.hold, this.craftAwake(s), this.now());
+    this.event(m.action === 'arm' ? 'hold_set' : 'hold_released', id, { role, position, durationS: m.durationS });
+    this.applyHold(s, r);
+    return null;
+  }
+
+  // Receive-only targets never get a FlightLink, hello, command or schedule.
+  private downlink(id: 'bench' | 'hackrf', hex: string) {
+    const bytes = fromHex(hex);
+    let packet: Packet;
+    try { packet = decode(bytes); } catch { return false; }
+    if (!['housekeeping', 'sensors', 'attitude', 'gps'].includes(packet.kind) ||
+        !Number.isSafeInteger(packet.utcMs) || packet.utcMs < 0 || packet.utcMs > 8640000000000000) return false;
+    this.ingestPacket(id, bytes, packet);
+    return true;
+  }
+
+  private connected(s: TargetState) {
+    if (s.id !== 'bench' && s.id !== 'hackrf') return !!s.link && !!s.hello;
+    const tm = this.opts.station?.view().telemetry;
+    return tm?.mode === s.id && tm.ready && tm.ageMs !== null && tm.ageMs < this.frameStaleMs;
+  }
+
+  flightBinary(id: TargetId, bytes: Uint8Array) {
+    let p: Packet;
+    try { p = decode(bytes); } catch (e) {
+      this.ifaces.frameError(id, bytes.length);
+      this.logPacket('rx', id, bytes, `INVALID ${(e as CodecError).code}`);
+      this.event('invalid_packet', id, { code: (e as CodecError).code, hex: toHex(bytes).slice(0, 80) });
+      return;
+    }
+    this.ingestPacket(id, bytes, p);
+  }
+
+  private ingestPacket(id: TargetId, bytes: Uint8Array, p: Packet) {
+    const s = this.t[id];
+    this.logPacket('rx', id, bytes, summarize(p));
+    const apid = p.kind === 'housekeeping' ? 1 : p.kind === 'sensors' ? 2 : p.kind === 'gps' ? 10 : p.kind === 'attitude' ? 3 : p.kind === 'imageChunk' ? 8 : p.kind === 'verification' ? 9 : 5;
+    this.ifaces.packet(id, apid, bytes.length);
+    const prev = s.lastSeq.get(apid);
+    if (prev !== undefined && seqDelta(prev, p.seq) > 1 && seqDelta(prev, p.seq) < 8000) s.seqGaps++;
+    s.lastSeq.set(apid, p.seq);
+    this.packetStore.record(id, apid, bytes, p, this.now());
+    const now = this.now();
+    const added = this.history.ingest(id, p, now);
+    if (p.kind === 'attitude' && p.playback) this.scheduleAttRetry(id);
+    for (const a of added) if (!a.pb) this.lastNum[id].set(a.id, { v: a.v, at: now });
+    if (added.length) {
+      if (this.bulk) this.bulk.push(...added);
+      else for (const fn of this.appendListeners) { try { fn(id, added); } catch { /* a bad subscriber must not stop telemetry */ } }
+    }
+    switch (p.kind) {
+      case 'housekeeping': this.onHousekeeping(s, p, now); break;
+      case 'gps': if (!p.playback) { s.lastGps = p; s.lastGpsAt = now; s.lastFrameAt = now; } break;
+      case 'sensors':
+        if (!p.playback && (id === 'bench' || id === 'hackrf')) s.lastFrameAt = now;
+        break;
+      case 'attitude': if (!p.playback) { s.lastAtt = p; s.lastAttAt = now; s.lastFrameAt = now; } break;
+      case 'imageChunk': this.onChunk(s, p); break;
+      case 'verification': this.onVerification(s, p, now); break;
+      default: this.event('unexpected_packet', id, p.kind);
+    }
+  }
+
+  private onHousekeeping(s: TargetState, p: Housekeeping, now: number) {
+    const soc = p.channels[0];
+    if (p.playback) {
+      s.playback.push(p);
+      if (s.playback.length > 700) s.playback.shift();
+      if (s.playbackReceivedAt === null || now - s.playbackReceivedAt > 5000) this.event('playback_start', s.id, { utcMs: p.utcMs });
+      s.playbackReceivedAt = now; s.freshAfter = 0;
+    } else {
+      const lastMode = s.lastHk?.mode; const lastContact = s.lastHk?.contact;
+      if (lastMode !== undefined && lastMode !== p.mode) this.event('mode_changed', s.id, { mode: name('mode', p.mode) });
+      if (lastContact !== undefined && lastContact !== p.contact) this.event('contact_changed', s.id, { contact: name('contact', p.contact) });
+      if (s.lastHk === null) this.event('first_frame', s.id, { mode: name('mode', p.mode) });
+      s.lastHk = p; s.lastHkAt = now; s.lastFrameAt = now;
+      s.clockAnchor = { realMs: now, missionS: p.missionElapsedS };
+      if (s.playbackReceivedAt !== null) s.freshAfter++;
+      this.autoRefreshList(s, now);
+    }
+    s.history.push({ t: p.utcMs, physical: soc.physical, simulated: soc.simulated, effective: soc.effective, playback: p.playback });
+    s.history.sort((a, b) => a.t - b.t);
+    if (s.history.length > 900) s.history.splice(0, s.history.length - 900);
+  }
+
+  /**
+   * True when the stored image list is missing or disagrees with housekeeping (newest image id or image count).
+   * Housekeeping that has not arrived yet cannot disagree; a missing list counts as out of date.
+   */
+  private listOutOfDate(s: TargetState): boolean {
+    const hk = s.lastHk; if (!hk) return false;
+    const cache = this.imageCaches[s.id];
+    if (cache.listedAtMs() === null) return true;
+    const list = cache.list();
+    const newest = list.reduce((m, e) => Math.max(m, e.imageId), 0);
+    return list.length !== hk.imageCount || newest !== hk.lastImageId;
+  }
+  /**
+   * The ground refreshes the list itself: one LIST_IMAGES per housekeeping change (image count + newest id), never within
+   * 10 s of the previous automatic one, and only when commands are permitted now (so in MISSION mode it waits for contact).
+   */
+  private autoRefreshList(s: TargetState, now: number) {
+    if (s.id === 'replay') return; // a recording takes no commands
+    if (!this.listOutOfDate(s)) { s.autoListKey = null; return; }
+    const hk = s.lastHk!;
+    const key = `${hk.imageCount}/${hk.lastImageId}`;
+    if (s.autoListKey === key) return;
+    if (now - s.autoListAtMs < (this.opts.autoListMinMs ?? 10_000)) return;
+    if (this.refusal(s, OPCODE.LIST_IMAGES, 'operator') !== null) return;
+    s.autoListKey = key; s.autoListAtMs = now;
+    this.command('operator', { type: 'command', name: 'LIST_IMAGES' }, { auto: true, target: s.id });
+  }
+  /** State of the stored list for the console: 'current', or why it is not and what the ground is doing about it. */
+  private listStatus(s: TargetState): ImageListStatus {
+    if (!s.lastHk || !this.listOutOfDate(s)) return 'current';
+    if (this.refusal(s, OPCODE.LIST_IMAGES, 'operator') !== null) return 'waiting for contact';
+    return 'refreshing';
+  }
+
+  private onChunk(s: TargetState, c: ImageChunk) {
+    let a = s.assemblies.get(c.imageId);
+    if (!a || a.chunkCount !== c.chunkCount || a.totalLength !== c.totalLength || a.crc !== c.crc32) {
+      a = { chunkCount: c.chunkCount, totalLength: c.totalLength, crc: c.crc32, chunks: new Map(), status: 'receiving', computed: null, detail: '' };
+      s.assemblies.set(c.imageId, a);
+    }
+    a.chunks.set(c.chunkIndex, fromHex(c.dataHex));
+    if (a.chunks.size >= a.chunkCount) this.finishImage(s, c.imageId, a);
+  }
+  private finishImage(s: TargetState, imageId: number, a: Assembly) {
+    const parts: Uint8Array[] = [];
+    for (let i = 0; i < a.chunkCount; i++) {
+      const part = a.chunks.get(i);
+      if (!part) { a.status = 'incomplete'; a.detail = `missing chunk ${i}`; return; }
+      parts.push(part);
+    }
+    const total = parts.reduce((n, x) => n + x.length, 0);
+    const data = new Uint8Array(total);
+    let o = 0;
+    for (const x of parts) { data.set(x, o); o += x.length; }
+    a.computed = crc32(data);
+    const listed = s.imageList.get(imageId);
+    if (total !== a.totalLength) { a.status = 'bad'; a.detail = `length ${total} != ${a.totalLength}`; }
+    else if (a.computed !== a.crc) { a.status = 'bad'; a.detail = `crc ${hex32(a.computed)} != ${hex32(a.crc)}`; }
+    else if (listed && (listed.length !== total || listed.crc32 !== a.computed)) { a.status = 'bad'; a.detail = 'does not match LIST_IMAGES entry'; }
+    else {
+      a.status = 'ok'; a.detail = 'length and CRC-32 verified';
+      if (s.id !== 'replay') {
+        const dir = join(this.missionDir, 'images', s.id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, `${imageId}.jpg`), data);
+      }
+      const cache = this.imageCaches[s.id];
+      cache.put(imageId, data, a.computed, listed?.capturedUtcMs ?? cache.capturedFor(imageId, a.computed), this.now());
+      void this.resolveAttitudes(s.id);
+    }
+    this.event(a.status === 'ok' ? 'image_ok' : 'image_bad', s.id, { imageId, detail: a.detail, crc32: hex32(a.crc) });
+  }
+
+  private onVerification(s: TargetState, v: Verification, now: number) {
+    let rec = s.commands.find((r) => r.commandId === v.commandId);
+    if (!rec) {
+      rec = { commandId: v.commandId, name: '(not issued by this ground)', opcode: 0, args: {}, channel: 'operator', target: s.id, issuedAtMs: now, stage: 'sent', reason: null, duplicate: false, sends: 0, payloadText: null, updatedAtMs: now, sentBy: 'operator', sentAt: 'FLIGHT', stages: [{ stage: 'sent', t: now }] };
+      s.commands.push(rec);
+    }
+    rec.stage = name('stage', v.stage).toLowerCase();
+    rec.reason = v.reason ? name('reason', v.reason) : null;
+    rec.updatedAtMs = now;
+    rec.stages.push({ stage: rec.stage, t: now, reason: rec.reason });
+    if (v.reason === 5) rec.duplicate = true;
+    if (v.payload.type === 'capture') rec.payloadText = `image ${v.payload.imageId}`;
+    if (v.payload.type === 'getImage') {
+      rec.payloadText = `image ${v.payload.imageId}, ${v.payload.chunkCount} chunks`;
+      const a = s.assemblies.get(v.payload.imageId);
+      if (a && a.status === 'receiving') { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
+      if (!a) s.assemblies.set(v.payload.imageId, { chunkCount: v.payload.chunkCount, totalLength: 0, crc: 0, chunks: new Map(), status: 'incomplete', computed: null, detail: 'no chunks received' });
+    }
+    if (v.payload.type === 'list') {
+      for (const e of v.payload.images) s.imageList.set(e.imageId, e);
+      this.imageCaches[s.id].setList(v.payload.images, this.now());
+      void this.resolveAttitudes(s.id);
+      rec.payloadText = v.payload.images.length ? v.payload.images.map((e) => `#${e.imageId} (${e.length} B, CRC-32 ${hex32(e.crc32)}, captured ${new Date(e.capturedUtcMs).toISOString().slice(11, 19)}Z)`).join('; ') : 'no images';
+    }
+    this.event('verification', s.id, { commandId: v.commandId, stage: rec.stage, reason: rec.reason });
+  }
+
+  // ---------- commands ----------
+  /** Link mode as the flight reports it; the configured one until the first frame arrives. */
+  private linkModeOf(s: TargetState): 'MISSION' | 'ENGINEERING' {
+    if (s.lastHk) return s.lastHk.linkMode === 0 ? 'ENGINEERING' : 'MISSION';
+    return this.linkModeConfigured;
+  }
+  private contactOf(s: TargetState): { text: string; fresh: boolean; yes: boolean } {
+    const age = this.now() - s.lastHkAt;
+    if (!s.lastHk || age > this.frameStaleMs) return { text: 'NO SIGNAL', fresh: false, yes: false };
+    return { text: name('contact', s.lastHk.contact), fresh: true, yes: s.lastHk.contact === 1 };
+  }
+  private refusal(s: TargetState, opcode: number, role: Role): string | null {
+    if (s.id === 'bench' || s.id === 'hackrf') return 'SignalBench is receive-only';
+    if (s.id === 'replay') return 'replay: commands are disabled, the console shows a recording';
+    if (!s.link || !s.hello) return 'target not connected';
+    const instructorOp = opcode === OPCODE.SET_OVERRIDE || opcode === OPCODE.CLEAR_OVERRIDE || opcode === OPCODE.SET_GPS;
+    if (instructorOp && role !== 'instructor') return 'instructor command';
+    if (!instructorOp && this.linkModeOf(s) === 'MISSION' && !this.contactOf(s).yes) return 'no contact (ground refused, MISSION link mode)';
+    return null;
+  }
+
+  // ---------- console positions ----------
+  consoleOpen(key: object, position: ConsolePosition, role: Role = 'operator') { this.consolePos.set(key, position); this.consoleRole.set(key, role); }
+  consoleClosed(key: object) { this.replayViewers.delete(key); this.consolePos.delete(key); this.consoleRole.delete(key); }
+  /** A console changed its position; the change goes in the event log. */
+  consoleSetPosition(key: object, position: ConsolePosition) {
+    if (this.consolePos.get(key) === position) return;
+    this.consolePos.set(key, position);
+  }
+  private positionConnected(p: PositionId): boolean { for (const v of this.consolePos.values()) if (v === p) return true; return false; }
+
+  /** A position's GO / NO-GO report (or 'none' to withdraw it). Only EPS, COMMS and PAYLOAD report. */
+  setGoStatus(position: ConsolePosition, status: GoStatus, target?: TargetId): string | null {
+    const id = target ?? this.selected; if (!id) return 'no target selected';
+    if (status !== 'GO' && status !== 'NO-GO' && status !== 'none') return 'bad status';
+    if (!POSITIONS[position].reports) return `${position} does not report GO / NO-GO`;
+    this.boards[id].set(position, status, this.now());
+    this.event('sys_event', id, { kind: 'POLL', level: status === 'NO-GO' ? 'caution' : 'info', tag: 'go', text: `${position} ${status === 'none' ? 'report withdrawn' : status}`, position });
+    return null;
+  }
+  /** FLIGHT resets the board to no report and logs the poll. */
+  pollBoard(role: Role, position: ConsolePosition, target?: TargetId): string | null {
+    if (position !== 'FLIGHT' && !(role === 'instructor' && position !== 'WALL')) return 'only the FLIGHT position may poll';
+    const id = target ?? this.selected; if (!id) return 'no target selected';
+    const now = this.now();
+    this.boards[id].poll(now); this.polledAt[id] = now;
+    this.event('sys_event', id, { kind: 'POLL', level: 'info', tag: 'poll', text: `Flight polled the stations (${position})`, position });
+    return null;
+  }
+
+  command(role: Role, m: ClientMessage, opts?: { auto?: boolean; target?: TargetId; position?: ConsolePosition; procedure?: { id: string; step: number; runId: string } }): CommandRecord | null {
+    const id = opts?.target ?? this.selected;
+    if (!id) { this.notices.push('no target selected'); return null; }
+    const s = this.t[id];
+    let opcode: number; const args: Record<string, number> = {}; let packet: Partial<Command> = {};
+    let bad: string | null = null; let authBad: string | null = null;
+    if (m.type === 'command') {
+      opcode = OPCODE[m.name];
+      if (opcode === undefined) return null;
+      const ak = authKey(m);
+      if (ak && !opts?.auto) authBad = authorityRefusal(role, opts?.position ?? 'FLIGHT', ak);
+      // A hazardous command (SAFE, POWER_SAVE, GPS receiver off) is accepted only when the console says the typed confirmation was given.
+      const hazardous = (m.name === 'SET_MODE' && (m.mode === 0 || m.mode === 2)) || (m.name === 'SET_GPS' && m.gpsReceiver === false);
+      if (hazardous && m.confirmed !== true && !opts?.auto) bad = 'hazardous command needs the typed confirmation';
+      if (m.name === 'SET_MODE') {
+        const iv = m.engineeringIntervalS;
+        if (m.mode !== 0 && m.mode !== 1 && m.mode !== 2) bad = 'bad arguments';
+        if (iv !== undefined && (m.mode !== 2 || !Number.isInteger(iv) || iv < 0 || iv > 65535)) bad = 'bad arguments';
+        args.mode = m.mode ?? -1; packet = { mode: m.mode };
+        if (iv !== undefined) { args.engineeringIntervalS = iv; packet.engineeringIntervalS = iv; }
+      }
+      if (m.name === 'SET_GPS') {
+        if (typeof m.gpsReceiver !== 'boolean' || typeof m.gpsReal !== 'boolean') bad = 'bad arguments';
+        args.gpsReceiver = m.gpsReceiver ? 1 : 0; args.gpsReal = m.gpsReal ? 1 : 0;
+        packet = { gpsReceiver: !!m.gpsReceiver, gpsReal: !!m.gpsReal };
+      }
+      if (m.name === 'GET_IMAGE') { const i = m.imageId ?? -1; if (!Number.isInteger(i) || i < 1 || i > 65535) bad = 'bad arguments'; args.imageId = i; packet = { imageId: i }; }
+    } else if (m.type === 'override') {
+      opcode = OPCODE.SET_OVERRIDE;
+      if (!Number.isInteger(m.channel) || m.channel < 0 || m.channel >= dictionary.channels.length || !Number.isFinite(m.value) || !Number.isInteger(m.durationS) || m.durationS < 1 || m.durationS > 600) bad = 'bad arguments';
+      args.channel = m.channel; args.value = m.value; args.durationS = m.durationS;
+      packet = { channel: m.channel, value: m.value, durationS: m.durationS };
+    } else if (m.type === 'clear_override') {
+      opcode = OPCODE.CLEAR_OVERRIDE;
+      if (!Number.isInteger(m.channel) || m.channel < 0 || m.channel >= dictionary.channels.length) bad = 'bad arguments';
+      args.channel = m.channel; packet = { channel: m.channel };
+    } else return null;
+    const nowMs = this.now();
+    const rec: CommandRecord = {
+      commandId: this.nextCommandId++ >>> 0, name: OPCODE_NAMES[opcode], opcode, args, channel: opcode === 6 || opcode === 7 || opcode === 8 ? 'instructor' : 'operator',
+      target: id, issuedAtMs: nowMs, stage: 'sent', reason: null, duplicate: false, sends: 0, payloadText: null, updatedAtMs: nowMs, auto: opts?.auto ? true : undefined,
+      sentBy: role, sentAt: opts?.position ?? 'FLIGHT', stages: [{ stage: 'sent', t: nowMs }], ...(opts?.procedure ? { procedure: opts.procedure } : {}),
+    };
+    const refuse = authBad ?? bad ?? this.refusal(s, opcode, role);
+    s.commands.push(rec);
+    if (s.commands.length > 200) s.commands.shift();
+    if (refuse) {
+      rec.stage = 'refused'; rec.reason = refuse; rec.stages.push({ stage: 'refused', t: this.now(), reason: refuse });
+      this.event('command_refused', id, { name: rec.name, reason: refuse, auto: rec.auto });
+      return rec;
+    }
+    const cmd: Command = { kind: 'command', seq: s.seq.next(5), utcMs: nowMs, commandId: rec.commandId, opcode, ...packet };
+    if (opcode === OPCODE.GET_IMAGE) s.assemblies.delete(args.imageId);
+    s.sentBytes.set(rec.commandId, cmd);
+    this.transmit(s, cmd, rec);
+    if (opcode === OPCODE.SET_OVERRIDE) s.overrides.set(args.channel, { value: args.value, expiresAtMs: nowMs + args.durationS * 1000 });
+    if (opcode === OPCODE.CLEAR_OVERRIDE) s.overrides.delete(args.channel);
+    return rec;
+  }
+
+  resend(role: Role, commandId: number, position: ConsolePosition = 'FLIGHT', target?: TargetId): CommandRecord | null {
+    const id = target ?? this.selected;
+    if (!id) return null;
+    const s = this.t[id];
+    const rec = s.commands.find((r) => r.commandId === commandId);
+    const cmd = s.sentBytes.get(commandId);
+    if (!rec || !cmd) return null;
+    const ak = authKeyOfRecord(rec.name, rec.args);
+    const refuse = (ak ? authorityRefusal(role, position, ak) : null) ?? this.refusal(s, rec.opcode, role);
+    if (refuse) { this.event('command_refused', id, { name: rec.name, reason: refuse, resend: true }); return rec; }
+    this.transmit(s, { ...cmd, seq: s.seq.next(5) }, rec);
+    return rec;
+  }
+
+  private transmit(s: TargetState, cmd: Command, rec: CommandRecord) {
+    const bytes = encode(cmd);
+    s.link!.send(bytes); this.ifaces.tx(s.id, bytes.length, true);
+    rec.sends++;
+    this.logPacket('tx', s.id, bytes, summarize(cmd));
+    this.event('command_sent', s.id, { commandId: rec.commandId, name: rec.name, args: rec.args, sends: rec.sends, auto: rec.auto, role: rec.sentBy, position: rec.sentAt });
+  }
+
+  // ---------- schedule operations ----------
+  sendSchedule(id?: TargetId): boolean {
+    const target = id ?? this.selected;
+    if (!target) return false;
+    const s = this.t[target];
+    if (!s.link || !s.hello) return false;
+    if (this.pending) {
+      this.schedule = this.pending.schedule; this.scheduleMeta = this.pending.meta; this.scheduleSource = 'generated by instructor'; this.pending = null;
+    }
+    const sched = this.schedule;
+    sched.missionId = this.missionId;
+    sched.linkMode = this.linkModeConfigured;
+    s.scheduleSent = { sentAtMs: this.now(), ackAtMs: null, missionId: this.missionId, schedule: sched };
+    s.clockAnchor = { realMs: this.now(), missionS: 0 };
+    { const j = JSON.stringify(sched); s.link.send(j); this.ifaces.tx(s.id, j.length, false); }
+    this.writeMissionConfig();
+    this.event('schedule_sent', target, { rate: sched.rate, startUtcMs: sched.startUtcMs, linkMode: sched.linkMode, events: sched.events.length, validForS: sched.validForS, sentAtMs: s.scheduleSent.sentAtMs });
+    this.saveRun();
+    return true;
+  }
+
+  handleInstructor(m: ClientMessage): string | null {
+    switch (m.type) {
+      case 'link_mode':
+        this.linkModeConfigured = m.mode;
+        this.schedule.linkMode = m.mode;
+        this.writeMissionConfig();
+        this.event('link_mode_set', undefined, { mode: m.mode });
+        this.saveRun();
+        // The protocol carries the link mode only inside the schedule, so applying it re-sends the schedule.
+        if (this.selected && this.t[this.selected].link) this.sendSchedule(this.selected);
+        return null;
+      case 'schedule_generate': {
+        const o = m.options ?? {};
+        try {
+          const station = { ...(this.scheduleMeta.station ?? DEFAULT_STATION) };
+          if (o.latDeg !== undefined) station.latDeg = o.latDeg;
+          if (o.lonDeg !== undefined) station.lonDeg = o.lonDeg;
+          if (o.altM !== undefined) station.altM = o.altM;
+          if (o.maskDeg !== undefined) station.maskDeg = o.maskDeg;
+          const r = o.fixture === 'timer'
+            ? timerFixtureSchedule(this.missionId, this.now())
+            : buildDemoSchedule({ missionId: this.missionId, station, rate: o.rate, fromMs: o.fromIso ? Date.parse(o.fromIso) : undefined, linkMode: o.linkMode ?? this.linkModeConfigured });
+          this.pending = r;
+          this.event('schedule_generated', undefined, { generator: r.meta.generator, rate: r.schedule.rate });
+          return null;
+        } catch (e) { return `schedule generation failed: ${(e as Error).message}`; }
+      }
+      case 'schedule_load_bundled':
+        this.pending = this.loadBundled();
+        this.event('schedule_loaded_bundled');
+        return null;
+      case 'schedule_send':
+        return this.sendSchedule() ? null : 'no connected target selected';
+      case 'export_evidence': this.exportEvidence(); return null;
+      default: return null;
+    }
+  }
+
+  exportEvidence(): string {
+    const stamp = new Date(this.now()).toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
+    const dir = join(this.missionDir, `evidence-${stamp}`);
+    mkdirSync(join(dir, 'images'), { recursive: true });
+    for (const f of ['packets.jsonl', 'events.jsonl', 'mission.json']) if (existsSync(join(this.missionDir, f))) copyFileSync(join(this.missionDir, f), join(dir, f));
+    for (const id of TARGETS) {
+      const src = join(this.missionDir, 'images', id);
+      if (existsSync(src)) {
+        mkdirSync(join(dir, 'images', id), { recursive: true });
+        for (const f of readdirSync(src)) copyFileSync(join(src, f), join(dir, 'images', id, f));
+      }
+    }
+    writeFileSync(join(dir, 'history.csv'), this.historyCsv());
+    writeFileSync(join(dir, 'commands.json'), JSON.stringify(Object.fromEntries(TARGETS.map((id) => [id, this.t[id].commands])), null, 1));
+    writeFileSync(join(dir, 'summary.json'), JSON.stringify({
+      missionId: this.missionId, exportedUtc: new Date(this.now()).toISOString(),
+      targets: Object.fromEntries([...TARGETS, 'replay' as TargetId].map((id) => [id, {
+        hello: this.t[id].hello, sequenceGaps: this.t[id].seqGaps, playbackFrames: this.t[id].playback.length,
+        images: [...this.t[id].assemblies].map(([imageId, a]) => ({ imageId, status: a.status, detail: a.detail, crc32: hex32(a.crc) })),
+        scheduleAcked: this.t[id].scheduleSent?.ackAtMs != null,
+      }])),
+    }, null, 1));
+    this.lastExport = dir;
+    this.event('evidence_exported', undefined, { dir });
+    return dir;
+  }
+
+  /** Every point of every channel, long format: target,channel,unit,utcMs,utcIso,value,playback. */
+  historyCsv(): string {
+    const rows = ['target,channel,unit,utcMs,utcIso,value,playback'];
+    for (const id of TARGETS) {
+      for (const r of this.history.query(id, channelCatalog().map((c) => c.id), -Infinity, Infinity, Infinity)) {
+        for (let i = 0; i < r.t.length; i++) {
+          rows.push(`${id},${r.id},${r.unit},${r.t[i]},${new Date(r.t[i]).toISOString()},${r.v[i]},${r.pb[i]}`);
+        }
+      }
+    }
+    return rows.join('\n') + '\n';
+  }
+
+  // ---------- console input ----------
+  private stationControl(role: Role, position: ConsolePosition, replay: boolean) {
+    return !replay && position !== 'WALL' && (position === 'FLIGHT' || position === 'COMMS' || role === 'instructor');
+  }
+
+  handleMessage(role: Role, m: ClientMessage, position: ConsolePosition = 'FLIGHT', key?: object): string | null {
+    // The wall display is read-only: it can not select, acknowledge, command or poll.
+    if (position === 'WALL') return 'the wall display is read-only';
+    // A console that views the replay acts on the replay target (which refuses commands); every other console acts on the live target.
+    const eff: TargetId | undefined = key && this.replayViewers.has(key) && this.replay.open ? 'replay' : undefined;
+    switch (m.type) {
+      case 'station_mode': {
+        if (!this.stationControl(role, position, eff === 'replay')) return 'Select a receiver from a live Flight or Comms console.';
+        if (!this.opts.station?.select || !['bench', 'hackrf', 'off'].includes(m.mode)) return 'Invalid downlink selection';
+        if (m.mode !== 'off') {
+          const error = this.opts.station.view().status === 'connected' ? null : this.opts.station.open(m.mode);
+          if (error) return error;
+          this.selected = m.mode;
+        } else if (this.selected === 'bench' || this.selected === 'hackrf') {
+          this.selected = TARGETS.find(id => !!this.t[id].link && !!this.t[id].hello) ?? null;
+        }
+        this.opts.station.select(m.mode);
+        this.event('station_mode', this.selected ?? undefined, { mode: m.mode });
+        return null;
+      }
+      case 'station_open':
+        if (!this.stationControl(role, position, eff === 'replay')) return 'Open SignalBench from a live Flight or Comms console.';
+        return this.opts.station ? this.opts.station.open() : 'SignalBench is unavailable on this server.';
+      case 'iface_disconnect': case 'iface_reset': return this.interfaceAction(role, m);
+      case 'set_position': return null; // handled per connection by the server (consoleSetPosition)
+      case 'go_status': return this.setGoStatus(position, m.status, eff);
+      case 'poll': return this.pollBoard(role, position, eff);
+      case 'select':
+        if (m.target === 'replay') {
+          // viewing the recording is a choice of this console only
+          if (!this.replay.open) return 'no replay open';
+          if (key) this.replayViewers.add(key);
+          return null;
+        }
+        if (key) this.replayViewers.delete(key);
+        this.selected = m.target; this.event('select', m.target ?? undefined);
+        return null;
+      case 'new_token': this.tokens.regenerate(); return null;
+      case 'ack_caution': {
+        const id = eff ?? this.selected; if (!id) return null;
+        const now = this.now();
+        const items = this.sysMon[id].view(now, []).master.items;
+        const n = this.acks[id].ack(items, role, now, position);
+        if (n > 0) this.event('sys_event', id, { kind: 'ACK', level: 'info', tag: 'ack', text: `Master caution acknowledged by ${role} at ${position} (${n} ${n === 1 ? 'item' : 'items'})`, role, position });
+        return null;
+      }
+      case 'command': {
+        if (m.name === 'SET_GPS' && role !== 'instructor') return 'instructor only';
+        const r = this.command(role, m, { position, target: eff }); return r?.stage === 'refused' ? `${r.name} refused: ${r.reason}` : null; }
+      case 'resend': this.resend(role, m.commandId, position, eff); return null;
+      case 'proc': return this.handleProcedure(role, position, m, eff);
+      case 'contact_hold': return eff === 'replay' ? 'replay: commands are disabled, the console shows a recording' : this.handleHold(role, position, m);
+      case 'override': case 'clear_override': {
+        if (role !== 'instructor') return 'instructor only';
+        const r = this.command('instructor', m, { position, target: eff });
+        return r?.stage === 'refused' ? `${r.name} refused: ${r.reason}` : null;
+      }
+      default:
+        if (role !== 'instructor') return 'instructor only';
+        return this.handleInstructor(m);
+    }
+  }
+
+  // ---------- replay of a past session (see replay.ts) ----------
+  private replayCacheRoot(): string { return join(this.opts.sessionsDir, '_replay-cache'); }
+
+  replayReset(hello: unknown | null) {
+    rmSync(this.replayCacheRoot(), { recursive: true, force: true });
+    this.imageCaches.replay = new ImageCache(this.replayCacheRoot(), 'replay');
+    this.t.replay = newTarget('replay');
+    this.t.replay.link = { send() { /* a recording takes no commands */ }, close() { /* nothing to close */ } };
+    this.lastNum.replay = new Map(); this.acks.replay = new AckStore(); this.sysQuiet.replay = null; this.boards.replay = new GoBoard(); this.polledAt.replay = null;
+    this.history.clearTarget('replay');
+    this.packetStore.clear('replay');
+    // the device profile recorded with the session; else the profile of the phone now in force
+    this.device.replay = hello ? resolveDevice(this.deviceProfiles, null) : this.device.phone;
+    if (hello) this.applyDevice('replay', hello as any);
+    this.sysDefs.replay = this.defsFor('replay');
+    this.sysMon.replay = new SysMonitor(this.sysDefs.replay);
+    if (hello && typeof hello === 'object') this.flightText('replay', JSON.stringify({ ...(hello as object), target: 'replay' }));
+  }
+
+  replayFeed(chunks: Uint8Array[]) {
+    this.bulk = [];
+    try { for (const c of chunks) this.flightBinary('replay', c); }
+    finally {
+      const added = this.bulk; this.bulk = null;
+      if (added.length) for (const fn of this.appendListeners) { try { fn('replay', added); } catch { /* ignore */ } }
+    }
+  }
+
+  replayActive(active: boolean) {
+    // The replay never changes the global selected target: only consoles that opened or chose it see it (replayViewers).
+    if (active) this.replayLive = true;
+    else { this.replayLive = false; this.replayViewers.clear(); }
+  }
+
+  /** Console messages replay_*; returns an error text or null. The replay is shared, but only the console that opened it (or chose it with select) views it. */
+  async handleReplay(role: Role, position: ConsolePosition, m: ClientMessage, key?: object): Promise<string | null> {
+    if (position === 'WALL') return 'the wall display is read-only';
+    switch (m.type) {
+      case 'replay_open': { const e = await this.replay.openSession(String(m.session), m.source); if (!e && key) this.replayViewers.add(key); return e; }
+      case 'replay_close': this.replay.close(); return null;
+      case 'replay_leave': if (key) this.replayViewers.delete(key); return null;
+      case 'replay_play': this.replay.play(); return this.replay.open ? null : 'no replay open';
+      case 'replay_pause': this.replay.pause(); return null;
+      case 'replay_speed': return this.replay.setSpeed(Number(m.speed));
+      case 'replay_seek': this.replay.seek(Number(m.ms)); return null;
+      case 'replay_next': return this.replay.next() ? null : 'no later event';
+    }
+    return null;
+  }
+
+  // ---------- snapshots ----------
+  private estClockS(s: TargetState): { s: number | null; estimated: boolean } {
+    if (!s.clockAnchor) return { s: null, estimated: true };
+    const fresh = this.now() - s.lastHkAt <= this.frameStaleMs;
+    if (!s.scheduleSent) {
+      // No schedule was sent to this target. The craft's own mission clock only runs from the schedule, so it reports 0 in every
+      // housekeeping packet; extrapolating that at the demo schedule's rate gave a 0..11 s sawtooth. Show a retained value as is.
+      return s.clockAnchor.missionS > 0 ? { s: Math.round(s.clockAnchor.missionS + (this.now() - s.clockAnchor.realMs) / 1000), estimated: !fresh } : { s: null, estimated: !fresh };
+    }
+    const rate = (s.scheduleSent?.schedule ?? this.schedule).rate;
+    return { s: Math.max(0, Math.round(s.clockAnchor.missionS + ((this.now() - s.clockAnchor.realMs) / 1000) * rate)), estimated: !fresh };
+  }
+
+  private channelViews(s: TargetState, frameStale: boolean, frameAgeMs: number): ChannelFull[] {
+    const hk = s.lastHk;
+    return (dict.channels as any[]).map((ch, i) => {
+      const c = hk?.channels[i];
+      const value = c && c.quality !== 2 ? c.effective : null;
+      const ov = s.overrides.get(i);
+      const stale = !c || frameStale || c.quality === 1;
+      return {
+        id: ch.id, unit: ch.unit, group: ch.group, part: ch.part, value, band: 'none' as Band, quality: c ? name('quality', c.quality) : 'UNAVAILABLE',
+        stale, ageMs: c ? (frameStale ? frameAgeMs : 0) + c.sampleAgeMs : 0,
+        physical: c?.physical ?? null, simulated: c?.simulated ?? null, effective: c?.effective ?? null,
+        source: c ? name('source', c.source) : 'NONE', policy: c ? name('policy', c.policy) : 'NONE',
+        override: ov && ov.expiresAtMs > this.now() ? ov : null,
+      };
+    });
+  }
+
+  /** Contact state the schedule predicts at mission time [t]: the initial state, then AOS and LOS events up to [t]. */
+  private scheduledContact(sched: { initial: { contact: boolean }; events: { tS: number; kind: string }[] }, t: number): boolean {
+    let c = sched.initial.contact;
+    for (const e of sched.events) { if (e.tS > t) break; if (e.kind === 'AOS') c = true; else if (e.kind === 'LOS') c = false; }
+    return c;
+  }
+
+  private powerSaveOf(s: TargetState, clock: { s: number | null }, sched: Schedule): View['powerSave'] {
+    const active = s.lastHk?.mode === 2;
+    const now = this.now();
+    const radio = {
+      hold: { armedS: s.hold.armedS, untilMs: s.hold.untilMs !== null && s.hold.untilMs > now ? s.hold.untilMs : null, procedure: s.hold.procedure },
+      radioOffUntilMs: s.radioOffUntilMs !== null && s.radioOffUntilMs > now ? s.radioOffUntilMs : null,
+      radioControl: (this.device[s.id].profile.hardware.radioControl === 'app' ? 'app' : 'none') as 'app' | 'none',
+    };
+    const none = { active, asleep: false, nextContactInS: null, ...radio };
+    if (!active || !s.scheduleSent || clock.s === null || s.lastHk!.linkMode !== 1) return none;
+    // A held craft stays linked past LOS; a released one sleeps while the schedule still shows contact.
+    if (radio.hold.untilMs !== null && this.craftAwake(s)) return none;
+    if (this.scheduledContact(sched, clock.s) && !s.sleeping) return none;
+    const aos = sched.events.find((e) => e.tS > clock.s! && e.kind === 'AOS');
+    const rate = sched.rate > 0 ? sched.rate : 1;
+    return { ...radio, active, asleep: true, nextContactInS: aos ? Math.max(0, Math.round((aos.tS - clock.s) / rate)) : null };
+  }
+
+  private gpsView(s: TargetState, sched: Schedule, now: number): GpsView {
+    const g = s.lastGps;
+    const ageMs = g ? now - s.lastGpsAt : null;
+    const fresh = g !== null && ageMs !== null && ageMs <= 3 * 5000 + this.frameStaleMs;
+    const num = (v: number | null) => v;
+    const track: [number, number][] = [];
+    const tr = sched.track;
+    if (tr) for (let i = 0; i < tr.samples.length; i += Math.max(1, Math.round(30 / tr.stepS))) track.push([tr.samples[i][0], tr.samples[i][1]]);
+    const hasSim = g !== null && g.simLatDeg !== null && g.simLonDeg !== null;
+    const hasReal = g !== null && g.realLatDeg !== null && g.realLonDeg !== null;
+    const hasNet = g !== null && g.netLatDeg != null && g.netLonDeg != null;
+    return {
+      fresh, ageMs,
+      network: {
+        state: g?.netState ?? null, stateText: g?.netState === undefined ? '-' : name('netPosState', g.netState),
+        accM: g?.netAccM ?? null, ageS: g?.netAgeS ?? null,
+        position: hasNet ? { latDeg: g!.netLatDeg!, lonDeg: g!.netLonDeg!, altM: g!.netAltM ?? NaN } : null,
+      },
+      sim: hasSim ? { latDeg: g!.simLatDeg!, lonDeg: g!.simLonDeg!, altKm: g!.simAltKm ?? NaN, speedKmS: g!.simSpeedKmS ?? NaN } : null,
+      receiverState: g?.receiverState ?? 0, receiverText: g ? name('gpsState', g.receiverState) : '-',
+      receiverEnabled: g?.receiverEnabled ?? true, realSent: g?.realSent ?? false,
+      satsInView: g ? g.satsInView : null, satsUsed: g ? g.satsUsed : null,
+      meanCn0DbHz: num(g?.meanCn0DbHz ?? null), hAccM: num(g?.hAccM ?? null), fixAgeS: num(g?.fixAgeS ?? null),
+      real: hasReal ? { latDeg: g!.realLatDeg!, lonDeg: g!.realLonDeg!, altM: g!.realAltM ?? NaN } : null,
+      track, trackStepS: tr ? Math.max(tr.stepS, 30) : 30,
+    };
+  }
+
+  /** Text rows for the Systems tab. Coordinates are never in these rows. */
+  private gpsRows(v: GpsView): { label: string; value: string }[] {
+    const f = (x: number | null, d: number, u: string) => (x === null || Number.isNaN(x) ? 'n/a' : `${x.toFixed(d)} ${u}`);
+    return [
+      { label: 'Receiver', value: v.receiverText },
+      { label: 'Receiver switch', value: v.receiverEnabled ? 'ON' : 'OFF' },
+      { label: 'Real coordinates', value: v.realSent ? (v.real ? 'SENT' : 'SENT (no fix)') : 'NOT SENT' },
+      { label: 'Satellites used / in view', value: v.satsInView === null ? '-' : `${v.satsUsed} / ${v.satsInView}` },
+      { label: 'Mean C/N0', value: f(v.meanCn0DbHz, 1, 'dB-Hz') },
+      { label: 'Horizontal accuracy', value: f(v.hAccM, 1, 'm') },
+      { label: 'Wi-Fi position', value: v.network.stateText },
+      { label: 'Simulated altitude', value: f(v.sim?.altKm ?? null, 1, 'km') },
+      { label: 'Simulated speed', value: f(v.sim?.speedKmS ?? null, 2, 'km/s') },
+    ];
+  }
+
+  /** Evaluate every numeric Systems row, log limit crossings and stale/recovered, and build View.sys. */
+  private sysView(s: TargetState, channels: ChannelView[], frameStale: boolean, frameAgeMs: number | null, powerSave: View['powerSave'], clockS: number | null, sched: Schedule, now: number): View['sys'] {
+    const id = s.id;
+    const silent = powerSave.asleep || (this.linkModeOf(s) === 'MISSION' && clockS !== null && !!s.scheduleSent && !this.scheduledContact(sched, clockS));
+    const num = this.lastNum[id];
+    const samples: Record<string, RowSample> = {};
+    for (const d of this.sysDefs[id]) {
+      const src = d.src;
+      if (src.kind === 'channel') { const c = channels.find((x) => x.id === src.id); samples[d.mnemonic] = c ? { value: c.value, stale: c.stale } : { value: null, stale: false }; }
+      else if (src.kind === 'frameAgeS') samples[d.mnemonic] = { value: frameAgeMs === null ? null : frameAgeMs / 1000, stale: silent };
+      else {
+        const ls = src.ids.map((i) => num.get(i));
+        if (ls.some((l) => !l)) samples[d.mnemonic] = { value: null, stale: false };
+        else {
+          const vals = ls.map((l) => l!.v);
+          samples[d.mnemonic] = { value: src.norm ? Math.hypot(...vals) : vals[0], stale: frameStale || ls.some((l) => now - l!.at > d.staleAfterMs) };
+        }
+      }
+    }
+    // the whole link going quiet is one event, not one per row; a closed link that was expected (sleep, loss of signal) is not an alarm
+    const quiet = frameStale && s.lastHk !== null;
+    if (s.lastHk !== null) {
+      const was = this.sysQuiet[id];
+      if (was !== null && quiet !== was) {
+        if (quiet && !silent) this.event('sys_event', id, { kind: 'STALE', level: 'stale', text: 'Telemetry frozen: no frame arriving' });
+        if (!quiet) this.event('sys_event', id, { kind: 'STALE', level: 'clear', text: 'Telemetry resumed' });
+      }
+      this.sysQuiet[id] = quiet;
+    }
+    for (const e of this.sysMon[id].update(now, samples, frameStale, silent)) this.event('sys_event', id, { kind: e.kind, level: e.level, tag: e.tag, text: e.text });
+    const log = buildEventLog(this.events, id, (cid) => { const r = s.commands.find((c) => c.commandId === cid); return r ? (r.auto ? null : r.name) : undefined; });
+    const v = this.sysMon[id].view(now, log);
+    return { ...v, master: this.acks[id].apply(v.master.items) };
+  }
+
+  private deviceView(id: TargetId): DeviceView {
+    const d = this.device[id];
+    return { id: d.profile.id, displayName: d.profile.displayName, reported: d.reported, exact: d.exact, hardware: d.profile.hardware };
+  }
+
+  private buildView(id: TargetId): View {
+    const s = this.t[id];
+    const now = this.now();
+    const hk = s.lastHk;
+    const frameAgeMs = s.lastFrameAt ? now - s.lastFrameAt : null;
+    const hkAge = hk ? now - s.lastHkAt : 0;
+    const frameStale = !hk || hkAge > this.frameStaleMs;
+    const full = this.channelViews(s, frameStale, hkAge);
+    const channels: ChannelView[] = full.map(({ id: cid, unit, group, part, value, band, quality, stale, ageMs }) => ({ id: cid, unit, group, part, value, band, quality, stale, ageMs }));
+    const contact = this.contactOf(s);
+    const clock = this.estClockS(s);
+    const sched = s.scheduleSent?.schedule ?? this.schedule;
+    let nextEvent: View['nextEvent'] = null;
+    if (clock.s !== null && s.scheduleSent) {
+      const ne = sched.events.find((e) => e.tS > clock.s! && e.kind !== 'CAPTURE');
+      if (ne) nextEvent = { kind: ne.kind, tS: ne.tS, inS: ne.tS - clock.s };
+    }
+    const powerSave = this.powerSaveOf(s, clock, sched);
+    const gps = this.gpsView(s, sched, now);
+    const att = s.lastAtt;
+    const attAge = att ? now - s.lastAttAt : 0;
+    const attStale = !att || attAge > this.frameStaleMs || att.quality !== 0;
+    const pv = (cid: string) => {
+      const c = channels.find((x) => x.id === cid)!;
+      return c.value === null ? 'n/a' : `${c.value.toFixed(2)} ${c.unit}${c.stale ? ' STALE' : ''}`;
+    };
+    const sub: View['subsystems'] = {
+      OBC: [
+        { label: 'Mode', value: hk ? name('mode', hk.mode) : '-' },
+        { label: 'Mission elapsed', value: clock.s === null ? '-' : `${clock.s} s${clock.estimated ? ' (est.)' : ''}` },
+        { label: 'Recorder depth', value: hk ? `${hk.recorderDepth} frames` : '-' },
+        { label: 'Boot count', value: hk ? String(hk.bootCount) : '-' },
+      ],
+      ADCS: [
+        { label: 'Quaternion x y z w', value: att ? att.q.map((v) => v.toFixed(3)).join(' ') : '-' },
+        { label: 'Attitude quality', value: att ? (attStale ? 'STALE' : 'GOOD') : '-' },
+      ],
+      COM: [
+        { label: 'Contact', value: contact.text },
+        { label: 'Link mode', value: hk ? name('linkMode', hk.linkMode) : '-' },
+        { label: 'Last packet', value: frameAgeMs === null ? 'none' : `${(frameAgeMs / 1000).toFixed(1)} s ago` },
+      ],
+      PAYLOAD: [
+        { label: 'Capture', value: hk ? name('captureState', hk.captureState) : '-' },
+        { label: 'Images stored', value: hk ? String(hk.imageCount) : '-' },
+        { label: 'Last image id', value: hk ? (hk.lastImageId ? String(hk.lastImageId) : 'none') : '-' },
+      ],
+      GPS: this.gpsRows(gps),
+      EPS: channels.filter((c) => c.group === 'EPS').map((c) => ({ label: c.id, value: pv(c.id) })),
+    };
+    const toMap = (l: { label: string; value: string }[]) => Object.fromEntries(l.map((x) => [x.label, x.value]));
+    const parts: View['parts'] = {
+      structure: { Mode: sub.OBC[0].value, Attitude: sub.ADCS[0].value },
+      phone: toMap(sub.OBC), payload: toMap(sub.PAYLOAD), eps: toMap(sub.EPS), adcs: toMap(sub.ADCS), com: toMap(sub.COM),
+    };
+    const sys = this.sysView(s, channels, frameStale, frameAgeMs, powerSave, clock.s, sched, now);
+    // One judge: a channel's band is the limits engine's state for the row that shows it. No engine row, no band.
+    for (const d of this.sysDefs[id]) {
+      if (d.src.kind !== 'channel') continue;
+      const c = channels.find((x) => x.id === (d.src as { id: string }).id); const r = sys.rows[d.mnemonic];
+      if (c && r) c.band = r.state === 'warning' ? 'red' : r.state === 'caution' ? 'yellow' : 'none';
+    }
+    const history: HistoryPoint[] = s.history.map((h) => ({ t: h.t, v: h.effective, playback: h.playback }));
+    const images: ImageInfo[] = [...s.assemblies].map(([imageId, a]) => ({
+      imageId, status: a.status, chunksHave: a.chunks.size, chunksTotal: a.chunkCount, length: a.totalLength, crc32Hex: hex32(a.crc),
+      computedCrc32Hex: a.computed === null ? null : hex32(a.computed), capturedUtcMs: s.imageList.get(imageId)?.capturedUtcMs ?? null,
+      url: a.status === 'ok' ? `/api/image/${id}/${imageId}/${hex32(a.crc)}` : null, detail: a.detail,
+    })).sort((a, b) => a.imageId - b.imageId);
+    const pb = s.playback;
+    const refuseReason = this.refusal(s, OPCODE.PING, 'operator');
+    return {
+      target: id, sourceLabel: id === 'bench' ? 'SIM RX' : id === 'hackrf' ? 'HACKRF' : id === 'sim' ? 'SIM' : id === 'replay' ? 'REPLAY' : 'PHONE', connected: this.connected(s), build: s.hello?.build ?? null,
+      mode: hk ? name('mode', hk.mode) : null, linkMode: hk ? name('linkMode', hk.linkMode) : null,
+      contact: contact.text, contactFresh: contact.fresh, sun: hk ? name('sun', hk.sun) : 'UNKNOWN',
+      clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
+      schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
+      frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
+      attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
+      commands: s.commands.filter((c) => c.channel === 'operator').slice(-60).reverse(),
+      timeline: buildTimeline(s.commands, now),
+      images, imageCatalog: this.imageCaches[id].catalog(), imageListedAtMs: this.imageCaches[id].listedAtMs(), imageListStatus: this.listStatus(s), linkGaps: s.gaps.slice(-10),
+      playback: {
+        count: pb.length, firstUtcMs: pb[0]?.utcMs ?? null, lastUtcMs: pb[pb.length - 1]?.utcMs ?? null, receivedAtMs: s.playbackReceivedAt, freshAfter: s.freshAfter,
+        frames: pb.slice(-30).map((f) => ({ utcMs: f.utcMs, mode: name('mode', f.mode), soc: f.channels[0].effective, contact: name('contact', f.contact), sun: name('sun', f.sun) })),
+        sunCounts: pb.reduce<Record<string, number>>((m, f) => { const k = name('sun', f.sun); m[k] = (m[k] ?? 0) + 1; return m; }, {}),
+      },
+      history: history.slice(-400), sys, device: this.deviceView(id), canCommand: refuseReason === null, refuseReason,
+      board: this.boards[id].view((p) => this.positionConnected(p)), polledAtMs: this.polledAt[id], procedures: this.proc.view(id),
+    };
+  }
+
+  snapshot(role: Role, port: number, position: ConsolePosition = 'FLIGHT', key?: object): Snapshot {
+    const viewing = !!key && this.replayViewers.has(key) && this.replay.open;
+    const sel: TargetId | null = viewing ? 'replay' : this.selected;
+    const tok = this.tokens.current();
+    const snap: Snapshot = {
+      type: 'state', role, position, positions: POSITIONS, nowMs: this.now(),
+      mission: { id: this.missionId, station: this.scheduleMeta.station ?? DEFAULT_STATION, ootk: this.opts.ootkVersion, protocol: dictionary.protocol },
+      pairing: { token: tok.token, expiresAtMs: tok.expiresAtMs, hosts: this.opts.hosts, port, devToken: !!this.opts.devToken },
+      selected: sel, replayViewing: viewing,
+      targets: Object.fromEntries(TARGETS.map((id) => [id, {
+        connected: this.connected(this.t[id]), build: this.t[id].hello?.build ?? null,
+        frameAgeMs: this.t[id].lastFrameAt ? this.now() - this.t[id].lastFrameAt : null,
+      }])) as Snapshot['targets'],
+      view: sel ? this.buildView(sel) : null,
+      interfaces: this.interfacesView(),
+      ...(this.opts.station && !viewing ? { station: { ...this.opts.station.view(), canOpen: this.stationControl(role, position, viewing) } } : {}),
+      replay: this.replay.current(),
+    };
+    if (role === 'instructor') {
+      const id = sel;
+      const s = id ? this.t[id] : null;
+      const hkAge = s?.lastHk ? this.now() - s.lastHkAt : 0;
+      snap.instructor = {
+        channels: s ? this.channelViews(s, !s.lastHk || hkAge > this.frameStaleMs, hkAge).map((c) => ({ ...c, band: snap.view?.channels.find((x) => x.id === c.id)?.band ?? 'none' })) : [],
+        history: s ? s.history.slice(-600) : [],
+        commands: s ? s.commands.slice(-60).reverse() : [],
+        packets: this.packets.filter((p) => !id || p.target === id).slice(-120).reverse(),
+        events: this.events.slice(-80).reverse(),
+        schedule: {
+          current: this.schedule, currentMeta: this.scheduleMeta, currentSource: this.scheduleSource,
+          pending: this.pending?.schedule ?? null, pendingMeta: this.pending?.meta ?? null, linkModeConfigured: this.linkModeConfigured,
+        },
+        lastExport: this.lastExport, capabilities: s?.hello?.capabilities ?? null,
+        scheduleAck: s?.scheduleSent ? { sentAtMs: s.scheduleSent.sentAtMs, ackAtMs: s.scheduleSent.ackAtMs, missionId: s.scheduleSent.missionId } : null,
+      };
+    }
+    return snap;
+  }
+
+  private interfacesView() {
+    return this.ifaces.view([...this.consolePos].map(([k, position]) => ({ role: this.consoleRole.get(k) ?? 'operator', position })));
+  }
+  /** Instructor: drop the craft's websocket (it reconnects by itself) or zero the interface counters. */
+  private interfaceAction(role: Role, m: { type: 'iface_disconnect' | 'iface_reset'; target: TargetId }): string | null {
+    if (role !== 'instructor') return 'instructor only';
+    if (m.target !== 'sim' && m.target !== 'phone') return 'unknown target';
+    if (m.type === 'iface_reset') { this.ifaces.reset(m.target); this.event('iface_reset', m.target); return null; }
+    const s = this.t[m.target];
+    if (!s.link) return 'target not connected';
+    this.ifaces.noteReason(m.target, 'disconnected by instructor');
+    this.event('iface_disconnect', m.target, { by: 'instructor' });
+    s.link.close(4010, 'disconnected by instructor');
+    return null;
+  }
+  // ---------- procedures ----------
+  private makeProcedureRunner(): ProcedureRunner {
+    const names = new Set(sysRowDefs().map((d) => d.mnemonic));
+    const r = new ProcedureRunner({
+      now: () => this.now(),
+      sendCommand: (role, position, target, msg, procedure) => this.command(role, msg, { position, target: target as TargetId, procedure }),
+      commandRecord: (target, id) => { const c = this.t[target as TargetId].commands.find((x) => x.commandId === id); return c ? { stage: c.stage, reason: c.reason, text: commandText(c), payloadText: c.payloadText } : null; },
+      telemetry: (target) => this.procTelemetry(target as TargetId),
+      event: (kind, target, detail) => this.event(kind, target as TargetId, detail),
+      reportDir: join(this.missionDir, 'procedures'),
+    }, PROCEDURES, { mnemonics: names, fields: FIELD_NAMES });
+    r.startTimer();
+    return r;
+  }
+  /** What a procedure step can read: the fields of the view (null while telemetry is stale) and every Systems row with its limit state. */
+  private procTelemetry(id: TargetId): Telemetry {
+    const v = this.buildView(id); const hk = this.t[id].lastHk; const live = !v.stale && !!hk;
+    const fields: Telemetry['fields'] = {
+      connected: v.connected, stale: v.stale, canCommand: v.canCommand,
+      mode: live ? v.mode : null, linkMode: live ? v.linkMode : null, contact: v.contact, sun: live ? v.sun : null,
+      captureState: live ? name('captureState', hk!.captureState) : null, imageCount: live ? hk!.imageCount : null, lastImageId: live ? hk!.lastImageId : null, recorderDepth: live ? hk!.recorderDepth : null,
+    };
+    const limits: Telemetry['limits'] = {};
+    for (const [m, r] of Object.entries(v.sys.rows)) { fields[m] = r.stale ? null : r.v; limits[m] = r.state; }
+    return { fields, limits };
+  }
+  private handleProcedure(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'proc' }>, eff?: TargetId): string | null {
+    const id = eff ?? this.selected; if (!id) return 'no target selected';
+    const actor = { role, position };
+    if (m.action === 'start') return this.proc.start(id, m.procedureId ?? '', actor, { singleStep: m.singleStep });
+    return this.proc.control(id, m.action, actor, m.text);
+  }
+  /** GET /api/procedures and /api/procedure-report/<runId>.<json|md>: the catalogue and the stored reports of this session. */
+  procedureApi(path: string): { type: string; body: string | { file: string } } | null {
+    if (path === '/api/procedures') return { type: 'application/json', body: JSON.stringify(this.proc.catalog()) };
+    // reports of any stored session (the Data tab): list and files
+    const sl = /^\/api\/session-procedure-reports\/(m-[\w-]+)$/.exec(path);
+    if (sl && SESSION_ID.test(sl[1])) return { type: 'application/json', body: JSON.stringify(listReportSummaries(join(this.sessionsDir, sl[1], 'procedures'))) };
+    const sf = /^\/api\/session-procedure-report\/(m-[\w-]+)\/([a-z0-9-]+)\.(json|md)$/.exec(path);
+    if (sf && SESSION_ID.test(sf[1])) {
+      const f2 = reportPath(join(this.sessionsDir, sf[1], 'procedures'), sf[2], sf[3]);
+      return f2 ? { type: sf[3] === 'json' ? 'application/json' : 'text/plain; charset=utf-8', body: { file: f2 } } : null;
+    }
+    const m = /^\/api\/procedure-report\/([a-z0-9-]+)\.(json|md)$/.exec(path);
+    if (!m) return null;
+    const f = reportPath(join(this.missionDir, 'procedures'), m[1], m[2]);
+    return f ? { type: m[2] === 'json' ? 'application/json' : 'text/plain; charset=utf-8', body: { file: f } } : null;
+  }
+
+  takeNotices(): string[] { const n = this.notices; this.notices = []; return n; }
+
+  /** A verified cached picture. With crcHex the exact id+CRC-32 entry, without it the newest copy of the id. */
+  imageFile(id: TargetId, imageId: number, crcHex?: string): string | null {
+    const cache = this.imageCaches[id];
+    if (!cache) return null;
+    if (crcHex !== undefined) return /^[0-9a-f]{8}$/.test(crcHex) ? cache.filePath(imageId, parseInt(crcHex, 16)) : null;
+    const l = cache.latestFor(imageId);
+    return l ? cache.filePath(imageId, l.crc32) : null;
+  }
+  getSelected() { return this.selected; }
+}
+
+function summarize(p: Packet): string {
+  switch (p.kind) {
+    case 'housekeeping': return `HK ${p.playback ? 'PLAYBACK ' : ''}mode=${name('mode', p.mode)} contact=${name('contact', p.contact)} sun=${name('sun', p.sun)} met=${p.missionElapsedS}`;
+    // No coordinates in the summary: it goes to the console packet list.
+    case 'gps': return `GPS ${p.playback ? 'PLAYBACK ' : ''}receiver=${p.receiverState} real=${p.realSent ? 'sent' : 'off'}`;
+    case 'sensors': return `SENS ${p.playback ? 'PLAYBACK ' : ''}source=${p.source}`;
+    case 'attitude': return `ATT q=${p.q.map((v) => v.toFixed(2)).join(',')}`;
+    case 'imageChunk': return `IMG #${p.imageId} chunk ${p.chunkIndex + 1}/${p.chunkCount}`;
+    case 'verification': return `VER cmd=${p.commandId} ${name('stage', p.stage)}${p.reason ? ' ' + name('reason', p.reason) : ''}`;
+    default: return `CMD id=${p.commandId} ${OPCODE_NAMES[p.opcode] ?? p.opcode}`;
+  }
+}

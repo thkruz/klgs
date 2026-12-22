@@ -1,0 +1,11 @@
+{
+ "schema": "klsat.device/1",
+ "id": "simulator",
+ "displayName": "KLSAT simulator",
+ "note": "The desktop simulator reports itself as KLSAT/Simulator. Its simulated cell is allowed up to 4.3 V before caution, a different value from the generic default, so the device layer is visible in tests.",
+ "match": ["KLSAT/Simulator"],
+ "limits": {
+  "BATT_V": { "redLow": 3.3, "yellowLow": 3.5, "yellowHigh": 4.3, "redHigh": 4.4, "min": 3, "max": 4.5 }
+ },
+ "hardware": { "radioControl": "app" }
+}
