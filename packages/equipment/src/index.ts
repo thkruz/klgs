@@ -16,6 +16,7 @@ export * from './omt';
 export * from './random';
 export * from './reference-lock';
 export * from './signal-origin';
+export * from './signal-path';
 export * from './tap-points';
 export * from './thermal-trend';
 export * from './units';
