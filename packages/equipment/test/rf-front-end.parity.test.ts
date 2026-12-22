@@ -77,6 +77,34 @@ function checkNoiseLosses(now: any, was: any, n: number): void {
   for (const key of ['currentGain', 'inputPower', 'outputPower']) now.states.agc[key] = was.states.agc[key];
 }
 
+/** Carrier id, frequency and power, leaving the flags. */
+const onLine = (carriers: any[][]) => carriers.map((c) => c.slice(0, 3));
+
+/**
+ * Where the OMT order fix departs from the recording: transmit leaves the OMT in the step the HPA puts it out, one
+ * step earlier. Sample 68 is that step; 69 is the first of the antenna loopback, which now already returns it. Both
+ * then read as the recording does one step later. Asserts that, then puts back the recorded values.
+ */
+function checkTransmitTiming(now: any, was: any, next: any, n: number): void {
+  if (n === 68) {
+    expect(onLine(now.lines[4])).toEqual(onLine(next.lines[4]));
+    expect(now.coupled[4].power).toBeCloseTo(next.coupled[4].power, 6);
+    [now.lines[4], now.coupled[4]] = [was.lines[4], was.coupled[4]];
+  }
+  if (n !== 69) return;
+  for (const tap of [6, 7]) {
+    expect(onLine(now.lines[tap])).toEqual(onLine(next.lines[tap]));
+    expect(now.coupled[tap].power).toBeCloseTo(next.coupled[tap].power, 6);
+    [now.lines[tap], now.coupled[tap]] = [was.lines[tap], was.coupled[tap]];
+  }
+  // The loop drives the LNB hard into compression, which the noise pays too.
+  expect(now.gain[7]).toBeCloseTo(was.gain[7] - COMPRESSION_DB[70], 2);
+  expect(now.gain[1]).toBeCloseTo(-72.726, 2);
+  expect(now.externalNoise).toBeCloseTo(-179.068, 2);
+  expect([now.states.agc.inputPower, now.states.agc.outputPower]).toEqual([-120, -120]); // no carrier reaches the IF
+  [now.gain[1], now.gain[7], now.externalNoise, now.states.agc] = [was.gain[1], was.gain[7], was.externalNoise, was.states.agc];
+}
+
 describe('RF front end parity', () => {
   it('matches the recorded session', () => {
     const samples = JSON.parse(JSON.stringify(rfFrontEndScript(rfFrontEndDriver()))) as unknown[];
@@ -85,7 +113,9 @@ describe('RF front end parity', () => {
     const inverted = new Set<string>();
     for (let i = 0; i < recorded.length && found.length === 0; i++) {
       checkInversion(samples[i], recorded[i], inverted);
-      checkNoiseLosses(samples[i], recorded[i], i);
+      checkTransmitTiming(samples[i], recorded[i], recorded[i + 1], i);
+      // Sample 69 has had its noise figures checked above.
+      if (i !== 69) checkNoiseLosses(samples[i], recorded[i], i);
       differences(samples[i], recorded[i], `sample ${i}`, found);
     }
     expect(found.slice(0, 25)).toEqual([]);

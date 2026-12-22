@@ -16,7 +16,8 @@ Headless simulated ground station equipment. It imports `rftk` for RF math and n
 ## The RF front end
 
 `RfFrontEnd` owns one of each receive and transmit module and runs them once per step: OMT, BUC, HPA, LNB, IF filter,
-notch filter, AGC, coupler, GPSDO. The OMT takes the HPA's output from the step before. Reference timers that are due run
+notch filter, AGC, coupler, GPSDO. That order means the OMT transmits this step's HPA
+output. Its antenna loopback returns the step before's. Reference timers that are due run
 at the start of the step, so every module reads the same reference. `signal-path.ts` holds the gain and noise at each tap.
 
 To continue a station after a restart, save three things: `rfFrontEnd.snapshot()`, the random streams' `snapshot()` and

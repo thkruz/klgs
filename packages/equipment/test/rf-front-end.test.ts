@@ -24,7 +24,7 @@ describe('RfFrontEnd', () => {
       clock.step();
       calls.length = 0;
       rf.update(toInput(newWorld()));
-      expect(calls).toEqual(MODULES);
+      expect(calls).toEqual(['buc', 'hpa', 'omt', 'lnb', 'filter', 'notchFilter', 'agc', 'coupler', 'gpsdo']);
     }
   });
 
@@ -117,6 +117,23 @@ describe('RfFrontEnd', () => {
     expect(rf.states.agc.inputPower).toBe(-120); // the detector floor
     expect(rf.agc.status()).toBe('no-input');
     expect(externalNoiseDbm(rf.pathState())).toBe(-Infinity);
+  });
+
+  it("puts this step's HPA output on the transmit port", () => {
+    const { clock, rf } = rig();
+    const world = newWorld();
+    world.txCarriers = [{ ...carrier('up', 300e6, -20, 2e6) } as never];
+    rf.hpa.setPower(true);
+    rf.hpa.toggleOutput();
+    clock.step();
+    rf.update(toInput(world));
+    expect(rf.hpa.outputs).toHaveLength(1);
+    expect(rf.omt.outputs.tx.map((c) => c.power)).toEqual([rf.hpa.outputs[0].power - rf.omt.state.insertionLoss]);
+
+    world.txCarriers = [];
+    clock.step();
+    rf.update(toInput(world));
+    expect(rf.omt.outputs.tx).toEqual([]);
   });
 
   it('names the module on every condition', () => {

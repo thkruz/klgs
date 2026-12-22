@@ -163,12 +163,13 @@ export class RfFrontEnd {
     // Reference timers that are due run before anything reads the reference.
     this.gpsdo.beginStep({ disturbance: gnss.disturbance });
 
-    const omt = this.omtInput(input);
-    this.omt.update(omt);
     const buc = this.bucInput(input);
     this.buc.update(buc);
     const hpa = this.hpaInput();
     this.hpa.update(hpa);
+    // After the HPA so transmit is current, and still ahead of the LNB on receive.
+    const omt = this.omtInput(input);
+    this.omt.update(omt);
     this.lnb.update({
       rfCarriers: this.omt.outputs.rx,
       loopbackCarriers: this.buc.state.isLoopback ? this.buc.outputs : [],
