@@ -12,3 +12,12 @@ Headless simulated ground station equipment. It imports `rftk` for RF math and n
 - **Everything the device remembers can be saved.** Readings and settings are in `state`. Timers and hidden state are in `memory`. `snapshot()` returns both as plain data, and the constructor accepts them. A pending event is a due time in `memory`, never a callback.
 - **Problems are codes.** `conditions()` returns typed codes with values. Wording belongs to the product.
 - **Count each gain once.** A module changes a carrier's power only for its own gain or loss.
+
+## The RF front end
+
+`RfFrontEnd` owns one of each receive and transmit module and runs them once per step: OMT, BUC, HPA, LNB, IF filter,
+notch filter, AGC, coupler, GPSDO. The OMT takes the HPA's output from the step before. Reference timers that are due run
+at the start of the step, so every module reads the same reference. `signal-path.ts` holds the gain and noise at each tap.
+
+To continue a station after a restart, save three things: `rfFrontEnd.snapshot()`, the random streams' `snapshot()` and
+the clock's step count.

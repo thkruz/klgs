@@ -15,6 +15,7 @@ export * from './notch-filter';
 export * from './omt';
 export * from './random';
 export * from './reference-lock';
+export * from './rf-front-end';
 export * from './signal-origin';
 export * from './signal-path';
 export * from './tap-points';

@@ -1,0 +1,363 @@
+/**
+ * The RF front end: one of each module, run once per step in signal order, with values passed between them.
+ */
+
+import { Agc, type AgcCondition, type AgcMemory, type AgcState } from './agc';
+import { Buc, type BucCondition, type BucInput, type BucMemory, type BucState } from './buc';
+import type { EquipmentContext } from './context';
+import { Coupler, type CouplerCondition, type CouplerMemory, type CouplerOutput, type CouplerState, type TapCarriers } from './coupler';
+import { Gpsdo, type GpsdoCondition, type GpsdoMemory, type GpsdoState, type ReferenceDisturbance } from './gpsdo';
+import { Hpa, type HpaCondition, type HpaInput, type HpaMemory, type HpaState } from './hpa';
+import { IfFilter, type IfFilterCondition, type IfFilterMemory, type IfFilterState } from './if-filter';
+import { Lnb, type LnbCondition, type LnbMemory, type LnbState } from './lnb';
+import { NotchFilter, type NotchFilterCondition, type NotchFilterMemory, type NotchFilterState } from './notch-filter';
+import { Omt, type OmtInput, type OmtMemory, type OmtState } from './omt';
+import { preAgcNoiseMw, type SignalPathState } from './signal-path';
+import { TapPoint } from './tap-points';
+import type { dBm, IfCarrier, RfCarrier } from './units';
+
+/** Interconnect losses between the boxes, dB. A segment left out has none. */
+export interface RfCableLosses {
+  /** Transmitter to BUC (IF cable). */
+  txIf?: number;
+  bucToHpa?: number;
+  hpaToFeed?: number;
+  /** LNB to IF filter (IF cable). */
+  rxIf?: number;
+}
+
+export interface RfFrontEndInput {
+  /** Null when no antenna is connected. */
+  antenna: null | {
+    isPowered: boolean;
+    /** Receive carriers at the feed. */
+    rxCarriers: readonly RfCarrier[];
+    /** Antenna noise referred to the LNA input, K (sky, rain, spillover, sun and feed; see `noise.ts`). */
+    noiseAtLnaK: number;
+    /** Receiver noise figure assumed while the LNB is not running, dB (default 1). */
+    fallbackReceiverNoiseFigureDb?: number;
+    /** Feed angle, degrees. */
+    polarizationDeg: number | null;
+    isLoopback: boolean;
+    /** Stowing or slewing, so an empty passband is expected. */
+    isRepositioning: boolean;
+    isLinearFeed?: boolean;
+    xpdDb?: number;
+  };
+  transmit: {
+    /** IF of the transmitters on air and feeding the BUC. */
+    carriers: readonly IfCarrier[];
+    /** IF of the transmitters on air and switched to IF loopback. */
+    loopbackCarriers: readonly IfCarrier[];
+  };
+  gnss: {
+    /** False imposes an outage on the GNSS signal, whatever the receiver's switch says. */
+    isSignalAvailable: boolean;
+    disturbance: ReferenceDisturbance | null;
+  };
+  plant: {
+    isLnbSupplyPowered: boolean;
+    /** Feed loss ahead of the LNA from faults outside the OMT, dB. */
+    preLnaLossDb: number;
+    /** Loss after the LNB on top of the IF cable, dB. */
+    postLnaLossDb: number;
+  };
+}
+
+export type RfModuleName = 'omt' | 'buc' | 'hpa' | 'lnb' | 'filter' | 'notchFilter' | 'agc' | 'coupler' | 'gpsdo';
+
+export type RfFrontEndCondition =
+  | ({ module: 'buc' } & BucCondition)
+  | ({ module: 'hpa' } & HpaCondition)
+  | ({ module: 'lnb' } & (LnbCondition | { code: 'lnb.powered-off' }))
+  | ({ module: 'filter' } & IfFilterCondition)
+  | ({ module: 'notchFilter' } & NotchFilterCondition)
+  | ({ module: 'agc' } & AgcCondition)
+  | ({ module: 'coupler' } & CouplerCondition)
+  | ({ module: 'gpsdo' } & GpsdoCondition);
+
+interface Saved<State, Memory> {
+  state: State;
+  memory: Memory;
+}
+
+/** What modules hold from their last update outside their state and memory. */
+interface Given {
+  omt: OmtInput;
+  buc: BucInput;
+  hpa: HpaInput;
+  agc: { isInputPowered: boolean; isRepositioning: boolean };
+  isBucPullingIn: boolean;
+  isLnbPullingIn: boolean;
+}
+
+/** Everything the front end remembers, as plain data. Random stream positions belong to the host's registry. */
+export interface RfFrontEndSnapshot {
+  cables: RfCableLosses;
+  omt: Saved<OmtState, OmtMemory>;
+  buc: Saved<BucState, BucMemory>;
+  hpa: Saved<HpaState, HpaMemory>;
+  lnb: Saved<LnbState, LnbMemory>;
+  filter: Saved<IfFilterState, IfFilterMemory>;
+  notchFilter: Saved<NotchFilterState, NotchFilterMemory>;
+  agc: Saved<AgcState, AgcMemory>;
+  coupler: Saved<CouplerState, CouplerMemory>;
+  gpsdo: Saved<GpsdoState, GpsdoMemory>;
+  /**
+   * The last step's input, what modules were given and put out. Saved as given, because commands between steps and
+   * the reference's own update change what the same values would be if worked out again.
+   */
+  links: null | {
+    input: RfFrontEndInput;
+    given: Given;
+    omt: Omt['outputs'];
+    buc: RfCarrier[];
+    hpa: RfCarrier[];
+    hpaDistortion: RfCarrier[];
+    lnb: IfCarrier[];
+    lna: RfCarrier[];
+    filter: IfCarrier[];
+    notchFilter: IfCarrier[];
+    agc: IfCarrier[];
+  };
+}
+
+export class RfFrontEnd {
+  cables: RfCableLosses;
+  readonly omt: Omt;
+  readonly buc: Buc;
+  readonly hpa: Hpa;
+  readonly lnb: Lnb;
+  readonly filter: IfFilter;
+  readonly notchFilter: NotchFilter;
+  readonly agc: Agc;
+  readonly coupler: Coupler;
+  readonly gpsdo: Gpsdo;
+  private input: RfFrontEndInput | null = null;
+  private given: Omit<Given, 'isBucPullingIn' | 'isLnbPullingIn'> | null = null;
+
+  constructor(ctx: EquipmentContext, saved?: RfFrontEndSnapshot) {
+    const from = saved && structuredClone(saved);
+    this.cables = from?.cables ?? {};
+    // Construction order is free: only a new OMT draws here.
+    this.omt = new Omt(ctx, from?.omt.state, from?.omt.memory);
+    this.buc = new Buc(ctx, from?.buc.state, from?.buc.memory);
+    this.hpa = new Hpa(ctx, from?.hpa.state, from?.hpa.memory);
+    this.lnb = new Lnb(ctx, from?.lnb.state, from?.lnb.memory);
+    this.filter = new IfFilter(ctx, from?.filter.state && { ...from.filter.state });
+    this.notchFilter = new NotchFilter(ctx, from?.notchFilter.state);
+    this.agc = new Agc(ctx.clock, from?.agc.state, from?.agc.memory);
+    this.coupler = new Coupler(from?.coupler.state);
+    this.gpsdo = new Gpsdo(ctx, from?.gpsdo.state, from?.gpsdo.memory);
+    // The filter reloads its setting when built. A fault written into the saved figures must survive.
+    if (saved) this.filter.state = structuredClone(saved.filter.state);
+    if (from?.links) this.resume(from.links);
+  }
+
+  /** Advances the chain by one 1/60 s step. */
+  update(input: RfFrontEndInput): void {
+    this.input = input;
+    const { gnss, antenna, transmit, plant } = input;
+
+    if (gnss.isSignalAvailable === this.gpsdo.isGnssOutage) this.gpsdo.setGnssSignalPresent(gnss.isSignalAvailable);
+    // Reference timers that are due run before anything reads the reference.
+    this.gpsdo.beginStep({ disturbance: gnss.disturbance });
+
+    const omt = this.omtInput(input);
+    this.omt.update(omt);
+    const buc = this.bucInput(input);
+    this.buc.update(buc);
+    const hpa = this.hpaInput();
+    this.hpa.update(hpa);
+    this.lnb.update({
+      rfCarriers: this.omt.outputs.rx,
+      loopbackCarriers: this.buc.state.isLoopback ? this.buc.outputs : [],
+      reference: this.reference(),
+      isSupplyPowered: plant.isLnbSupplyPowered,
+      ifCableLossDb: this.cableLossDb('rxIf') + plant.postLnaLossDb,
+    });
+    this.filter.update({ carriers: this.lnb.outputs, loopbackCarriers: transmit.loopbackCarriers });
+    this.notchFilter.update({ carriers: this.filter.outputs });
+    const agc = {
+      isInputPowered: this.lnb.state.isPowered && this.filter.state.isPowered,
+      isRepositioning: antenna?.isRepositioning ?? false,
+    };
+    this.agc.update({ carriers: this.notchFilter.outputs, noiseMw: preAgcNoiseMw(this.pathState()), ...agc });
+    this.given = { omt, buc, hpa, agc };
+    this.coupler.update();
+    this.gpsdo.update({ disturbance: gnss.disturbance });
+  }
+
+  cableLossDb(segment: keyof RfCableLosses): number {
+    return Math.max(0, this.cables[segment] ?? 0);
+  }
+
+  /** The module state the signal path functions work on. */
+  pathState(): SignalPathState {
+    const { omt, lnb, filter, agc } = this;
+    const antenna = this.input?.antenna ?? null;
+    return {
+      antenna: antenna && {
+        isPowered: antenna.isPowered,
+        noiseAtLnaK: antenna.noiseAtLnaK,
+        fallbackReceiverNoiseFigureDb: antenna.fallbackReceiverNoiseFigureDb,
+      },
+      omt: { isPowered: omt.state.isPowered, insertionLossDb: omt.state.insertionLoss, excessRxInsertionLossDb: omt.excessRxInsertionLossDb },
+      lnb: {
+        isPowered: lnb.state.isPowered,
+        isLivePowered: lnb.isLivePowered,
+        gainDb: lnb.state.gain,
+        noiseTemperatureK: lnb.state.noiseTemperature,
+      },
+      filter: { isPowered: filter.state.isPowered, bandwidthMHz: filter.state.bandwidth, insertionLossDb: filter.state.insertionLoss },
+      agc: { isBypassed: agc.state.isBypassed, currentGainDb: agc.state.currentGain },
+      buc: { gainDb: this.buc.state.gain },
+      hpa: { gainDb: this.hpa.state.gain },
+      cables: { bucToHpaDb: this.cableLossDb('bucToHpa'), hpaToFeedDb: this.cableLossDb('hpaToFeed') },
+    };
+  }
+
+  /** The carriers on the line at each tap point, as of the last step. */
+  tapCarriers(): TapCarriers {
+    return {
+      [TapPoint.TX_IF]: this.input ? this.afterCable(this.input.transmit.carriers, 'txIf') : [],
+      [TapPoint.TX_RF_POST_BUC]: this.buc.outputs,
+      [TapPoint.TX_RF_POST_HPA]: this.hpa.outputs,
+      [TapPoint.TX_RF_POST_OMT]: this.omt.outputs.tx,
+      [TapPoint.RX_RF_PRE_OMT]: this.input?.antenna?.rxCarriers ?? [],
+      [TapPoint.RX_RF_POST_OMT]: this.omt.outputs.rx,
+      [TapPoint.RX_RF_POST_LNA]: this.lnb.lnaOutputs,
+      [TapPoint.RX_IF]: this.agc.outputs,
+    };
+  }
+
+  /** What the two coupled ports deliver now. */
+  get tapOutputs(): { a: CouplerOutput; b: CouplerOutput } {
+    const taps = this.tapCarriers();
+    return { a: this.coupler.outputA(taps), b: this.coupler.outputB(taps) };
+  }
+
+  get states() {
+    return {
+      omt: this.omt.state,
+      buc: this.buc.state,
+      hpa: this.hpa.state,
+      lnb: this.lnb.state,
+      filter: this.filter.state,
+      notchFilter: this.notchFilter.state,
+      agc: this.agc.state,
+      coupler: this.coupler.state,
+      gpsdo: this.gpsdo.state,
+    };
+  }
+
+  /** What is wrong now, each entry naming its module. */
+  conditions(): RfFrontEndCondition[] {
+    const of = <M extends RfModuleName, C extends object>(module: M, found: readonly C[]) => found.map((c) => ({ module, ...c }));
+    const off = this.lnb.state.isPowered ? [] : [{ code: 'lnb.powered-off' as const }];
+    return [
+      ...of('buc', this.buc.conditions()),
+      ...of('hpa', this.hpa.conditions()),
+      ...of('lnb', [...off, ...this.lnb.conditions()]),
+      ...of('filter', this.filter.conditions()),
+      ...of('notchFilter', this.notchFilter.conditions()),
+      ...of('agc', this.agc.conditions()),
+      ...of('coupler', this.coupler.conditions()),
+      ...of('gpsdo', this.gpsdo.conditions()),
+    ];
+  }
+
+  snapshot(): RfFrontEndSnapshot {
+    return structuredClone({
+      cables: this.cables,
+      omt: this.omt.snapshot(),
+      buc: this.buc.snapshot(),
+      hpa: this.hpa.snapshot(),
+      lnb: this.lnb.snapshot(),
+      filter: this.filter.snapshot(),
+      notchFilter: this.notchFilter.snapshot(),
+      agc: this.agc.snapshot(),
+      coupler: this.coupler.snapshot(),
+      gpsdo: this.gpsdo.snapshot(),
+      links: this.input &&
+        this.given && {
+        input: this.input,
+        given: { ...this.given, isBucPullingIn: this.buc.isPullingIn, isLnbPullingIn: this.lnb.isPullingIn },
+        omt: this.omt.outputs,
+        buc: this.buc.outputs,
+        hpa: this.hpa.outputs,
+        hpaDistortion: this.hpa.distortion,
+        lnb: this.lnb.outputs,
+        lna: this.lnb.lnaOutputs,
+        filter: this.filter.outputs,
+        notchFilter: this.notchFilter.outputs,
+        agc: this.agc.outputs,
+      },
+    });
+  }
+
+  /** Puts back what the last step left on the lines, and what each module was last given. */
+  private resume(links: NonNullable<RfFrontEndSnapshot['links']>): void {
+    const { input, given } = links;
+    this.input = input;
+    this.given = given;
+    this.omt.outputs = links.omt;
+    this.buc.outputs = links.buc;
+    this.hpa.outputs = links.hpa;
+    this.hpa.distortion = links.hpaDistortion;
+    this.lnb.outputs = links.lnb;
+    this.lnb.lnaOutputs = links.lna;
+    this.filter.outputs = links.filter;
+    this.notchFilter.outputs = links.notchFilter;
+    this.agc.outputs = links.agc;
+
+    this.gpsdo.resume({ disturbance: input.gnss.disturbance });
+    this.omt.resume(given.omt);
+    this.buc.resume(given.buc, given.isBucPullingIn);
+    this.hpa.resume(given.hpa);
+    this.lnb.resume(given.isLnbPullingIn);
+    this.agc.resume(given.agc);
+  }
+
+  private omtInput(input: RfFrontEndInput): OmtInput {
+    const { antenna } = input;
+    return {
+      rxCarriers: antenna?.rxCarriers ?? [],
+      txCarriers: this.hpa.outputs,
+      txDistortion: this.hpa.distortion,
+      antenna: antenna && {
+        polarizationDeg: antenna.polarizationDeg,
+        isLoopback: antenna.isLoopback,
+        isLinearFeed: antenna.isLinearFeed,
+        xpdDb: antenna.xpdDb,
+      },
+      hpaToFeedLossDb: this.cableLossDb('hpaToFeed'),
+      preLnaLossDb: input.plant.preLnaLossDb,
+    };
+  }
+
+  private reference() {
+    const { isPresent, isWarmedUp, fractionalFrequencyError } = this.gpsdo.outputs;
+    return { isPresent, isWarmedUp, fractionalFrequencyError };
+  }
+
+  private bucInput(input: RfFrontEndInput): BucInput {
+    return { carriers: input.transmit.carriers, cableLossDb: this.cableLossDb('txIf'), reference: this.reference() };
+  }
+
+  private hpaInput(): HpaInput {
+    const { isPowered, isMuted, isLoopback } = this.buc.state;
+    return {
+      carriers: this.buc.outputs,
+      cableLossDb: this.cableLossDb('bucToHpa'),
+      isBucPowered: isPowered,
+      isBucMuted: isMuted,
+      isBucLoopback: isLoopback,
+    };
+  }
+
+  private afterCable(carriers: readonly IfCarrier[], segment: keyof RfCableLosses): readonly IfCarrier[] {
+    const lossDb = this.cableLossDb(segment);
+    return lossDb === 0 ? carriers : carriers.map((c) => ({ ...c, power: (c.power - lossDb) as dBm }));
+  }
+}
