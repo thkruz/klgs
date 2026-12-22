@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { startServer } from '../src/app';
@@ -11,7 +12,7 @@ import type { RunFile } from '../src/runFile';
 import { FakeFlight } from './fakeFlight';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const root = join('D:/code/tmp/klsat-run/resume', `unit-${process.pid}`);
+const root = join(tmpdir(), 'klgs-resume', `unit-${process.pid}`);
 const servers: RunningServer[] = [];
 const sockets: WebSocket[] = [];
 const flights: FakeFlight[] = [];

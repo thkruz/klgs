@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { startServer } from '../src/app';
@@ -43,7 +44,7 @@ describe('contact answer logic', () => {
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const root = join('D:/code/tmp/klsat-run/radio', `unit-${process.pid}`);
+const root = join(tmpdir(), 'klgs-radio', `unit-${process.pid}`);
 const servers: RunningServer[] = []; const sockets: WebSocket[] = []; const flights: FakeFlight[] = [];
 const start = async (dir: string) => { const s = await startServer({ port: 0, devToken: 'dev', sessionsDir: dir, frameStaleMs: 2000, broadcastMs: 50, quiet: true }); servers.push(s); return s; };
 const stop = async (s: RunningServer) => { await s.close(); servers.splice(servers.indexOf(s), 1); };
