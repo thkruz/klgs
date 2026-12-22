@@ -90,5 +90,8 @@ describe('receive path accounting', () => {
     const noFilter = path({ filter: { isPowered: false, bandwidthMHz: 20, insertionLossDb: 2 } });
     expect(noiseAtTapDbm(noFilter, TapPoint.RX_IF, 1e6)).toBe(-Infinity);
     expect(gainToTapDb(path({ antenna: null }), TapPoint.RX_RF_PRE_OMT)).toBe(-Infinity);
+    // No noise comes out of an unpowered filter bank either.
+    expect(preAgcNoiseMw(noFilter)).toBe(0);
+    expect(externalNoiseDbm(noFilter)).toBe(-Infinity);
   });
 });

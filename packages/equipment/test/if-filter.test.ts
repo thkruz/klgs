@@ -50,6 +50,13 @@ describe('IfFilter', () => {
     expect(filter.outputs.map((c) => c.signalId)).toEqual(['rx', 'loop']);
   });
 
+  it('passes nothing and reports nothing while unpowered', () => {
+    const filter = new IfFilter(context(), { ...IfFilter.defaultState(), isPowered: false, bandwidthIndex: 0 });
+    filter.update({ carriers: [ifCarrier('rx', 1200e6, -40)], loopbackCarriers: [ifCarrier('loop', 1200e6, -10)] });
+    expect(filter.outputs).toEqual([]);
+    expect(filter.conditions()).toEqual([]);
+  });
+
   it('reports insertion loss above 3 dB only', () => {
     const filter = new IfFilter(context());
     filter.setBandwidthIndex(6);

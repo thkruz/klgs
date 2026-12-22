@@ -96,7 +96,9 @@ export class IfFilter {
     const order = this.state.order ?? DEFAULT_IF_FILTER_ORDER;
     const fixedCentreHz = this.state.centerFrequency !== undefined ? this.state.centerFrequency * 1e6 : null;
 
-    this.outputs = [...input.carriers, ...input.loopbackCarriers].map((c) => {
+    // Nothing gets through a bank without power.
+    const carriers = this.state.isPowered ? [...input.carriers, ...input.loopbackCarriers] : [];
+    this.outputs = carriers.map((c) => {
       const centreHz = fixedCentreHz ?? c.frequency;
       const transmission = carrierTransmission(c.frequency, c.bandwidth, bandpassPowerResponse(centreHz, widthHz, order));
       const skirtLossDb = Math.min(200, transmissionLossDb(transmission));
@@ -113,7 +115,8 @@ export class IfFilter {
   }
 
   conditions(): IfFilterCondition[] {
-    const { insertionLoss } = this.state;
+    const { insertionLoss, isPowered } = this.state;
+    if (!isPowered) return [];
     return insertionLoss > INSERTION_LOSS_ALARM_DB ? [{ code: 'if-filter.insertion-loss-high', insertionLossDb: insertionLoss }] : [];
   }
 
