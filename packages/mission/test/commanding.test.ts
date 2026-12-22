@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest';
+import { COMMAND_LOG_SIZE, CommandIds, Commanding } from '../src/commanding';
+import type { CommandHeader, CommandHost, CommandLink, CommandSet, CommandingSnapshot } from '../src/commanding';
+import type { ClientMessage, CommandRecord } from '../src/api';
+
+interface TestCommand extends CommandHeader { op: number; imageId?: number; parts?: number[] }
+const OPS: Record<string, number> = { PING: 1, SET_MODE: 2, GET_IMAGE: 3 };
+const FAULT = 9;
+
+/** A made-up mission: PING, SET_MODE (mode 0 needs a confirmation), GET_IMAGE and an instructor's fault. EPS may only send PING. */
+const set: CommandSet<TestCommand> = {
+  read(m: ClientMessage) {
+    if (m.type === 'fault') return { opcode: FAULT, name: 'FAULT', args: { fault: m.fault }, badArguments: m.fault < 0, unconfirmed: false, authority: () => null, packet: (h) => ({ ...h, op: FAULT }) };
+    if (m.type !== 'command' || !(m.name in OPS)) return null;
+    const op = OPS[m.name];
+    const args: Record<string, number> = m.name === 'GET_IMAGE' ? { imageId: m.imageId ?? -1 } : m.name === 'SET_MODE' ? { mode: m.mode ?? -1 } : {};
+    return {
+      opcode: op, name: m.name, args, badArguments: args.imageId === -1 || args.mode === -1, unconfirmed: m.mode === 0 && m.confirmed !== true,
+      authority: (_role, position) => (position === 'EPS' && m.name !== 'PING' ? 'not at EPS' : null), packet: (h) => ({ ...h, op, ...(args.imageId ? { imageId: args.imageId } : {}) }),
+    };
+  },
+  resendAuthority: (rec, _role, position) => (position === 'EPS' && rec.name !== 'PING' ? 'not at EPS' : null),
+  encode: (c) => Uint8Array.of(c.op, c.seq, c.commandId & 255),
+  instructorOps: new Set([FAULT]), sequenceCounts: 4,
+};
+const PING: ClientMessage = { type: 'command', name: 'PING' };
+const SAFE: ClientMessage = { type: 'command', name: 'SET_MODE', mode: 0 };
+
+function rig(o: { link?: Partial<CommandLink>; prepare?: CommandHost<TestCommand>['prepare']; saved?: CommandingSnapshot<TestCommand> } = {}) {
+  const h = { t: 1000, id: 50, link: { disabled: null, connected: true, linkMode: 'MISSION', inContact: true, ...o.link } as CommandLink, sent: [] as { bytes: number[]; cmd: TestCommand }[], events: [] as [string, Record<string, unknown>][] };
+  const c = new Commanding<TestCommand>('sim', set, {
+    now: () => h.t, nextId: () => h.id++, link: () => h.link, prepare: o.prepare,
+    send: (bytes, cmd) => { h.sent.push({ bytes: [...bytes], cmd }); }, event: (kind, detail) => { h.events.push([kind, detail]); },
+  }, o.saved);
+  return { h, c };
+}
+const report = (commandId: number, stage: string, reason: string | null = null) => ({ commandId, stage, reason, duplicate: reason === 'DUPLICATE', payloadText: null });
+
+describe('sending a command', () => {
+  it('numbers it, logs it and sends the encoded bytes once', () => {
+    const { h, c } = rig();
+    const rec = c.issue('operator', PING, { position: 'COMMS' })!;
+    expect(rec).toMatchObject({ commandId: 50, name: 'PING', opcode: 1, channel: 'operator', target: 'sim', issuedAtMs: 1000, stage: 'sent', sends: 1, sentBy: 'operator', sentAt: 'COMMS', stages: [{ stage: 'sent', t: 1000 }] });
+    expect(h.sent).toEqual([{ bytes: [1, 0, 50], cmd: { op: 1, seq: 0, utcMs: 1000, commandId: 50 } }]);
+    expect(h.events).toEqual([['command_sent', { commandId: 50, name: 'PING', args: {}, sends: 1, auto: undefined, role: 'operator', position: 'COMMS' }]]);
+    expect(c.records).toEqual([rec]);
+  });
+  it('counts the sequence up to the limit of the mission and starts again at 0', () => {
+    const { h, c } = rig();
+    for (let i = 0; i < 6; i++) c.issue('operator', PING);
+    expect(h.sent.map((s) => s.cmd.seq)).toEqual([0, 1, 2, 3, 0, 1]);
+  });
+  it('a message that is not a command uses no number and leaves no record', () => {
+    const { h, c } = rig();
+    expect(c.issue('operator', { type: 'poll' })).toBeNull();
+    expect(h.id).toBe(50); expect(c.records).toHaveLength(0);
+  });
+  it('the host can complete a command before it goes out, and a resend keeps that content', () => {
+    const { h, c } = rig({ prepare: (cmd, rec) => { if (cmd.imageId) { cmd.parts = [4, 5]; rec.args.chunks = 2; } } });
+    const rec = c.issue('operator', { type: 'command', name: 'GET_IMAGE', imageId: 7 })!;
+    c.resend('operator', rec.commandId);
+    expect(rec.args).toEqual({ imageId: 7, chunks: 2 }); expect(h.sent.map((s) => s.cmd.parts)).toEqual([[4, 5], [4, 5]]);
+  });
+  it('marks a command the ground or a procedure sent', () => {
+    const { c } = rig(); const procedure = { id: 'p', step: 2, runId: 'r' };
+    expect(c.issue('operator', PING, { auto: true })).toMatchObject({ auto: true, sentAt: 'FLIGHT' });
+    expect(c.issue('operator', PING, { procedure })).toMatchObject({ auto: undefined, procedure });
+  });
+  it('drops the oldest record when the log is full', () => {
+    const { c } = rig();
+    for (let i = 0; i <= COMMAND_LOG_SIZE; i++) c.issue('operator', PING);
+    expect(c.records).toHaveLength(COMMAND_LOG_SIZE); expect(c.records[0].commandId).toBe(51); expect(c.resend('operator', 50)).toBeNull();
+  });
+});
+
+describe('refusing a command', () => {
+  it('logs the refusal, uses a number and sends nothing', () => {
+    const { h, c } = rig({ link: { inContact: false } });
+    const rec = c.issue('operator', PING)!; const reason = 'no contact (ground refused, MISSION link mode)';
+    expect(rec).toMatchObject({ commandId: 50, stage: 'refused', reason, sends: 0, stages: [{ stage: 'sent', t: 1000 }, { stage: 'refused', t: 1000, reason }] });
+    expect(h.sent).toHaveLength(0); expect(h.id).toBe(51); expect(h.events).toEqual([['command_refused', { name: 'PING', reason, auto: undefined }]]);
+    h.link.inContact = true; c.issue('operator', PING);
+    expect(h.sent[0].cmd.seq).toBe(0); // a refused command uses no sequence count
+  });
+  it('gives the first reason: authority, arguments, confirmation, then the target', () => {
+    const { h, c } = rig({ link: { connected: false, inContact: false } });
+    const reason = (m: ClientMessage, position: 'EPS' | 'FLIGHT' = 'FLIGHT') => c.issue('operator', m, { position })!.reason;
+    expect(reason({ type: 'command', name: 'SET_MODE' }, 'EPS')).toBe('not at EPS');
+    expect(reason({ type: 'command', name: 'SET_MODE' })).toBe('bad arguments');
+    expect(reason(SAFE)).toBe('hazardous command needs the typed confirmation');
+    expect(reason({ ...SAFE, confirmed: true } as ClientMessage)).toBe('target not connected');
+    h.link.connected = true; expect(reason(PING)).toMatch(/^no contact/u);
+    h.link.linkMode = 'ENGINEERING'; expect(reason(PING)).toBeNull();
+    h.link.disabled = 'a recording'; expect(reason(PING)).toBe('a recording');
+  });
+  it('authority and confirmation do not apply to a command the ground sends itself; arguments and contact do', () => {
+    const { h, c } = rig();
+    expect(c.issue('operator', SAFE, { auto: true, position: 'EPS' })!.stage).toBe('sent');
+    expect(c.issue('operator', { type: 'command', name: 'SET_MODE' }, { auto: true })!.reason).toBe('bad arguments');
+    h.link.inContact = false; expect(c.issue('operator', PING, { auto: true })!.stage).toBe('refused');
+  });
+  it('instructor commands need the role and no contact', () => {
+    const { c } = rig({ link: { inContact: false } }); const fault: ClientMessage = { type: 'fault', fault: 1, active: true };
+    expect(c.issue('operator', fault)).toMatchObject({ channel: 'instructor', reason: 'instructor command' });
+    expect(c.issue('instructor', fault)).toMatchObject({ channel: 'instructor', stage: 'sent', sends: 1 });
+  });
+});
+
+describe('resend', () => {
+  it('sends the same id again with a new sequence count and adds no record', () => {
+    const { h, c } = rig(); const rec = c.issue('operator', PING)!; h.t = 9000;
+    expect(c.resend('operator', rec.commandId)).toBe(rec);
+    expect(h.sent.map((s) => s.cmd)).toEqual([{ op: 1, seq: 0, utcMs: 1000, commandId: 50 }, { op: 1, seq: 1, utcMs: 1000, commandId: 50 }]);
+    expect(rec.sends).toBe(2); expect(c.records).toHaveLength(1);
+  });
+  it('a refusal is an event only: the record keeps its stage', () => {
+    const { h, c } = rig(); const rec = c.issue('operator', { type: 'command', name: 'SET_MODE', mode: 1 })!;
+    c.resend('operator', rec.commandId, 'EPS');
+    expect(h.events.at(-1)).toEqual(['command_refused', { name: 'SET_MODE', reason: 'not at EPS', resend: true }]);
+    h.link.inContact = false; c.resend('operator', rec.commandId);
+    expect(h.events.at(-1)![1].reason).toMatch(/^no contact/u); expect(rec).toMatchObject({ stage: 'sent', sends: 1 });
+  });
+  it('does nothing for an unknown or refused command', () => {
+    const { h, c } = rig(); const refused = c.issue('operator', SAFE)!;
+    expect(c.resend('operator', 999)).toBeNull(); expect(c.resend('operator', refused.commandId)).toBeNull(); expect(h.sent).toHaveLength(0);
+  });
+});
+
+describe('verification', () => {
+  it('follows the stages with the time each arrived', () => {
+    const { h, c } = rig(); const rec = c.issue('operator', PING)!;
+    h.t = 1200; expect(c.verify(report(50, 'accepted'))).toBe(rec);
+    h.t = 1300; c.verify({ ...report(50, 'completed'), payloadText: 'image 3' });
+    expect(rec).toMatchObject({ stage: 'completed', payloadText: 'image 3', updatedAtMs: 1300, duplicate: false });
+    expect(rec.stages.map((s) => [s.stage, s.t])).toEqual([['sent', 1000], ['accepted', 1200], ['completed', 1300]]);
+  });
+  it('keeps the reason of a rejection, and a duplicate stays marked and keeps its text', () => {
+    const { c } = rig(); const rec = c.issue('operator', PING)!;
+    c.verify({ ...report(50, 'completed'), payloadText: 'done' }); c.verify(report(50, 'rejected', 'DUPLICATE'));
+    expect(rec).toMatchObject({ stage: 'rejected', reason: 'DUPLICATE', duplicate: true, payloadText: 'done' });
+    c.verify(report(50, 'completed')); expect(rec).toMatchObject({ reason: null, duplicate: true });
+  });
+  it('a command from elsewhere gets its own record and can not be sent again', () => {
+    const { h, c } = rig(); const rec = c.verify(report(7, 'completed'));
+    expect(rec).toMatchObject({ commandId: 7, name: '(not issued by this ground)', opcode: 0, sends: 0, stage: 'completed' });
+    expect(c.find(7)).toBe(rec); expect(c.resend('instructor', 7)).toBeNull(); expect(h.sent).toHaveLength(0);
+  });
+});
+
+describe('state', () => {
+  it('a snapshot is plain data that continues the log, the sequence and the resends', () => {
+    const a = rig(); const rec = a.c.issue('operator', { type: 'command', name: 'GET_IMAGE', imageId: 7 })!;
+    const saved = JSON.parse(JSON.stringify(a.c.snapshot())) as CommandingSnapshot<TestCommand>;
+    a.c.verify(report(50, 'completed'));
+    const b = rig({ saved }); expect((b.c.find(50) as CommandRecord).stage).toBe('sent');
+    b.c.resend('operator', rec.commandId);
+    expect(b.h.sent[0].cmd).toEqual({ op: 3, seq: 1, utcMs: 1000, commandId: 50, imageId: 7 });
+    expect(saved.records[0].sends).toBe(1); // the caller's copy is not touched
+  });
+  it('command ids follow the start time, so a restart does not use an id again', () => {
+    const epoch = Date.UTC(2026, 0, 1); const ids = new CommandIds(epoch + 10_000);
+    expect([ids.next(), ids.next()]).toEqual([160, 161]); expect(new CommandIds(epoch + 11_000).next()).toBe(176);
+    const last = new CommandIds(2 ** 28 * 1000 - 1000, 0); for (let i = 0; i < 16; i++) last.next();
+    expect(last.next()).toBe(0); // ids are 32 bits
+  });
+});

@@ -6,7 +6,7 @@ export type Role = 'operator' | 'instructor';
 export type PositionId = 'FLIGHT' | 'EPS' | 'COMMS' | 'PAYLOAD';
 export type ConsolePosition = PositionId | 'WALL';
 export type GoStatus = 'GO' | 'NO-GO' | 'none';
-/** One row of the authority table (src/server/positions.ts); allow lists command keys (PING, CAPTURE, LIST_IMAGES, GET_IMAGE, SET_GPS, SET_POINTING, NOMINAL, SAFE, POWER_SAVE). */
+/** One row of the authority table (positions.ts); allow lists command keys (PING, CAPTURE, LIST_IMAGES, GET_IMAGE, SET_GPS, SET_POINTING, NOMINAL, SAFE, POWER_SAVE). */
 export interface PositionInfo { id: ConsolePosition; label: string; home: string; allow: 'all' | string[]; reports: boolean }
 export interface BoardEntry { position: PositionId; status: GoStatus; atMs: number | null; connected: boolean }
 export type Band = 'green' | 'yellow' | 'red' | 'none';
