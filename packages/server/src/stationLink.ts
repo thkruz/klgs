@@ -3,7 +3,7 @@
  * `PathEnvironment`, and the dish from the equipment models. The pedestal program-tracks the scheduled orbit and the
  * craft is where its own orbit puts it, so the angle between the two is the pointing error.
  */
-import { Antenna, Pedestal, S_BAND_LEO_3M7, SignalOrigin, beamwidthDeg, dishReferenceHz, fnv1a, randomStreams } from '@klgs/equipment';
+import { Antenna, Pedestal, S_BAND_LEO_3M7, SignalOrigin, beamwidthDeg, dishReferenceHz, feedLossDb, fnv1a, randomStreams } from '@klgs/equipment';
 import type { EquipmentContext, RfCarrier } from '@klgs/equipment';
 import { PathEnvironment, authoredRainCellFactor } from '@klgs/rf-environment';
 import { directionBudget, linkState } from '@klgs/space-link';
@@ -79,10 +79,13 @@ export class StationLink {
       sources: [{ ...path, kind: 'space', carriers: [carrier('downlink', craft.downlink.frequencyHz, eirpDbm, SignalOrigin.SATELLITE_RX)] }],
     });
     const { transmit, receive } = ground;
+    const upHz = craft.uplink.frequencyHz;
+    // The ground radio states the power at the feed. The antenna charges the feed loss itself, so it gets the power ahead of that loss.
+    const txDbm = transmit && wattsToDbw(transmit.powerAtFeedW) + 30 + feedLossDb(this.antenna.config, upHz);
     this.antenna.update({
       isLive: true, isLoopback: false, polarizationDeg: 0, windDePointingDeg: windDeg,
       rxArrivals: this.environment.arrivals.map((a) => ({ carrier: a.carrier, offAxisDeg })),
-      txCarriers: transmit ? [carrier('uplink', craft.uplink.frequencyHz, wattsToDbw(transmit.powerAtFeedW) + 30, SignalOrigin.ANTENNA_TX)] : [],
+      txCarriers: txDbm === null ? [] : [carrier('uplink', upHz, txDbm, SignalOrigin.ANTENNA_TX)],
     });
     const [down] = this.antenna.rxOutputs;
     const [up] = this.environment.uplink(this.antenna.txOutputs, {

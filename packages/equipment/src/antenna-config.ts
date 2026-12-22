@@ -43,7 +43,8 @@ export interface DishConfig {
 export const S_BAND_LEO_3M7: Readonly<DishConfig> = Object.freeze({
   name: '3.7 m S-band LEO',
   diameterM: 3.7,
-  efficiency: 0.55,
+  // About 0.55 overall, once blockage and surface error are taken off
+  efficiency: 0.615,
   minRxHz: 2200e6,
   maxRxHz: 2290e6,
   minTxHz: 2025e6,

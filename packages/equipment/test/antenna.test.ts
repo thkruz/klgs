@@ -26,7 +26,7 @@ describe('each gain and loss is counted once from flux to the LNA input', () => 
   const lambda = C / F;
   const isotropicDbm = flux + 10 * Math.log10(lambda ** 2 / (4 * Math.PI)) + 30;
   const surface = Math.exp(-(((4 * Math.PI * 0.001) / lambda) ** 2));
-  const efficiency = 0.55 * surface * (1 - 0.05) ** 2;
+  const efficiency = 0.615 * surface * (1 - 0.05) ** 2;
   const area = (Math.PI * 3.7 ** 2) / 4;
   const atApertureDbm = flux + 10 * Math.log10(area * efficiency) + 30;
 

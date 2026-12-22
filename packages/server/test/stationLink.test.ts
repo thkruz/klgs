@@ -20,8 +20,9 @@ describe('the link of the first station, against the anchors of the bare link bu
   link.track(T0, () => g);
   const now = link.budget(craft, DEFAULT_GROUND_RADIO, g);
   const bare = linkState(craft, DEFAULT_GROUND_RADIO, g, g);
-  /** What the dish description adds over a plain aperture at 0.55 with perfect pointing and matched polarization, dB. */
+  /** What the dish description adds over a plain aperture at 0.55 overall with perfect pointing and matched polarization, dB. */
   const terms = (frequencyHz: number) => ({
+    illumination: 10 * Math.log10(DISH.efficiency / DEFAULT_GROUND_RADIO.dish.efficiency),
     surface: 10 * Math.log10(ruzeEfficiency({ surfaceRmsM: DISH.surfaceRmsM!, frequencyHz })),
     blockage: 10 * Math.log10(blockageEfficiency({ blockedAreaFraction: DISH.blockageFraction! })),
     jitter: -pointingLossDb(DISH, 0, frequencyHz),
@@ -29,17 +30,20 @@ describe('the link of the first station, against the anchors of the bare link bu
   });
   const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b);
 
-  it('differs on the downlink by surface, blockage, servo jitter and polarization', () => {
+  it('has the overall efficiency of the ground radio, with blockage and surface error counted once', () => {
+    for (const f of [craft.downlink.frequencyHz, craft.uplink.frequencyHz]) expect(apertureEfficiency(DISH, f)).toBeCloseTo(DEFAULT_GROUND_RADIO.dish.efficiency, 2);
+  });
+  it('differs on the downlink by illumination, surface, blockage, servo jitter and polarization', () => {
     const t = terms(craft.downlink.frequencyHz);
     expect(t.surface).toBeCloseTo(-0.0385, 3); expect(t.blockage).toBeCloseTo(-0.4455, 3);
     expect(t.jitter).toBeCloseTo(-0.0047, 3); expect(t.polarization).toBeCloseTo(-0.0137, 3);
     expect(now.down!.cn0DbHz - bare.down!.cn0DbHz).toBeCloseTo(sum(t), 6);
-    expect(now.down!.cn0DbHz).toBeCloseTo(83.0405, 3);
+    expect(now.down!.cn0DbHz).toBeCloseTo(83.5256, 3);
   });
-  it('differs on the uplink by the same and the feed loss, which the bare budget leaves out on transmit', () => {
-    const t = { ...terms(craft.uplink.frequencyHz), feed: -DISH.feedLossDb };
+  it('differs on the uplink by the same, with no feed loss: the power is given at the feed', () => {
+    const t = terms(craft.uplink.frequencyHz);
     expect(now.up!.cn0DbHz - bare.up!.cn0DbHz).toBeCloseTo(sum(t), 6);
-    expect(now.up!.cn0DbHz).toBeCloseTo(87.8182, 3);
+    expect(now.up!.cn0DbHz).toBeCloseTo(88.8033, 3);
   });
   it('takes the aperture gain from the dish description', () => {
     const f = craft.downlink.frequencyHz;
