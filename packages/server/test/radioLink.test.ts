@@ -123,7 +123,11 @@ describe('the modeled radio link in a ground session', () => {
     const r = make(); r.state(r.pass().mid); r.att(); r.step(1000); r.snap(); r.step(1000);
     const { radio, receiveChain } = r.snap().view!;
     expect(receiveChain!.lnaInputDbm).toBeCloseTo(radio!.carrierDbm!, 6);
-    expect(receiveChain!.systemTemperatureK).toBeCloseTo(150, 6);
+    // Sky, spillover, feed and LNB: well under the 150 K once assumed, and never under the feed and LNB alone (75.6 K).
+    const systemK = receiveChain!.systemTemperatureK!;
+    expect(systemK).toBeGreaterThan(80); expect(systemK).toBeLessThan(100);
+    // The link and the chain use one temperature: Eb/N0 = C - 10 log10(k T) - 10 log10(bit rate).
+    expect(radio!.ebN0Db!).toBeCloseTo(radio!.carrierDbm! - 30 + 228.5992 - 10 * Math.log10(systemK) - 10 * Math.log10(radio!.bitRateBps), 3);
     expect(receiveChain!.outputDbm).not.toBeNull();
   });
 

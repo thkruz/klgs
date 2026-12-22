@@ -1,10 +1,11 @@
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
-import { DEFAULT_GROUND_RADIO, advance, frameChance, geometry, parseCraftState, seededRandom } from '@klgs/space-link';
-import type { CraftRadio, CraftState, GroundRadio, LinkGeometry, LinkState, Pointing } from '@klgs/space-link';
+import { advance, frameChance, geometry, parseCraftState, seededRandom } from '@klgs/space-link';
+import type { CraftRadio, CraftState, LinkGeometry, LinkState, Pointing } from '@klgs/space-link';
 import type { LinkTruthView, RadioView, ReceiveChainView } from '@klgs/mission/api';
 import type { ReceiveChain } from './receiveChain';
-import { StationLink } from './stationLink';
+import { DEFAULT_STATION_RADIO, StationLink } from './stationLink';
+import type { StationRadio } from './stationLink';
 
 /** Below this margin the receiver has no signal to report at all. */
 const DETECT_DB = -3;
@@ -27,7 +28,7 @@ export class RadioLink {
 
   /** `ground` is asked at every budget, so equipment models can change it while the link runs. */
   constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number,
-    private ground: () => GroundRadio = () => DEFAULT_GROUND_RADIO, private chain?: ReceiveChain) {
+    private ground: () => StationRadio = () => DEFAULT_STATION_RADIO, private chain?: ReceiveChain) {
     this.random = seededRandom(seed); this.station = new StationLink(seed);
   }
 
@@ -56,7 +57,7 @@ export class RadioLink {
     }
     this.cached = { at, now };
     // After the budget, so the link has used the chain's last completed step.
-    this.chain?.step(now ? this.carrierDbm(now) : null);
+    this.chain?.step(now ? this.carrierDbm(now) : null, this.station.systemNoise(this.craft.downlink.frequencyHz, 0).antennaAtLnaK);
     return now;
   }
 
