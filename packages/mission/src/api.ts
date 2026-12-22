@@ -6,7 +6,7 @@ export type Role = 'operator' | 'instructor';
 export type PositionId = 'FLIGHT' | 'EPS' | 'COMMS' | 'PAYLOAD';
 export type ConsolePosition = PositionId | 'WALL';
 export type GoStatus = 'GO' | 'NO-GO' | 'none';
-/** One row of the authority table (src/server/positions.ts); allow lists command keys (PING, CAPTURE, LIST_IMAGES, GET_IMAGE, SET_GPS, NOMINAL, SAFE, POWER_SAVE). */
+/** One row of the authority table (src/server/positions.ts); allow lists command keys (PING, CAPTURE, LIST_IMAGES, GET_IMAGE, SET_GPS, SET_POINTING, NOMINAL, SAFE, POWER_SAVE). */
 export interface PositionInfo { id: ConsolePosition; label: string; home: string; allow: 'all' | string[]; reports: boolean }
 export interface BoardEntry { position: PositionId; status: GoStatus; atMs: number | null; connected: boolean }
 export type Band = 'green' | 'yellow' | 'red' | 'none';
@@ -115,12 +115,23 @@ export interface NextEvent { kind: string; inS: number; tS: number }
 export interface HistoryPoint { t: number; v: number | null; playback: boolean }
 export interface HistoryFull { t: number; physical: number | null; simulated: number | null; effective: number | null; playback: boolean }
 
+/** Unit vectors in the inertial frame of date, for drawing beside an attitude in the same frame. The zenith is opposite to [nadir]. */
+export interface OrbitDirections {
+  /** to the center of the Earth */
+  nadir: [number, number, number];
+  sun: [number, number, number];
+  /** direction of flight, at a right angle to nadir; null until two positions have arrived */
+  inTrack: [number, number, number] | null;
+}
+
 export interface GpsView {
   /** a live GPS packet arrived within the staleness window */
   fresh: boolean;
   ageMs: number | null;
   /** simulated (modeled) sub-satellite point from the schedule track */
   sim: { latDeg: number; lonDeg: number; altKm: number; speedKmS: number } | null;
+  /** where the Earth, the Sun and the direction of flight are, at the time of the attitude shown; null for a craft without an inertial attitude */
+  directions: OrbitDirections | null;
   receiverState: number;
   receiverText: string;
   receiverEnabled: boolean;
@@ -188,11 +199,15 @@ export type SensorSources = Record<'light' | 'pressure' | 'proximity' | 'accel' 
 
 /** What the craft does by itself, from its newest live Craft status packet. */
 export interface Autonomy {
-  control: 'OFF' | 'DETUMBLE' | 'SUN_POINTING' | 'WAIT_FOR_SUN' | 'UNKNOWN';
+  control: 'OFF' | 'DETUMBLE' | 'SUN_POINTING' | 'WAIT_FOR_SUN' | 'NADIR_POINTING' | 'DRIFT' | 'UNKNOWN';
   /** Why the operating mode last changed. */
   modeReason: 'START' | 'COMMAND' | 'LOW_BATTERY' | 'UNKNOWN';
   /** Angle between the pointing axis and the Sun as the craft's own sensors give it. */
   sunAngleDeg: number | null;
+  /** What the craft was told to point at; null for a craft without the pointing command. */
+  pointing: 'OFF' | 'SUN' | 'NADIR' | 'UNKNOWN' | null;
+  /** Angle between the camera side and the center of the Earth as the craft works it out. */
+  nadirAngleDeg: number | null;
 }
 
 /** Temperatures from the newest live Craft status packet, degC. */
@@ -370,7 +385,7 @@ export type ClientMessage =
   | { type: 'station_open' }
   | { type: 'station_mode'; mode: 'bench' | 'hackrf' | 'off' }
   | { type: 'select'; target: TargetId | null }
-  | { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS'; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean }
+  | { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean }
   | { type: 'resend'; commandId: number }
   | { type: 'proc'; action: RunAction; procedureId?: string; singleStep?: boolean; text?: string }
   | { type: 'new_token' }

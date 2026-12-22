@@ -239,6 +239,7 @@ export class ProcedureRunner {
         return { type: 'command', name: 'GET_IMAGE', imageId: v };
       }
       case 'SET_GPS': return { type: 'command', name: 'SET_GPS', gpsReceiver: c.gpsReceiver, gpsReal: c.gpsReal };
+      case 'SET_POINTING': return { type: 'command', name: 'SET_POINTING', pointing: c.pointing };
       default: return { type: 'command', name: c.name };
     }
   }

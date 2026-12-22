@@ -27,8 +27,9 @@ describe('craft status', () => {
     h.ingest('sim', {
       kind: 'craftStatus', seq: 0, utcMs: T0, playback: false, wheelRpm: [1200, -300, 0], dipoleAm2: [0.1, 0, -0.05],
       panelW: [2.5, 0, 0.75, 0, null, 1.25], source: 2, control: { mode: 2, modeReason: 1, sunAngleDeg: 0.5 },
-      thermal: { tempC: [40, -6, 30, 3, 11, 12, 21], heaterOn: true },
+      thermal: { tempC: [40, -6, 30, 3, 11, 12, 21], heaterOn: true }, pointing: { target: 2, nadirAngleDeg: 1.5 },
     }, T0);
+    expect(h.query('sim', ['NADIR_ANGLE'], T0 - 1, T0 + 1, 10)[0].v).toEqual([1.5]);
     expect(['TEMP_PX', 'TEMP_NZ', 'TEMP_INSIDE', 'BATT_HEATER'].map((id) => h.query('sim', [id], T0 - 1, T0 + 1, 10)[0].v[0])).toEqual([40, 12, 21, 1]);
     expect(h.query('sim', ['SUN_ANGLE'], T0 - 1, T0 + 1, 10)[0].v).toEqual([0.5]);
     const last = (id: string) => h.query('sim', [id], T0 - 1, T0 + 1, 10)[0].v;

@@ -37,4 +37,5 @@ describe('command timeline', () => {
     expect(rows[1].auto).toBe(true); expect(rows[0].chips).toHaveLength(2);
   });
   it('commandText has no trailing space without arguments', () => { expect(commandText({ name: 'PING', args: {} })).toBe('PING'); });
+  it('commandText names the pointing target', () => { expect([0, 1, 2, 7].map((pointing) => commandText({ name: 'SET_POINTING', args: { pointing } }))).toEqual(['SET_POINTING OFF', 'SET_POINTING SUN', 'SET_POINTING NADIR', 'SET_POINTING 7']); });
 });

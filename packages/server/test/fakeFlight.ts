@@ -119,7 +119,7 @@ export class FakeFlight {
     this.received.push(c);
     const stored = this.finals.get(c.commandId);
     if (stored) { this.tx({ ...stored, seq: this.seq.next(9), stage: stored.stage, reason: 5 }); return; }
-    const operator = c.opcode >= 1 && c.opcode <= 5;
+    const operator = (c.opcode >= 1 && c.opcode <= 5) || c.opcode === OPCODE.SET_POINTING;
     if (operator && this.linkMode === 1 && this.contact !== 1) { this.verify(c, 3, 4); return; }
     this.verify(c, 1, 0);
     switch (c.opcode) {
@@ -150,7 +150,7 @@ export class FakeFlight {
         this.verify(c, 2, 0, { type: 'getImage', imageId: c.imageId!, chunkCount: n });
         break;
       }
-      case OPCODE.SET_OVERRIDE: case OPCODE.CLEAR_OVERRIDE: case OPCODE.SET_FAULT: this.verify(c, 2, 0); break;
+      case OPCODE.SET_OVERRIDE: case OPCODE.CLEAR_OVERRIDE: case OPCODE.SET_FAULT: case OPCODE.SET_POINTING: this.verify(c, 2, 0); break;
       default: this.finals.delete(c.commandId); this.verify(c, 3, 1);
     }
   }

@@ -21,7 +21,7 @@ export const BOOL_FIELDS = ['connected', 'stale', 'canCommand'];
 export const NUM_FIELDS = ['imageCount', 'lastImageId', 'recorderDepth'];
 export const FIELD_NAMES = [...Object.keys(FIELD_ENUMS), ...BOOL_FIELDS, ...NUM_FIELDS];
 
-export const COMMAND_NAMES = ['PING', 'CAPTURE', 'LIST_IMAGES', 'SET_MODE', 'GET_IMAGE', 'SET_GPS'];
+export const COMMAND_NAMES = ['PING', 'CAPTURE', 'LIST_IMAGES', 'SET_MODE', 'GET_IMAGE', 'SET_GPS', 'SET_POINTING'];
 
 /** Builders. Each returns a step as data. */
 export const step = {
@@ -115,6 +115,7 @@ export function validateProcedures(list: Procedure[], ctx: ValidateContext, posi
           if (c.name === 'GET_IMAGE' && c.imageId === undefined) errors.push(`${sw}: GET_IMAGE needs imageId`);
           if (c.name === 'GET_IMAGE') validateArg(sw, 'imageId', c.imageId, ctx, errors);
           if (c.name === 'SET_GPS' && (typeof c.gpsReceiver !== 'boolean' || typeof c.gpsReal !== 'boolean')) errors.push(`${sw}: SET_GPS needs gpsReceiver and gpsReal`);
+          if (c.name === 'SET_POINTING' && ![0, 1, 2].includes(c.pointing as number)) errors.push(`${sw}: SET_POINTING needs pointing 0, 1 or 2`);
           if (s.timeoutS !== undefined && !(s.timeoutS > 0)) errors.push(`${sw}: timeoutS must be above 0`);
           break;
         }

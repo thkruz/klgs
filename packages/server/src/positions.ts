@@ -7,7 +7,7 @@ import type { ClientMessage, PositionId, PositionInfo, Role, BoardEntry, GoStatu
  */
 
 /** Command identity used by the authority table. SET_MODE is split by mode because the positions treat the modes differently. */
-export type AuthKey = 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'GET_IMAGE' | 'SET_GPS' | 'NOMINAL' | 'SAFE' | 'POWER_SAVE';
+export type AuthKey = 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING' | 'NOMINAL' | 'SAFE' | 'POWER_SAVE';
 
 export const POSITION_IDS: PositionId[] = ['FLIGHT', 'EPS', 'COMMS', 'PAYLOAD'];
 /** Positions that report GO / NO-GO to FLIGHT. */
@@ -36,7 +36,7 @@ export function authKey(m: ClientMessage): AuthKey | null {
 /** The authority key of a stored command record (name and arguments), for resend. */
 export function authKeyOfRecord(name: string, args: Record<string, number>): AuthKey | null {
   if (name === 'SET_MODE') return args.mode === 0 ? 'SAFE' : args.mode === 2 ? 'POWER_SAVE' : 'NOMINAL';
-  return (['PING', 'CAPTURE', 'LIST_IMAGES', 'GET_IMAGE', 'SET_GPS'] as string[]).includes(name) ? (name as AuthKey) : null;
+  return (['PING', 'CAPTURE', 'LIST_IMAGES', 'GET_IMAGE', 'SET_GPS', 'SET_POINTING'] as string[]).includes(name) ? (name as AuthKey) : null;
 }
 
 /** Why this console may not send the command, or null when it may. The instructor role keeps full authority at every position. */

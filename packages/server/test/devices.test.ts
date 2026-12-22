@@ -99,7 +99,9 @@ describe('KLSAT-2 block descriptions', () => {
 describe('onboard control', () => {
   it('is named from the packet codes, and absent when the craft sends none', () => {
     expect(autonomyOf(undefined)).toBeNull();
-    expect(autonomyOf({ mode: 3, modeReason: 2, sunAngleDeg: null })).toEqual({ control: 'WAIT_FOR_SUN', modeReason: 'LOW_BATTERY', sunAngleDeg: null });
-    expect(autonomyOf({ mode: 9, modeReason: 9, sunAngleDeg: 1 })).toEqual({ control: 'UNKNOWN', modeReason: 'UNKNOWN', sunAngleDeg: 1 });
+    expect(autonomyOf({ mode: 3, modeReason: 2, sunAngleDeg: null })).toEqual({ control: 'WAIT_FOR_SUN', modeReason: 'LOW_BATTERY', sunAngleDeg: null, pointing: null, nadirAngleDeg: null });
+    expect(autonomyOf({ mode: 4, modeReason: 1, sunAngleDeg: 120 }, { target: 2, nadirAngleDeg: 0.5 })).toEqual({ control: 'NADIR_POINTING', modeReason: 'COMMAND', sunAngleDeg: 120, pointing: 'NADIR', nadirAngleDeg: 0.5 });
+    expect(autonomyOf({ mode: 5, modeReason: 1, sunAngleDeg: 1 }, { target: 0, nadirAngleDeg: null })).toMatchObject({ control: 'DRIFT', pointing: 'OFF' });
+    expect(autonomyOf({ mode: 9, modeReason: 9, sunAngleDeg: 1 })).toEqual({ control: 'UNKNOWN', modeReason: 'UNKNOWN', sunAngleDeg: 1, pointing: null, nadirAngleDeg: null });
   });
 });

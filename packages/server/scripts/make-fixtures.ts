@@ -172,6 +172,14 @@ for (const [name, p] of [
   cmd('cmd-set-fault-off', { commandId: 12, opcode: OPCODE.SET_FAULT, fault: 2, active: false }, 11),
 ] as [string, Packet][]) out.push({ name, hex: toHex(encode(p)), decoded: decode(encode(p)) });
 
+// The pointing block of APID 11 and opcode 10 SET_POINTING (added without a version change). Appended last.
+for (const [name, p] of [
+  ['craft-pointing', craft(99, T0 + 27000, { control: { mode: 4, modeReason: 1, sunAngleDeg: 120.5 }, thermal: { tempC: [40.5, -6.25, 32, 3.5, 11, 12, 20.75], heaterOn: false }, pointing: { target: 2, nadirAngleDeg: 1.25 } } as Partial<Packet>)],
+  cmd('cmd-set-pointing-off', { commandId: 13, opcode: OPCODE.SET_POINTING, pointing: 0 }, 12),
+  cmd('cmd-set-pointing-sun', { commandId: 14, opcode: OPCODE.SET_POINTING, pointing: 1 }, 13),
+  cmd('cmd-set-pointing-nadir', { commandId: 15, opcode: OPCODE.SET_POINTING, pointing: 2 }, 14),
+] as [string, Packet][]) out.push({ name, hex: toHex(encode(p)), decoded: decode(encode(p)) });
+
 const file = fileURLToPath(new URL('../../../missions/klsat/protocol/fixtures.json', import.meta.url));
 writeFileSync(file, JSON.stringify(out, null, 1) + '\n');
 console.log(`wrote ${out.length} fixtures`);
