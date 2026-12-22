@@ -199,6 +199,16 @@ export class Lnb {
     return isPowered === wasPowered ? null : { code: 'lnb.power', isPowered };
   }
 
+  /** A reference pull-in was under way at the last update. Not in the memory: pass it back to `resume`. */
+  get isPullingIn(): boolean {
+    return this.lock.isAcquiring;
+  }
+
+  /** After a restore. */
+  resume(isPullingIn: boolean): void {
+    this.lock.resume(isPullingIn);
+  }
+
   /** Advances the LNB by one 1/60 s step. */
   update(input: LnbInput): void {
     const { state, memory } = this;

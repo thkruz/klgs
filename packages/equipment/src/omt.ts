@@ -103,6 +103,11 @@ export class Omt {
     return [];
   }
 
+  /** After a restore: what the last step was given, without processing it. */
+  resume(input: OmtInput): void {
+    this.input = input;
+  }
+
   update(input: OmtInput): void {
     this.input = input;
     const { state } = this;

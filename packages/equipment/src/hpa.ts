@@ -165,6 +165,11 @@ export class Hpa {
     return this.state.isAlcEnabled !== false;
   }
 
+  /** After a restore: what the last step was given, without processing it. */
+  resume(input: HpaInput): void {
+    this.input = input;
+  }
+
   update(input: HpaInput): void {
     this.input = input;
     // Power sequencing: no HPA without a powered BUC.

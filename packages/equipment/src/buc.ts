@@ -193,6 +193,19 @@ export class Buc {
     return this.referenceLock.isAcquiring && !this.state.isExtRefLocked && this.state.isPowered && this.isReferencePresent;
   }
 
+  /** A reference pull-in was under way at the last update. Not in the memory: pass it back to `resume`. */
+  get isPullingIn(): boolean {
+    return this.referenceLock.isAcquiring;
+  }
+
+  /** After a restore: what the last step was given, without processing it. */
+  resume(input: BucInput, isPullingIn: boolean): void {
+    this.inputs =
+      input.cableLossDb === 0 ? input.carriers : input.carriers.map((c) => ({ ...c, power: (c.power - input.cableLossDb) as dBm }));
+    this.isReferencePresent = input.reference.isPresent;
+    this.referenceLock.resume(isPullingIn);
+  }
+
   update(input: BucInput): void {
     const { state } = this;
     this.inputs =

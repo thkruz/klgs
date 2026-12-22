@@ -57,6 +57,11 @@ export class ReferenceLock {
     return isLocked;
   }
 
+  /** After a restore: sets whether a pull-in was under way, without advancing. */
+  resume(isAcquiring: boolean): void {
+    this.isWaiting = isAcquiring;
+  }
+
   /** A pull-in is under way, as of the last update. */
   get isAcquiring(): boolean {
     return this.isWaiting && this.lockDueMs !== null;

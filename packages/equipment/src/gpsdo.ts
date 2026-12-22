@@ -215,6 +215,20 @@ export class Gpsdo {
     };
   }
 
+  /**
+   * Runs the timers that are due, so that a chain can read the reference for this step before the unit's own
+   * `update`, which it places later in signal order.
+   */
+  beginStep(input: GpsdoInput): void {
+    this.disturbance = input.disturbance;
+    this.runDueTimers();
+  }
+
+  /** After a restore: what the last step was given, without advancing anything. */
+  resume(input: GpsdoInput): void {
+    this.disturbance = input.disturbance;
+  }
+
   /** One call is one 1/60 s step: the oven temperature moves by a fixed fraction per call. */
   update(input: GpsdoInput): void {
     this.disturbance = input.disturbance;

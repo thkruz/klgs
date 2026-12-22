@@ -99,6 +99,12 @@ export class Agc {
     return this.memory.isNoiseOnly;
   }
 
+  /** After a restore: the input flags of the last step, which readings taken before the next one use. */
+  resume(flags: Pick<AgcInput, 'isInputPowered' | 'isRepositioning'>): void {
+    this.isInputPowered = flags.isInputPowered;
+    this.isRepositioning = flags.isRepositioning;
+  }
+
   /** Advances the loop by one step. Call it once per step, after the stage before it. */
   update(input: AgcInput): void {
     const { state, memory } = this;
