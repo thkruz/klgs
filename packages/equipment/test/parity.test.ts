@@ -24,10 +24,36 @@ function expectSame(actual: unknown, expected: unknown, path: string): void {
   }
 }
 
+/**
+ * GPSDO samples 33 to 39 follow the last power on with the GNSS switch up. The original never looked for satellites
+ * again; fixed here, so the unit finds them and locks. Asserts the corrected values, then puts back the recorded
+ * ones for the fields that follow from them.
+ */
+function checkReacquisition(actual: any[]): (recorded: any[]) => void {
+  return (recorded) => {
+    // [satellites, lock duration s]
+    const corrected = [[9, 0], [9, 5], [9, 10], [8, 910], [8, 940], [8, 970], [8, 1000]];
+    corrected.forEach(([satellites, lockDuration], n) => {
+      const [now, was] = [actual[33 + n], recorded[33 + n]];
+      expect(now.state).toMatchObject({ gnssSignalPresent: true, isLocked: true, satelliteCount: satellites, utcAccuracy: 30, lockDuration });
+      expect(now.state.frequencyAccuracy).toBeCloseTo(0.12005960838869, 9);
+      expect(now.y * 1e11).toBeCloseTo(0.12005960838869, 9);
+      expect(now.alarms).toBe(0);
+      // Operating hours count only while locked: 5 s per stability tick.
+      expect(now.state.operatingHours - was.state.operatingHours).toBeCloseTo(lockDuration / 3600, 9);
+      for (const key of ['gnssSignalPresent', 'isLocked', 'satelliteCount', 'utcAccuracy', 'lockDuration', 'frequencyAccuracy', 'operatingHours']) now.state[key] = was.state[key];
+      now.y = was.y;
+      now.alarms = was.alarms;
+    });
+  };
+}
+
 describe.each(modules)('%s parity', (name, script, driver) => {
   it('matches the recorded run', () => {
     const { samples } = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
     // Through JSON, as the fixture was.
-    expectSame(JSON.parse(JSON.stringify(script(driver()))), samples, name);
+    const actual = JSON.parse(JSON.stringify(script(driver())));
+    if (name === 'gpsdo') checkReacquisition(actual)(samples);
+    expectSame(actual, samples, name);
   });
 });

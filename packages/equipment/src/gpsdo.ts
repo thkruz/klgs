@@ -240,11 +240,14 @@ export class Gpsdo {
 
   setPower(isPowered: boolean): void {
     const { state, memory } = this;
+    const wasPowered = state.isPowered;
     state.isPowered = isPowered;
     if (isPowered) {
       this.resetToWarmup();
       this.startWarmupTick();
       this.startStabilityTick();
+      // A receiver that comes up with its switch on starts looking.
+      if (!wasPowered && state.isGnssSwitchUp) this.startGnssAcquisition();
       return;
     }
     state.isLocked = false;
@@ -257,15 +260,20 @@ export class Gpsdo {
     memory.warmupTick = null;
     memory.stabilityTick = null;
     memory.holdoverTick = null;
+    // A receiver without power finds nothing later.
+    memory.gnssAcquisitions = [];
   }
 
   setGnssSwitch(isUp: boolean): void {
     const { state, memory } = this;
     state.isGnssSwitchUp = isUp;
     state.gnssSignalPresent = false;
+    if (!isUp) {
+      memory.gnssAcquisitions = [];
+      state.isGnssAcquiringLock = false;
+    }
     if (isUp && state.isPowered) {
-      state.isGnssAcquiringLock = true;
-      memory.gnssAcquisitions.push(this.newTimer(GNSS_ACQUIRE_MS));
+      this.startGnssAcquisition();
     } else if (state.isLocked) {
       state.isGnssAcquiringLock = false;
       state.isInHoldover = true;
@@ -334,6 +342,11 @@ export class Gpsdo {
     if (state.temperature > 75 || state.temperature < 65) found.push({ code: 'gpsdo.oven-temperature', temperatureC: state.temperature });
     if (!state.selfTestPassed) found.push({ code: 'gpsdo.self-test-failed' });
     return found;
+  }
+
+  private startGnssAcquisition(): void {
+    this.state.isGnssAcquiringLock = true;
+    this.memory.gnssAcquisitions.push(this.newTimer(GNSS_ACQUIRE_MS));
   }
 
   private newTimer(delayMs: number): PendingTimer {

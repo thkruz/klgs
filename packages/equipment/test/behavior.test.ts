@@ -22,6 +22,29 @@ function gpsdo(state: Partial<GpsdoState> = {}) {
 }
 
 describe('Gpsdo', () => {
+  it('cancels a pending GNSS acquisition on power off or switch off', () => {
+    for (const off of [(u: Gpsdo) => u.setPower(false), (u: Gpsdo) => u.setGnssSwitch(false)]) {
+      const { unit, run } = gpsdo();
+      unit.setGnssSwitch(true);
+      run(1);
+      off(unit);
+      expect(unit.state.isGnssAcquiringLock).toBe(false);
+      run(10);
+      expect(unit.state.gnssSignalPresent).toBe(false);
+      expect(unit.state.satelliteCount).toBe(0);
+    }
+  });
+
+  it('starts a new GNSS acquisition on power on with the switch up', () => {
+    const { unit, run } = gpsdo();
+    unit.setPower(false);
+    unit.setPower(true);
+    expect(unit.state.isGnssAcquiringLock).toBe(true);
+    run(6);
+    expect(unit.state.gnssSignalPresent).toBe(true);
+    expect(unit.state.satelliteCount).toBeGreaterThan(0);
+  });
+
   it('warms up from cold, then locks', () => {
     const { unit, run } = gpsdo({ isLocked: false, warmupTimeRemaining: 3, temperature: 40 });
     run(2);
