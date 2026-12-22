@@ -70,6 +70,13 @@ describe('link mode and contact', () => {
     tm.receive(beacon(), h.t); h.t += 60_000; expect(tm.linkMode()).toBe('MISSION');
     tm.receive(beacon({ open: true }), h.t); h.configured = 'MISSION'; expect(tm.linkMode()).toBe('ENGINEERING');
   });
+  it('has no contact on a new connection until the spacecraft reports its state there', () => {
+    const { h, tm, beacon, probe } = rig(); tm.receive(beacon(), h.t); expect(tm.contact().yes).toBe(true);
+    tm.connected(); expect(tm.contact()).toEqual({ text: 'NO SIGNAL', fresh: false, yes: false }); expect(tm.last('beacon')).not.toBeNull();
+    tm.receive(probe(), h.t); tm.receive(beacon({ playback: true }), h.t); expect(tm.contact().yes).toBe(false);
+    expect(new TargetTelemetry(set, { now: () => h.t, staleAfterMs: () => 3000, configuredLinkMode: () => 'MISSION', event: () => {} }, tm.snapshot()).contact().yes).toBe(false);
+    tm.receive(beacon(), h.t); expect(tm.contact()).toEqual({ text: 'SEEN', fresh: true, yes: true });
+  });
   it('has contact while the last state says so and is not too old', () => {
     const { h, tm, beacon, probe } = rig(); const none = { text: 'NO SIGNAL', fresh: false, yes: false };
     expect(tm.contact()).toEqual(none);
