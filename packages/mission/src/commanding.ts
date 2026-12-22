@@ -161,7 +161,7 @@ export class Commanding<C extends CommandHeader> {
         commandId: v.commandId, name: '(not issued by this ground)', opcode: 0, args: {}, channel: 'operator', target: this.target, issuedAtMs: now, stage: 'sent', reason: null,
         duplicate: false, sends: 0, payloadText: null, updatedAtMs: now, sentBy: 'operator', sentAt: 'FLIGHT', stages: [{ stage: 'sent', t: now }],
       };
-      this.log.push(rec);
+      this.append(rec);
     }
     rec.stage = v.stage; rec.reason = v.reason; rec.updatedAtMs = now;
     rec.stages.push({ stage: v.stage, t: now, reason: v.reason });

@@ -79,6 +79,11 @@ describe('log size', () => {
     for (let i = 0; i <= COMMAND_LOG_SIZE; i++) c.issue('operator', PING);
     expect(c.snapshot().sent.map((s) => s.commandId)).toEqual(c.records.map((r) => r.commandId));
   });
+  it('holds for the records of commands from elsewhere too', () => {
+    const { c } = rig();
+    for (let i = 0; i <= COMMAND_LOG_SIZE; i++) c.verify(report(1000 + i, 'completed'));
+    expect(c.records).toHaveLength(COMMAND_LOG_SIZE); expect(c.records[0].commandId).toBe(1001);
+  });
 });
 
 describe('refusing a command', () => {
