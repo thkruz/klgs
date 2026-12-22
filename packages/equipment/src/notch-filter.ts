@@ -115,6 +115,8 @@ export class NotchFilter {
   conditions(): NotchFilterCondition[] {
     const { notches } = this.state;
     const found: NotchFilterCondition[] = [];
+    // Unpowered notches cut nothing, so there is nothing to clash.
+    if (!this.state.isPowered) return found;
     for (let i = 0; i < notches.length; i++) {
       for (let j = i + 1; j < notches.length; j++) {
         const a = notches[i];

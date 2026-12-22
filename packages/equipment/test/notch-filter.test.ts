@@ -64,6 +64,16 @@ describe('NotchFilter', () => {
     expect(notch.conditions().map((c) => [c.first, c.second])).toEqual([[1, 2], [1, 3], [2, 3]]);
   });
 
+  it('reports no overlap while unpowered', () => {
+    const notch = new NotchFilter(context());
+    enable(notch, 0);
+    enable(notch, 1);
+    notch.setNotch(0, { centerFrequency: 1500 as MHz });
+    expect(notch.conditions()).toHaveLength(1);
+    notch.setPower(false);
+    expect(notch.conditions()).toEqual([]);
+  });
+
   it('matches the recorded run of the original module', () => {
     const notch = new NotchFilter(context(fixture.seed));
     const samples = (fixture.phases as any[]).map((phase, n) => {
@@ -74,7 +84,13 @@ describe('NotchFilter', () => {
       const alarms = notch.conditions().map((c) => `Notch ${c.first} and ${c.second} overlap`);
       return { step: n + 1, state: notch.snapshot().state, alarms, out: notch.outputs.map(summary) };
     });
-    expect(roundTrip(samples)).toEqual(fixture.samples);
+    // Sample 5 alarms: the original reported overlaps while unpowered; fixed here.
+    const [before, unpowered, after] = [samples.slice(0, 4), samples[4], samples.slice(5)];
+    expect(unpowered.state.isPowered).toBe(false);
+    expect(unpowered.alarms).toEqual([]);
+    expect(roundTrip(before)).toEqual(fixture.samples.slice(0, 4));
+    expect(roundTrip({ ...unpowered, alarms: undefined })).toEqual(roundTrip({ ...fixture.samples[4], alarms: undefined }));
+    expect(roundTrip(after)).toEqual(fixture.samples.slice(5));
   });
 
   it('gives the same output from a save taken with notches set', () => {
