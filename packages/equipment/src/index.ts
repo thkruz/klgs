@@ -3,6 +3,7 @@ export * from './amplifier-models';
 export * from './buc';
 export * from './clock';
 export * from './context';
+export * from './coupler';
 export * from './filter-response';
 export * from './gpsdo';
 export * from './hpa';
