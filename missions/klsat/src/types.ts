@@ -1,6 +1,6 @@
 export const APID = { HOUSEKEEPING: 1, SENSORS: 2, ATTITUDE: 3, COMMAND: 5, IMAGE_CHUNK: 8, VERIFICATION: 9, GPS: 10, CRAFT_STATUS: 11 } as const;
 export const OPCODE = {
-  PING: 1, SET_MODE: 2, CAPTURE: 3, LIST_IMAGES: 4, GET_IMAGE: 5, SET_OVERRIDE: 6, CLEAR_OVERRIDE: 7, SET_GPS: 8,
+  PING: 1, SET_MODE: 2, CAPTURE: 3, LIST_IMAGES: 4, GET_IMAGE: 5, SET_OVERRIDE: 6, CLEAR_OVERRIDE: 7, SET_GPS: 8, SET_FAULT: 9,
 } as const;
 export type OpcodeName = keyof typeof OPCODE;
 export const OPCODE_NAMES: Record<number, OpcodeName> = Object.fromEntries(
@@ -108,6 +108,8 @@ export interface CraftStatus extends TmBase {
   source: number;
   /** Onboard control; absent in packets from before it. Codes: enums controlMode and modeReason in the dictionary. */
   control?: { mode: number; modeReason: number; sunAngleDeg: number | null };
+  /** Temperatures of the six faces and the inside, degC. Comes only after a control block. */
+  thermal?: { tempC: (number | null)[]; heaterOn: boolean };
 }
 export interface ImageChunk extends TmBase {
   kind: 'imageChunk';
@@ -149,6 +151,9 @@ export interface Command extends Base {
   gpsReal?: boolean;
   /** GET_IMAGE */
   imageId?: number;
+  /** SET_FAULT: a number of the dictionary enum fault, and whether it is switched on */
+  fault?: number;
+  active?: boolean;
   /** SET_OVERRIDE, CLEAR_OVERRIDE */
   channel?: number;
   value?: number;

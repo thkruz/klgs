@@ -19,6 +19,7 @@ const SENS_BODY = 12 * 4 + 1 + 4;
 const SENS_SOURCES = 6;
 const CRAFT_BODY = 12 * 4 + 1;
 const CRAFT_CONTROL = 1 + 1 + 4;
+const CRAFT_THERMAL = 7 * 4 + 1;
 const ATT_BODY = 16 + 1 + 1 + 4;
 const GPS_BODY = 4 * 4 + 4 + 6 * 4;
 /** Trailing network position block of APID 10: u8 state, five f32. */
@@ -152,6 +153,11 @@ export function encode(p: Packet): Uint8Array {
       for (const v of [...p.wheelRpm, ...p.dipoleAm2, ...p.panelW]) body.f32(f(v));
       body.u8(p.source);
       if (p.control) { body.u8(p.control.mode); body.u8(p.control.modeReason); body.f32(f(p.control.sunAngleDeg)); }
+      if (p.thermal) {
+        if (!p.control || p.thermal.tempC.length !== 7) throw new Error('a thermal block needs a control block and 7 temperatures');
+        for (const v of p.thermal.tempC) body.f32(f(v));
+        body.u8(p.thermal.heaterOn ? 1 : 0);
+      }
       break;
     }
     case 'gps': {
@@ -199,6 +205,7 @@ export function encode(p: Packet): Uint8Array {
         case OPCODE.SET_OVERRIDE: body.u8(p.channel ?? 0); body.f32(p.value ?? 0); body.u16(p.durationS ?? 0); break;
         case OPCODE.CLEAR_OVERRIDE: body.u8(p.channel ?? 0); break;
         case OPCODE.SET_GPS: body.u8(p.gpsReceiver ? 1 : 0); body.u8(p.gpsReal ? 1 : 0); break;
+        case OPCODE.SET_FAULT: body.u8(p.fault ?? 0); body.u8(p.active ? 1 : 0); break;
         default: break;
       }
       break;
@@ -273,6 +280,7 @@ export function decode(bytes: Uint8Array): Packet {
         panelW: Array.from({ length: 6 }, () => n(r.f32())), source: r.u8(),
       };
       if (r.remaining >= CRAFT_CONTROL) c.control = { mode: r.u8(), modeReason: r.u8(), sunAngleDeg: n(r.f32()) };
+      if (r.remaining >= CRAFT_THERMAL) c.thermal = { tempC: Array.from({ length: 7 }, () => n(r.f32())), heaterOn: r.u8() !== 0 };
       return c;
     }
     case APID.GPS: {
@@ -328,6 +336,7 @@ function decodeCommand(r: Reader, seq: number): Command {
     case OPCODE.SET_OVERRIDE: c.channel = r.u8(); c.value = r.f32(); c.durationS = r.u16(); break;
     case OPCODE.CLEAR_OVERRIDE: c.channel = r.u8(); break;
     case OPCODE.SET_GPS: c.gpsReceiver = r.u8() === 1; c.gpsReal = r.u8() === 1; break;
+    case OPCODE.SET_FAULT: c.fault = r.u8(); c.active = r.u8() === 1; break;
     default: break; // unknown opcode: the flight answers with reason 1
   }
   return c;

@@ -276,6 +276,19 @@ describe('mission flow with a scripted sim target', () => {
     i.send({ type: 'clear_override', channel: 0 });
     await waitFor(async () => (await state('instructor')).instructor!.channels[0].override === null, 'override cleared');
   });
+  it('lets only the instructor break the hardware, and shows the operator nothing of it', async () => {
+    const o = op(); await o.opened;
+    const notice = new Promise<any>((ok) => o.ws.on('message', (d) => { const m = JSON.parse(d.toString()); if (m.type === 'notice') ok(m); }));
+    o.send({ type: 'fault', fault: 2, active: true });
+    expect((await notice).text).toMatch(/instructor only/);
+    const i = consoleWs('instructor'); await i.opened;
+    i.send({ type: 'fault', fault: 2, active: true }); i.send({ type: 'fault', fault: 99, active: true });
+    await waitFor(async () => (await state('instructor')).instructor!.faults.includes(2), 'fault confirmed');
+    expect((await state('instructor')).instructor!.faults).toEqual([2]);
+    expect(JSON.stringify(await state())).not.toContain('SET_FAULT');
+    i.send({ type: 'fault', fault: 2, active: false });
+    await waitFor(async () => (await state('instructor')).instructor!.faults.length === 0, 'fault repaired');
+  });
   it('shows the GPS block, withholds real coordinates until the instructor switches them on, and refuses the operator', async () => {
     const o = op(); await o.opened;
     sim.sendGps();

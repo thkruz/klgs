@@ -195,7 +195,15 @@ export interface Autonomy {
   sunAngleDeg: number | null;
 }
 
+/** Temperatures from the newest live Craft status packet, degC. */
+export interface CraftThermal {
+  /** +X, -X, +Y, -Y, +Z, -Z. */
+  faces: (number | null)[]; inside: number | null; heaterOn: boolean;
+}
+
 export interface View {
+  /** Null while the craft sends no thermal block (KLSAT-1 never does). */
+  thermal: CraftThermal | null;
   /** Null while the craft sends no control block (KLSAT-1 never does). */
   autonomy: Autonomy | null;
   /** Per-sensor sources from the newest live Sensors packet; null while the craft sends none (KLSAT-1 never does). */
@@ -240,7 +248,7 @@ export interface View {
   parts: Record<string, Record<string, string>>;
   attitude: { q: [number, number, number, number]; stale: boolean; ageMs: number } | null;
   commands: CommandRecord[];
-  /** Command timeline, newest first, all commands of this target (operator and instructor), identical for every console. */
+  /** Command timeline, newest first, all commands of this target (operator and instructor), identical for every console. SET_FAULT is left out: the operator has to find a fault from its effects. */
   timeline: TimelineRow[];
   images: ImageInfo[];
   /** Last LIST_IMAGES result merged with the verified cache, newest first. Survives restarts. */
@@ -273,6 +281,8 @@ export interface InstructorView {
   commands: CommandRecord[];
   packets: { t: number; dir: 'rx' | 'tx'; target: TargetId; hex: string; summary: string }[];
   events: { t: number; kind: string; target?: TargetId; detail?: unknown }[];
+  /** Simulated failures this ground switched on and the craft confirmed, by dictionary number. */
+  faults: number[];
   schedule: ScheduleInfo;
   lastExport: string | null;
   capabilities: unknown;
@@ -328,6 +338,8 @@ export type ClientMessage =
   | { type: 'poll' }
   | { type: 'override'; channel: number; value: number; durationS: number }
   | { type: 'clear_override'; channel: number }
+  /** Break or repair a part of a craft that models its hardware; fault is a number of the dictionary enum. */
+  | { type: 'fault'; fault: number; active: boolean }
   | { type: 'link_mode'; mode: 'MISSION' | 'ENGINEERING' }
   | { type: 'schedule_generate'; options?: { rate?: number; fromIso?: string; linkMode?: 'MISSION' | 'ENGINEERING'; fixture?: 'timer'; latDeg?: number; lonDeg?: number; altM?: number; maskDeg?: number } }
   | { type: 'schedule_load_bundled' }

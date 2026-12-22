@@ -146,7 +146,7 @@ export class FakeFlight {
         this.verify(c, 2, 0, { type: 'getImage', imageId: c.imageId!, chunkCount: n });
         break;
       }
-      case OPCODE.SET_OVERRIDE: case OPCODE.CLEAR_OVERRIDE: this.verify(c, 2, 0); break;
+      case OPCODE.SET_OVERRIDE: case OPCODE.CLEAR_OVERRIDE: case OPCODE.SET_FAULT: this.verify(c, 2, 0); break;
       default: this.finals.delete(c.commandId); this.verify(c, 3, 1);
     }
   }
