@@ -301,7 +301,9 @@ describe('mission flow with a scripted sim target', () => {
   });
   it('sends the Systems rows, limit state, trend and event log in the view', async () => {
     sim.netPos = true; sim.gpsReal = false; sim.gpsNoFix = false; sim.sendGps();
-    const s = await waitFor(async () => { const x = await state(); return x.view!.sys.rows.WIFI_ACC?.v === 25 ? x : false; }, 'Wi-Fi accuracy row');
+    // Keep contact fresh: rows do not take values from a stale frame, and frames go stale after 400 ms here.
+    const beacons = setInterval(() => sim.beacon(), 50);
+    const s = await waitFor(async () => { const x = await state(); return x.view!.sys.rows.WIFI_ACC?.v === 25 ? x : false; }, 'Wi-Fi accuracy row').finally(() => clearInterval(beacons));
     const sys = s.view!.sys;
     expect(sys.rows.WIFI_ACC.state).toBe('nominal');
     expect(sys.rows.WIFI_ACC.lim).toMatchObject({ yellowHigh: 150, redHigh: 500 });
