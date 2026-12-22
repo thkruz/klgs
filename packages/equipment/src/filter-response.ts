@@ -1,0 +1,105 @@
+/**
+ * Filter responses applied to carriers by overlap integral.
+ *
+ * A carrier's spectrum is a raised cosine (roll-off 0.2, the same shape a
+ * symbol rate assumes) of occupied bandwidth B. The power a filter passes is
+ * ∫ S(f)·|H(f)|² df / ∫ S(f) df, so a notch that removes an 8 MHz slice of a
+ * 36 MHz carrier costs the energy in that slice (about 1 dB), not depth × overlap.
+ *
+ * The bandpass is rftk's Butterworth band-pass of order n (`butterworthBandpassPowerRatio`, the exact low-pass to
+ * band-pass transform: centre f₀ is the geometric centre of the two -3 dB edges, W their separation).
+ *
+ * The notch is `notch-response.ts`: |H|² = 1 - (1 - 10^(-D/10)) · B(f), the complement of a linear-frequency
+ * Butterworth band of order n. rftk has no model with the same depth-D, order-n parameters. The raised-cosine
+ * overlap integral (96-point midpoint rule over the carrier, a numerical signal-model choice) and the
+ * zero-bandwidth guards are here.
+ */
+import { butterworthBandpassPowerRatio, powerRatioToDb, prepareButterworthBandpass } from 'rftk';
+import { notchPowerRatio, prepareNotch } from './notch-response';
+
+/** Carrier spectral roll-off (DVB-S2 0.2; the analyzer and the modem must use the same) */
+export const CARRIER_ROLL_OFF = 0.2;
+/** Points across a carrier for the overlap integral */
+const INTEGRATION_POINTS = 96;
+
+/** Butterworth bandpass power response at frequency f. */
+export function butterworthBandpassPower(f: number, centreHz: number, bandwidthHz: number, order: number): number {
+  if (!(bandwidthHz > 0)) {
+    return 0;
+  }
+
+  return butterworthBandpassPowerRatio({ frequencyHz: f, centreHz, bandwidthHz, order });
+}
+
+/** Raised-cosine power spectral density (unnormalised) of a carrier of occupied bandwidth B at offset d from its centre. */
+export function raisedCosinePsd(d: number, occupiedBandwidthHz: number, rollOff = CARRIER_ROLL_OFF): number {
+  const rs = occupiedBandwidthHz / (1 + rollOff);
+  const ad = Math.abs(d);
+  const inner = ((1 - rollOff) * rs) / 2;
+  const outer = ((1 + rollOff) * rs) / 2;
+  if (ad <= inner) {
+    return 1;
+  }
+  if (ad >= outer || rollOff === 0) {
+    return 0;
+  }
+
+  return 0.5 * (1 + Math.cos((Math.PI / (rollOff * rs)) * (ad - inner)));
+}
+
+/**
+ * Fraction of a carrier's power that passes a power response `h(f)`. A
+ * carrier with no bandwidth (CW) is evaluated at its centre.
+ */
+export function carrierTransmission(centreHz: number, occupiedBandwidthHz: number, h: (f: number) => number): number {
+  if (!(occupiedBandwidthHz > 0)) {
+    return h(centreHz);
+  }
+  const half = occupiedBandwidthHz / 2;
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < INTEGRATION_POINTS; i++) {
+    const d = -half + ((i + 0.5) / INTEGRATION_POINTS) * occupiedBandwidthHz;
+    const s = raisedCosinePsd(d, occupiedBandwidthHz);
+    num += s * h(centreHz + d);
+    den += s;
+  }
+
+  return den > 0 ? num / den : 0;
+}
+
+/**
+ * Butterworth bandpass power response as a function of f for one filter, validated once (rftk
+ * `prepareButterworthBandpass`): for the overlap integral and the demodulator response, which sample it thousands
+ * of times. Same values as `butterworthBandpassPower`.
+ */
+export function bandpassPowerResponse(centreHz: number, bandwidthHz: number, order: number): (f: number) => number {
+  if (!(bandwidthHz > 0)) {
+    return () => 0;
+  }
+
+  return prepareButterworthBandpass({ centreHz, bandwidthHz, order });
+}
+
+/** Notch power response as a function of f for one notch, validated once (rftk `prepareNotch`). Same values as `notchPower`. */
+export function notchPowerResponse(centreHz: number, bandwidthHz: number, depthDb: number, order: number): (f: number) => number {
+  if (!(bandwidthHz > 0)) {
+    return () => 1;
+  }
+
+  return prepareNotch({ centreHz, bandwidthHz, order, depthDb: Math.max(0, depthDb) });
+}
+
+/** Notch power response at f: depth D dB across a Butterworth band of the given order. */
+export function notchPower(f: number, centreHz: number, bandwidthHz: number, depthDb: number, order: number): number {
+  if (!(bandwidthHz > 0)) {
+    return 1;
+  }
+
+  return notchPowerRatio({ frequencyHz: f, centreHz, bandwidthHz, order, depthDb: Math.max(0, depthDb) });
+}
+
+/** Loss in dB for a transmission fraction (0 → +Infinity). */
+export function transmissionLossDb(t: number): number {
+  return t > 0 ? -powerRatioToDb(t) : Number.POSITIVE_INFINITY;
+}

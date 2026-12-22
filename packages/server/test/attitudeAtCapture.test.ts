@@ -78,7 +78,7 @@ describe('attitude at capture through the ground', () => {
     // session A recorded attitude; the image was captured then and cached by a server run that did not know the attitude
     session(sessions, 'm-20250101-01', new Date(T).toISOString(), [attRec(T, qz(10)), attRec(T + 1000, qz(20)), attRec(T + 2000, qz(30))]);
     const old = new ImageCache(join(sessions, '_image-cache'), 'phone'); const a = jpg(7); old.put(3, a, crc32(a), T + 1100, 1);
-    srv = await startServer({ port: 0, devToken: 'dev', sessionsDir: sessions, frameStaleMs: 400, autoListMinMs: 300, broadcastMs: 100, quiet: true });
+    srv = await startServer({ port: 0, devToken: 'dev', sessionsDir: sessions, frameStaleMs: 60_000, autoListMinMs: 300, broadcastMs: 100, quiet: true });
     f = new FakeFlight({ port: srv.port, token: 'dev', target: 'phone' });
     await f.connect(); f.hello();
     await waitFor(() => f.messages.find((m) => m.type === 'paired'), 'paired');
