@@ -2,9 +2,19 @@
 
 **Status: Experimental. Not verified.**
 
-Contracts for a composable RF environment: receiver sources, calibration and level reference, sample continuity, content assets, virtual transmitters, propagation, frequency reservations, composition rules and session records, with the rules that validate and resolve them.
+Path losses for a ground station, and contracts for a composable RF environment: receiver sources, calibration and level reference, sample continuity, content assets, virtual transmitters, propagation, frequency reservations, composition rules and session records, with the rules that validate and resolve them.
 
 - The types and rules may change without notice.
-- It holds no signal processing. The rules are bookkeeping: reservation geometry, lookups and verdicts.
+- It holds no signal processing. The scene rules are bookkeeping: reservation geometry, lookups and verdicts.
 - Nothing in it is an accuracy claim.
 - Saved environments keep the schema name `rftk-rf-environment/1`. The code came from rftk's `packages/rf-env`, and renaming the schema would break existing files.
+
+## Path losses
+
+`path.ts` and `PathEnvironment` compute what a path costs: free space and rain from `rftk`, plus extra loss the host names. They import only types from `@klgs/equipment`.
+
+- The host brings the gas loss (`gasLossDb`) and the share of the slant path that rain fills (`rainPathFactor`). This package ships no dataset and no rain cell model.
+- Sources give EIRP toward the site and the emitted frequency. `arrivals` are what an isotropic antenna at the site receives, ready for `Antenna` once the host adds `offAxisDeg`.
+- `noiseInput` and `uplink` use the same path losses. The uplink is charged rain on the path to its target.
+- A carrier with no polarization is charged rain at a tilt of 45 degrees.
+- There is no fading.

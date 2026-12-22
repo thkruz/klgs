@@ -1,6 +1,6 @@
 # @klgs/equipment
 
-Headless simulated ground station equipment. It imports `rftk` for RF math and no other package except `@klgs/rf-environment`.
+Headless simulated ground station equipment. It imports `rftk` for RF math and no other package.
 
 ## How a module is built
 
