@@ -1,5 +1,5 @@
 /**
- * Local-oscillator frequency error and phase noise (Phase 19.6).
+ * Local-oscillator frequency error and phase noise.
  *
  * The reference chain: the GPSDO's 10 MHz has a fractional frequency error y
  * (locked: parts in 10¹², holdover: grows with oscillator ageing, spoofed:
@@ -7,7 +7,7 @@
  * that reference puts the same fractional error on its LO: Δf = y · f_LO. A
  * converter that is not locked (no reference, or its PLL has a fault) runs on
  * its own internal oscillator, whose error is a slow random walk in ppm per
- * square-root hour, seeded and advanced on SimClock run time.
+ * square-root hour, seeded and advanced on simulation run time.
  *
  * Phase noise is a single-sideband plateau L₀ (dBc/Hz) out to a 10 kHz corner,
  * falling 20 dB/decade beyond it. The demodulator's carrier-recovery loop
@@ -19,8 +19,7 @@
  * (`phaseNoiseResidualJitterRad2`, `phaseNoiseSnrLimitDb`, `combinePhaseNoiseDbcHz`,
  * `loFrequencyErrorHz`). The class plateaus, the 10 kHz corner, the loop
  * bandwidth (Rs × 10⁻⁴, 100 Hz floor), the f₂ = max(f₁, Rs/2) clamp, the
- * zero returns for an absent plateau and the seeded free-run drift stay here
- * (DEV-RF-08).
+ * zero returns for an absent plateau and the seeded free-run drift stay here.
  */
 
 import type { RandomStream } from './context';
@@ -33,7 +32,7 @@ export const CARRIER_LOOP_FRACTION = 1e-4;
 /** Narrowest carrier-recovery loop, Hz */
 export const MIN_CARRIER_LOOP_HZ = 100;
 
-/** LO phase-noise plateaus, dBc/Hz (class values, DEV-RF-02/-03) */
+/** LO phase-noise plateaus, dBc/Hz (class values) */
 export const LO_PHASE_NOISE_DBC_HZ = {
   /** Synthesiser locked to a disciplined 10 MHz reference */
   locked: -95,
@@ -57,7 +56,7 @@ export function residualPhaseJitterRad2(plateauDbcHz: number, symbolRateHz: numb
 
 /** SNR ceiling (dB) a phase-noise plateau puts on a carrier of this symbol rate. */
 export function phaseNoiseSnrLimitDb(plateauDbcHz: number, symbolRateHz: number): number {
-  // No plateau or no symbol rate leaves no jitter, so no ceiling (the old code returned 0 jitter here too)
+  // No plateau or no symbol rate leaves no jitter, so no ceiling
   if (!Number.isFinite(plateauDbcHz) || !(symbolRateHz > 0)) {
     return Number.POSITIVE_INFINITY;
   }
@@ -88,6 +87,11 @@ export function loErrorHz(loHz: number, fractionalError: number): number {
   return loHz > 0 ? loFrequencyErrorHz({ loHz, fractionalError }) : 0;
 }
 
+export interface FreeRunDriftMemory {
+  isRunning: boolean;
+  ppm: number;
+}
+
 /**
  * A free-running oscillator's fractional frequency error, ppm: a seeded
  * random walk (σ ppm per √hour) that starts at a seeded offset when the
@@ -112,6 +116,15 @@ export class FreeRunDrift {
 
   get isRunning(): boolean {
     return this.running_;
+  }
+
+  snapshot(): FreeRunDriftMemory {
+    return { isRunning: this.running_, ppm: this.ppm_ };
+  }
+
+  restore(saved: FreeRunDriftMemory): void {
+    this.running_ = saved.isRunning;
+    this.ppm_ = saved.ppm;
   }
 
   /** The oscillator lost its discipline: draw the starting offset. */

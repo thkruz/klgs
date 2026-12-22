@@ -1,11 +1,8 @@
 /**
- * System noise temperature (Phase 19.2): one model for every place that needs
- * the receive noise - modem and beacon C/N, the analyzer floor, the AGC
- * detector, the antenna's G/T and Tsys readouts, the link-budget tab and the
- * weather evidence fact.
+ * System noise temperature: one model for every place that needs the receive noise.
  *
- * The chain, referred to one plane (the LNA input, where the engine's carrier
- * powers are also referred: antenna gain minus feed loss):
+ * The chain, referred to one plane (the LNA input, where carrier powers are
+ * also referred: antenna gain minus feed loss):
  *
  *   T_sky  = T_mr (1 - a_gas) + (T_cmb + T_gal(f)) a_gas          (P.372 / P.618 §3)
  *   T_sky' = T_sky a_rain + T_mr (1 - a_rain)                      (rain noise rise)
@@ -142,7 +139,7 @@ export interface SystemNoise {
 
 /**
  * System noise temperature at the LNA input plane (see the file comment for
- * the chain). This is the T in every C/N = C / kTB the engine reports.
+ * the chain). This is the T in every C/N = C / kTB.
  */
 export function systemNoiseTemperature(inputs: SystemNoiseInputs): SystemNoise {
   const clear = clearSkyNoiseK(inputs.frequencyHz, inputs.gasAttenuationDb);
@@ -156,7 +153,7 @@ export function systemNoiseTemperature(inputs: SystemNoiseInputs): SystemNoise {
 
 /**
  * Noise temperature that raises `systemK` by `riseDb`: the sun-transit model
- * (authored peak and timing, see docs/known-deviations.md DEV-PROP-04) turns a
+ * (with a chosen peak and timing) turns a
  * C/N degradation in dB into the solar antenna temperature that causes it.
  */
 export function noiseRiseToK(systemK: number, riseDb: number): number {
