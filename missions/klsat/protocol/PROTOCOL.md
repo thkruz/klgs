@@ -347,7 +347,7 @@ is sunlit or penumbra, otherwise 0. Simulated rate never changes real battery re
 
 ## Readings both sides implement
 
-Recorded after the simulator and the ground station ran together (`ground/tests/e2e/mission.mjs`).
+Recorded after the simulator and the ground station ran together (the end-to-end mission test in the ground console).
 
 - PING follows the operator rule: in MISSION link mode without contact it is rejected (reason 4) by the flight and refused by the ground.
 - With no schedule loaded the flight reports ENGINEERING link mode, contact yes and sun sunlit (the sun sensor reads 128000 lx), with the default power model at real time.
