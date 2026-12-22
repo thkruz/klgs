@@ -1,5 +1,5 @@
 /**
- * Memoryless power-amplifier models (Phase 19.6).
+ * Memoryless power-amplifier models.
  *
  * Two classic AM/AM (and AM/PM) characteristics, both parameterised by the
  * small-signal gain and the saturated output power:
@@ -17,13 +17,13 @@
  * two-tone intermodulation ratio is computed numerically from the model (the
  * Fourier coefficients of the output envelope for two equal tones), so it is
  * exact for the model at any drive, and reduces to the textbook third-order
- * result in the small-signal limit (see test/reference/rf-modules.reference.test.ts).
+ * result in the small-signal limit.
  *
  * The curves, P1dB, closed-form inverse and two-tone integral come from rftk
- * (`@rftk`, amplifier/models.ts and amplifier/intermodulation.ts). This file
- * keeps SignalRange policy only: the default Saleh AM/PM shape (DEV-RF-07),
- * the 0.7 dB floor on a datasheet P1dB-to-Psat gap, null for an unreachable
- * target, and the SSPA OIP3 floor on C/IM3 (DEV-RF-07).
+ * (`rftk`, amplifier/models.ts and amplifier/intermodulation.ts). This file
+ * adds only this package's own choices: the default Saleh AM/PM shape, the
+ * 0.7 dB floor on a datasheet P1dB-to-Psat gap, null for an unreachable
+ * target, and the SSPA OIP3 floor on C/IM3.
  */
 import {
   carrierToIm3FromOip3Db,
@@ -52,12 +52,12 @@ export interface AmplifierModel {
 }
 
 /**
- * Saleh AM/PM coefficients (normalised, radians): SignalRange's empirical
- * shape, not Saleh's fitted values (DEV-RF-07). rftk takes AM/PM explicitly.
+ * Saleh AM/PM coefficients (normalised, radians): an empirical shape, not
+ * Saleh's fitted values. rftk takes AM/PM explicitly.
  */
 const SALEH_AM_PM = { alphaPhi: Math.PI / 3, betaPhi: 1 } as const;
 
-/** The same model as rftk's, with SignalRange's AM/PM shape for a Saleh curve */
+/** The same model as rftk's, with this package's AM/PM shape for a Saleh curve */
 function toRftk(model: AmplifierModel): RftkAmplifierModel {
   return model.kind === 'saleh' ? { ...model, amPm: SALEH_AM_PM } : model;
 }
@@ -101,7 +101,7 @@ export function rappSmoothnessForGap(gapDb: number): number {
 /**
  * Build a model from P1dB (and optionally Psat), the way a datasheet states it.
  * Without a Psat a Rapp model takes smoothness 2 (P1dB 2.16 dB under Psat);
- * a stated gap below 0.7 dB is floored at 0.7 (SignalRange policy).
+ * a stated gap below 0.7 dB is floored at 0.7.
  */
 export function amplifierFromDatasheet(kind: AmplifierModelKind, gainDb: number, p1dbDbm: number, psatDbm?: number): AmplifierModel {
   if (kind === 'saleh') {
@@ -139,7 +139,7 @@ export function inputForOutputDbm(model: AmplifierModel, targetOutputDbm: number
  * datasheet rule of thumb (a pure cubic gives 9.6 dB). The Rapp AM/AM curve
  * has no third-order term, so on its own it reads unrealistically clean IM3
  * well below compression (it rises 4 dB per dB, from fifth order); SSPA
- * datasheets quote IM3 from an OIP3 near P1dB + 10 dB (DEV-RF-07).
+ * datasheets quote IM3 from an OIP3 near P1dB + 10 dB.
  */
 export const SSPA_OIP3_OVER_P1DB_DB = 10;
 

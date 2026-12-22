@@ -1,23 +1,23 @@
 /**
- * A unit's temperature log and its trend (nats-s13-F1).
+ * A unit's temperature log and its trend.
  *
- * Samples a reading every `sampleIntervalS` of SimClock run time and keeps
+ * Samples a reading every `sampleIntervalS` of simulated run time and keeps
  * `windowS` of them, the way a station's monitor-and-control system logs a
  * BUC's case temperature. The trend is the least-squares slope over the last
- * `trendWindowS`, °C per minute. That window is one minute (nats-r3-s02-F4,
- * nats-r3-s24-F1): with a 10 min thermal time constant a warm-up or a de-rate
+ * `trendWindowS`, °C per minute. That window is one minute: with a 10 min
+ * thermal time constant a warm-up or a de-rate
  * turns the slope within about 30 s, where a five-minute window kept showing
  * the previous cool-down or climb for minutes after the case had turned.
  * "10 min ago" stays a rolling sample of the same log.
  *
- * A unit staged hot by a scenario has a past: `backfill` writes the
+ * A unit staged hot has a past: `backfill` writes the
  * `windowS` before "now" along a first-order approach to `targetC` with time
  * constant `tauS` (the unit's own thermal model run backwards), so the log
  * shows the curve that got it there instead of starting empty.
  */
 
 export interface ThermalSample {
-  /** SimClock run time, ms */
+  /** Simulated run time, ms */
   tMs: number;
   celsius: number;
 }
@@ -35,7 +35,7 @@ export class ThermalTrendLog {
   record(tMs: number, celsius: number): void {
     const last = this.samples_.at(-1);
     if (last && tMs < last.tMs) {
-      // Run time restarted (a new scenario): the old log is someone else's
+      // Run time restarted: the old log belongs to another session
       this.samples_.length = 0;
     } else if (last && tMs - last.tMs < this.sampleIntervalS * 1000) {
       return;
