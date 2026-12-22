@@ -27,6 +27,7 @@ import type { RunFile } from './runFile';
 import type { Appended } from './history';
 import systemsProfile from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/systems.json';
 import { parseCraftRadio } from '@klgs/space-link';
+import { PlaybackAck } from './playbackAck';
 import { RadioLink } from './radioLink';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
@@ -166,6 +167,13 @@ export class Ground implements ReplayHost {
   private attBusy: Record<string, boolean> = {};
   private attRerun: Record<string, 'full' | 'retry' | undefined> = {};
   private attTimer: Record<string, ReturnType<typeof setTimeout> | undefined> = {};
+  /** Confirmation of recorded frames, per target with a flight link. */
+  private acksOut: Record<TargetId, PlaybackAck> = byTarget((id) => new PlaybackAck((json) => {
+    const s = this.t[id];
+    if (!s.link) return;
+    if (s.radio?.passes('up') ?? true) s.link.send(json);
+    this.ifaces.tx(id, json.length, false);
+  }));
   private selected: TargetId | null = null;
   private frameStaleMs: number;
   private nextCommandId: number;
@@ -398,7 +406,7 @@ export class Ground implements ReplayHost {
   flightConnected(id: TargetId, link: FlightLink, address?: string) {
     const s = this.t[id];
     if (s.link) { try { s.link.close(4003, 'replaced by a new connection'); } catch { /* ignore */ } }
-    s.link = link; s.hello = null;
+    s.link = link; s.hello = null; this.acksOut[id].reset();
     const open = s.gaps[s.gaps.length - 1];
     if (open && open.endMs === null) open.endMs = this.now();
     this.ifaces.opened(id, classifyAddress(address, id));
@@ -429,7 +437,7 @@ export class Ground implements ReplayHost {
       this.applyDevice(id, m);
       this.applyRadio(s, m);
       this.event('hello', id, m);
-      s.link?.send(JSON.stringify({ type: 'paired', missionId: this.missionId }));
+      s.link?.send(JSON.stringify({ type: 'paired', missionId: this.missionId, playbackAck: true }));
       if (this.selected === null && id !== 'replay') this.selected = id;
       if (this.autoSend) this.sendSchedule(id);
     } else if (m.type === 'sim_state') {
@@ -511,6 +519,7 @@ export class Ground implements ReplayHost {
     }
     const s = this.t[id];
     if (s.radio && !this.offLink(s, p) && !s.radio.passes('down')) return;
+    if (s.link && PlaybackAck.confirms(p) && !this.acksOut[id].isNew(p, bytes)) return;
     this.ingestPacket(id, bytes, p);
   }
 
@@ -559,7 +568,7 @@ export class Ground implements ReplayHost {
   private onHousekeeping(s: TargetState, p: Housekeeping, now: number) {
     const soc = p.channels[0];
     if (p.playback) {
-      s.playback.push(p);
+      s.playback.push(p); s.playback.sort((a, b) => a.utcMs - b.utcMs);
       if (s.playback.length > 700) s.playback.shift();
       if (s.playbackReceivedAt === null || now - s.playbackReceivedAt > 5000) this.event('playback_start', s.id, { utcMs: p.utcMs });
       s.playbackReceivedAt = now; s.freshAfter = 0;

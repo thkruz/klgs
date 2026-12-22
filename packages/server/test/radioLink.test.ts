@@ -93,6 +93,24 @@ describe('the modeled radio link in a ground session', () => {
     r.text({ type: 'sim_state', utcMs: 1 }); expect(r.snap().instructor!.events[0].kind).toBe('bad_control');
   });
 
+  it('confirms recorded frames it received, stores a repeat once and confirms it again', async () => {
+    const r = make(); r.state(r.pass().mid);
+    const ch = { physical: null, simulated: 50, effective: 50, source: 2, policy: 1, quality: 0, sampleAgeMs: 0 };
+    const frame = (n: number, seq: number, playback = true) => encode({ kind: 'housekeeping', seq, utcMs: Date.UTC(2026, 11, 19, 5) + n * 1000, playback, mode: 1, missionElapsedS: n, contact: 0, sun: 2, linkMode: 2, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, captureState: 0, recorderDepth: 0, bootCount: 1 } as never);
+    const acks = () => r.sent.filter((d): d is string => typeof d === 'string').map((d) => JSON.parse(d)).filter((m) => m.type === 'playback_ack');
+    const settle = () => new Promise((ok) => { setTimeout(ok, 160); });
+    expect(r.sent.some((d) => typeof d === 'string' && JSON.parse(d).type === 'paired' && JSON.parse(d).playbackAck === true)).toBe(true);
+    r.g.flightBinary('sim', frame(3, 10)); r.g.flightBinary('sim', frame(1, 11)); r.g.flightBinary('sim', frame(9, 12, false)); await settle();
+    expect(acks()).toEqual([{ type: 'playback_ack', apid: 1, seqs: [10, 11] }]);
+    r.g.flightBinary('sim', frame(3, 13)); r.g.flightBinary('sim', frame(2, 14)); await settle();
+    expect(acks()[1].seqs).toEqual([13, 14]);
+    expect(r.snap().view!.playback).toMatchObject({ count: 3, firstUtcMs: Date.UTC(2026, 11, 19, 5) + 1000, lastUtcMs: Date.UTC(2026, 11, 19, 5) + 3000 });
+    r.state(r.pass().aos - 600_000); r.g.flightBinary('sim', frame(4, 15)); await settle(); // lost on the way: not stored, not confirmed
+    expect(acks()).toHaveLength(2); expect(r.snap().view!.playback.count).toBe(3);
+    r.state(r.pass().mid); r.g.flightBinary('sim', frame(5, 16)); r.state(r.pass().aos - 600_000); await settle(); // arrives, the confirmation does not
+    expect(acks()).toHaveLength(2); expect(r.snap().view!.playback.count).toBe(4);
+  });
+
   it('changes nothing for a craft without a radio', () => {
     const r = make(false); r.state(r.pass().aos - 600_000); r.att(); expect(r.received()).toBe(1); expect(r.snap().view!.radio).toBeNull(); expect(r.snap().instructor!.link).toBeNull();
   });
