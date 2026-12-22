@@ -1,7 +1,8 @@
 import { offAxisDeg, separationDeg } from './geometry';
 import type { LinkGeometry, Pointing } from './geometry';
 import type { CraftRadio, GroundRadio } from './radio';
-import { apertureGainDbi, carrierToNoiseDensityDbHz, cosinePatternGainDbi, dishPointingLossDb, ebN0Db, freeSpacePathLossDb, halfPowerBeamwidthDeg, wattsToDbw } from './rf';
+import { apertureGainDbi, carrierToNoiseDensityDbHz, dishPointingLossDb, ebN0Db, freeSpacePathLossDb, halfPowerBeamwidthDeg, wattsToDbw } from 'rftk';
+import { cosinePatternGainDbi } from './rf';
 
 /** One direction of the link. */
 export interface Direction {
@@ -26,6 +27,9 @@ export interface LinkState {
   antenna: { index: number; offAxisDeg: number; gainDbi: number };
 }
 
+/** Beamwidth of a dish = 70 wavelengths over its diameter, in degrees: the usual rule, and the one rftk has a source for. */
+const BEAMWIDTH_K_DEG = 70;
+
 /** Link budget in both directions for one moment. The receivers are assumed to follow the Doppler shift. */
 export function linkState(craft: CraftRadio, ground: GroundRadio, g: LinkGeometry, dish: Pointing): LinkState {
   const antenna = craft.antennas
@@ -34,8 +38,9 @@ export function linkState(craft: CraftRadio, ground: GroundRadio, g: LinkGeometr
   const pointingErrorDeg = separationDeg(dish, g);
   const visible = g.elDeg > 0;
   const dishGain = (frequencyHz: number) => {
-    const peakGainDbi = apertureGainDbi({ ...ground.dish, frequencyHz });
-    return peakGainDbi - dishPointingLossDb({ peakGainDbi, pointingErrorDeg, beamwidthDeg: halfPowerBeamwidthDeg({ diameterM: ground.dish.diameterM, frequencyHz }) });
+    const { diameterM } = ground.dish; const peakGainDbi = apertureGainDbi({ ...ground.dish, frequencyHz });
+    const beamwidthDeg = halfPowerBeamwidthDeg({ diameterM, frequencyHz, kFactorDeg: BEAMWIDTH_K_DEG });
+    return peakGainDbi - dishPointingLossDb({ peakGainDbi, pointingErrorDeg, beamwidthDeg, diameterM, frequencyHz });
   };
   const budget = (sentDbw: number, gainsDb: number, systemTemperatureK: number, ch: { frequencyHz: number; bitRateBps: number; requiredEbN0Db: number }): Direction => {
     const carrierDbw = sentDbw + gainsDb - freeSpacePathLossDb({ distanceM: g.rangeKm * 1000, frequencyHz: ch.frequencyHz }) - ground.pathExtraLossDb - craft.lineLossDb;
