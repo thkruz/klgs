@@ -1,3 +1,4 @@
+import { craftFromHello } from '../src/ground';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -31,9 +32,14 @@ describe('device matching', () => {
     expect(deviceFromHello({ device: { manufacturer: '', model: '' } })).toBeNull();
   });
   it('the hello fixtures give the device they list', () => {
-    const fx: { name: string; text: string; device: unknown }[] = JSON.parse(readFileSync(new URL('../../../missions/klsat/protocol/hello-fixtures.json', import.meta.url), 'utf8'));
-    expect(fx.length).toBe(3);
-    for (const f of fx) expect(deviceFromHello(JSON.parse(f.text))).toEqual(f.device);
+    const fx: { name: string; text: string; device: unknown; craft?: unknown }[] = JSON.parse(readFileSync(new URL('../../../missions/klsat/protocol/hello-fixtures.json', import.meta.url), 'utf8'));
+    expect(fx.length).toBe(4);
+    for (const f of fx) {
+      expect(deviceFromHello(JSON.parse(f.text))).toEqual(f.device);
+      expect(craftFromHello(JSON.parse(f.text))).toEqual(f.craft ?? null);
+    }
+    expect(craftFromHello({ craft: { id: 'x', name: 5 } })).toBeNull();
+    expect(craftFromHello(null)).toBeNull();
   });
   it('rejects duplicate ids, duplicate match strings and a missing generic', () => {
     const a = parseDeviceProfile({ id: 'generic', match: [] }); const b = parseDeviceProfile({ id: 'x', match: ['A/B'] }); const c = parseDeviceProfile({ id: 'y', match: ['a/b'] });

@@ -11,6 +11,7 @@ import type { Schedule, ScheduleMeta } from '@klgs/passes';
 import type {
   Band, ChannelFull, ChannelView, ClientMessage, CommandRecord, HistoryFull, HistoryPoint, ImageInfo, ImageListStatus, InstructorView, Role,
   DeviceView, GpsView, Snapshot, TargetId, View, ConsolePosition, PositionId, GoStatus,
+  CraftIdentity,
 } from '@klgs/mission/api';
 import { GoBoard, POSITIONS, authKey, authKeyOfRecord, authorityRefusal } from './positions';
 import { TokenStore } from './pairing';
@@ -467,7 +468,7 @@ export class Ground implements ReplayHost {
     const bytes = fromHex(hex);
     let packet: Packet;
     try { packet = decode(bytes); } catch { return false; }
-    if (!['housekeeping', 'sensors', 'attitude', 'gps'].includes(packet.kind) ||
+    if (!['housekeeping', 'sensors', 'attitude', 'gps', 'craftStatus'].includes(packet.kind) ||
         !Number.isSafeInteger(packet.utcMs) || packet.utcMs < 0 || packet.utcMs > 8640000000000000) return false;
     this.ingestPacket(id, bytes, packet);
     return true;
@@ -493,7 +494,7 @@ export class Ground implements ReplayHost {
   private ingestPacket(id: TargetId, bytes: Uint8Array, p: Packet) {
     const s = this.t[id];
     this.logPacket('rx', id, bytes, summarize(p));
-    const apid = p.kind === 'housekeeping' ? 1 : p.kind === 'sensors' ? 2 : p.kind === 'gps' ? 10 : p.kind === 'attitude' ? 3 : p.kind === 'imageChunk' ? 8 : p.kind === 'verification' ? 9 : 5;
+    const apid = p.kind === 'housekeeping' ? 1 : p.kind === 'sensors' ? 2 : p.kind === 'gps' ? 10 : p.kind === 'craftStatus' ? 11 : p.kind === 'attitude' ? 3 : p.kind === 'imageChunk' ? 8 : p.kind === 'verification' ? 9 : 5;
     this.ifaces.packet(id, apid, bytes.length);
     const prev = s.lastSeq.get(apid);
     if (prev !== undefined && seqDelta(prev, p.seq) > 1 && seqDelta(prev, p.seq) < 8000) s.seqGaps++;
@@ -510,7 +511,7 @@ export class Ground implements ReplayHost {
     switch (p.kind) {
       case 'housekeeping': this.onHousekeeping(s, p, now); break;
       case 'gps': if (!p.playback) { s.lastGps = p; s.lastGpsAt = now; s.lastFrameAt = now; } break;
-      case 'sensors':
+      case 'sensors': case 'craftStatus':
         if (!p.playback && (id === 'bench' || id === 'hackrf')) s.lastFrameAt = now;
         break;
       case 'attitude': if (!p.playback) { s.lastAtt = p; s.lastAttAt = now; s.lastFrameAt = now; } break;
@@ -1231,7 +1232,7 @@ export class Ground implements ReplayHost {
       pairing: { token: tok.token, expiresAtMs: tok.expiresAtMs, hosts: this.opts.hosts, port, devToken: !!this.opts.devToken },
       selected: sel, replayViewing: viewing,
       targets: Object.fromEntries(TARGETS.map((id) => [id, {
-        connected: this.connected(this.t[id]), build: this.t[id].hello?.build ?? null,
+        connected: this.connected(this.t[id]), build: this.t[id].hello?.build ?? null, craft: craftFromHello(this.t[id].hello),
         frameAgeMs: this.t[id].lastFrameAt ? this.now() - this.t[id].lastFrameAt : null,
       }])) as Snapshot['targets'],
       view: sel ? this.buildView(sel) : null,
@@ -1337,12 +1338,21 @@ export class Ground implements ReplayHost {
   getSelected() { return this.selected; }
 }
 
+/** The spacecraft a hello names, or null for KLSAT-1, which sends none. */
+export function craftFromHello(hello: any): CraftIdentity | null {
+  const c = hello?.craft;
+  const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
+  if (!text(c?.id) || !text(c?.name)) return null;
+  return { id: c.id, name: c.name, attitudeReference: c.attitudeReference === 'inertial' ? 'inertial' : 'bench' };
+}
+
 function summarize(p: Packet): string {
   switch (p.kind) {
     case 'housekeeping': return `HK ${p.playback ? 'PLAYBACK ' : ''}mode=${name('mode', p.mode)} contact=${name('contact', p.contact)} sun=${name('sun', p.sun)} met=${p.missionElapsedS}`;
     // No coordinates in the summary: it goes to the console packet list.
     case 'gps': return `GPS ${p.playback ? 'PLAYBACK ' : ''}receiver=${p.receiverState} real=${p.realSent ? 'sent' : 'off'}`;
     case 'sensors': return `SENS ${p.playback ? 'PLAYBACK ' : ''}source=${p.source}`;
+    case 'craftStatus': return `CRAFT ${p.playback ? 'PLAYBACK ' : ''}source=${p.source}`;
     case 'attitude': return `ATT q=${p.q.map((v) => v.toFixed(2)).join(',')}`;
     case 'imageChunk': return `IMG #${p.imageId} chunk ${p.chunkIndex + 1}/${p.chunkCount}`;
     case 'verification': return `VER cmd=${p.commandId} ${name('stage', p.stage)}${p.reason ? ' ' + name('reason', p.reason) : ''}`;

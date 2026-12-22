@@ -21,6 +21,21 @@ const sens = (utcMs: number, light: number | null, playback = false): Sensors =>
   accel: [0.1, 0.2, 9.8], gyro: [0, 0, 0.5], mag: [20, 5, -40], source: 1, sampleAgeMs: 10,
 });
 
+describe('craft status', () => {
+  it('records wheels, torquers and panels, and skips a value with no sample', () => {
+    const h = new HistoryStore();
+    h.ingest('sim', {
+      kind: 'craftStatus', seq: 0, utcMs: T0, playback: false, wheelRpm: [1200, -300, 0], dipoleAm2: [0.1, 0, -0.05],
+      panelW: [2.5, 0, 0.75, 0, null, 1.25], source: 2,
+    }, T0);
+    const last = (id: string) => h.query('sim', [id], T0 - 1, T0 + 1, 10)[0].v;
+    expect(last('WHEEL_Y')).toEqual([-300]);
+    expect(last('MTQ_Z')).toEqual([-0.05]);
+    expect(last('PANEL_NZ')).toEqual([1.25]);
+    expect(last('PANEL_PZ')).toEqual([]);
+  });
+});
+
 describe('Series', () => {
   it('appends, keeps time order for a late point and drops the oldest at the bound', () => {
     const s = new Series(5);

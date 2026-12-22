@@ -1,4 +1,4 @@
-export const APID = { HOUSEKEEPING: 1, SENSORS: 2, ATTITUDE: 3, COMMAND: 5, IMAGE_CHUNK: 8, VERIFICATION: 9, GPS: 10 } as const;
+export const APID = { HOUSEKEEPING: 1, SENSORS: 2, ATTITUDE: 3, COMMAND: 5, IMAGE_CHUNK: 8, VERIFICATION: 9, GPS: 10, CRAFT_STATUS: 11 } as const;
 export const OPCODE = {
   PING: 1, SET_MODE: 2, CAPTURE: 3, LIST_IMAGES: 4, GET_IMAGE: 5, SET_OVERRIDE: 6, CLEAR_OVERRIDE: 7, SET_GPS: 8,
 } as const;
@@ -60,6 +60,8 @@ export interface Gps extends TmBase {
   receiverState: number;
   realSent: boolean;
   receiverEnabled: boolean;
+  /** The receiver itself is modeled. Always set by the decoder; false when left out of an encode. */
+  receiverSimulated?: boolean;
   satsInView: number;
   satsUsed: number;
   meanCn0DbHz: number | null;
@@ -89,8 +91,21 @@ export interface Sensors extends TmBase {
   gyro: Vec3;
   /** microtesla */
   mag: Vec3;
+  /** 1 only when every fitted sensor is physical */
   source: number;
   sampleAgeMs: number;
+  /** Source of light, pressure, proximity, accel, gyro and mag; absent in packets without the block. */
+  fieldSources?: number[];
+}
+/** APID 11. Vectors are body x, y, z; panels are +X, -X, +Y, -Y, +Z, -Z. */
+export interface CraftStatus extends TmBase {
+  kind: 'craftStatus';
+  wheelRpm: Vec3;
+  /** A m^2 */
+  dipoleAm2: Vec3;
+  /** W */
+  panelW: (number | null)[];
+  source: number;
 }
 export interface ImageChunk extends TmBase {
   kind: 'imageChunk';
@@ -137,7 +152,7 @@ export interface Command extends Base {
   value?: number;
   durationS?: number;
 }
-export type Packet = Housekeeping | Sensors | Gps | Attitude | ImageChunk | Verification | Command;
+export type Packet = Housekeeping | Sensors | CraftStatus | Gps | Attitude | ImageChunk | Verification | Command;
 export type PacketKind = Packet['kind'];
 
 export type DecodeErrorCode =

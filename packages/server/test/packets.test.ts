@@ -8,7 +8,7 @@ import { PacketStore } from '../src/packetStore';
 const dict = dictionary as any;
 const fixtures: { name: string; hex: string; decoded: any }[] = JSON.parse(readFileSync(new URL('../../../missions/klsat/protocol/fixtures.json', import.meta.url), 'utf8'));
 const tmFixtures = fixtures.filter((f) => f.decoded?.kind && f.decoded.kind !== 'command');
-const apidOf = (kind: string) => ({ housekeeping: 1, sensors: 2, attitude: 3, imageChunk: 8, verification: 9, gps: 10 } as Record<string, number>)[kind];
+const apidOf = (kind: string) => ({ housekeeping: 1, sensors: 2, attitude: 3, imageChunk: 8, verification: 9, gps: 10, craftStatus: 11 } as Record<string, number>)[kind];
 
 /** Every leaf of a decoded packet as a path, apart from the header fields and the payload discriminator. */
 function leaves(o: any, prefix = ''): string[] {

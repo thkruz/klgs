@@ -172,6 +172,14 @@ export interface DeviceView {
   hardware: Record<string, unknown>;
 }
 
+/** The spacecraft on a link, as it named itself in hello; null for KLSAT-1, which sends no name. */
+export interface CraftIdentity {
+  id: string;
+  name: string;
+  /** What the attitude quaternion is relative to. */
+  attitudeReference: 'inertial' | 'bench';
+}
+
 export interface View {
   target: TargetId;
   sourceLabel: 'SIM' | 'PHONE' | 'REPLAY' | 'SIM RX' | 'HACKRF';
@@ -273,7 +281,7 @@ export interface Snapshot {
   mission: { id: string; station: unknown; ootk: string; protocol: number };
   pairing: { token: string; expiresAtMs: number; hosts: string[]; port: number; devToken: boolean };
   selected: TargetId | null;
-  targets: Record<TargetId, { connected: boolean; build: string | null; frameAgeMs: number | null }>;
+  targets: Record<TargetId, { connected: boolean; build: string | null; craft: CraftIdentity | null; frameAgeMs: number | null }>;
   view: View | null;
   /** Set while a past session is open for replay (see replay.ts); the replay target is then selectable and shown as REPLAY. */
   replay: ReplayStatus | null;

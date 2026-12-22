@@ -31,12 +31,14 @@ export function channelCatalog(): ChannelInfo[] {
     out.push({ id, unit: 'deg', group: 'ADCS', label: `${label} (derived)` });
   }
   for (const c of dict.sensorChannels as any[]) out.push({ id: c.id, unit: c.unit, group: c.group, label: c.note });
+  for (const c of dict.craftChannels as any[]) out.push({ id: c.id, unit: c.unit, group: c.group, label: c.note });
   for (const c of dict.gpsChannels as any[]) out.push({ id: c.id, unit: c.unit, group: c.group, label: c.note });
   for (const [id, label] of [
     ['LINK_HK_GAP_MS', 'time since previous live housekeeping frame'],
     ['LINK_ATT_GAP_MS', 'time since previous live attitude frame'],
     ['LINK_SENS_GAP_MS', 'time since previous live sensors frame'],
     ['LINK_GPS_GAP_MS', 'time since previous live GPS frame'],
+    ['LINK_CRAFT_GAP_MS', 'time since previous live craft status frame'],
   ]) out.push({ id, unit: 'ms', group: 'COM', label });
   return out;
 }
@@ -181,6 +183,12 @@ export class HistoryStore {
         const vals = [p.lightLux, p.pressureHpa, p.proximityCm, ...p.accel, ...p.gyro, ...p.mag];
         ids.forEach((id, i) => add(id, p.utcMs, vals[i], p.playback));
         gap('sensors', 'LINK_SENS_GAP_MS');
+        break;
+      }
+      case 'craftStatus': {
+        const vals = [...p.wheelRpm, ...p.dipoleAm2, ...p.panelW];
+        (dict.craftChannels as any[]).forEach((c, i) => add(c.id, p.utcMs, vals[i], p.playback));
+        gap('craftStatus', 'LINK_CRAFT_GAP_MS');
         break;
       }
       case 'gps': {

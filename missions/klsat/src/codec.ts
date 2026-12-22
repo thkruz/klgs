@@ -1,6 +1,6 @@
 import { APID, CodecError, OPCODE } from './types';
 import type {
-  Attitude, ChannelSample, Command, Gps, Housekeeping, ImageChunk, ImageListEntry, Packet, Sensors, Vec3, Verification, VerificationPayload,
+  Attitude, ChannelSample, Command, CraftStatus, Gps, Housekeeping, ImageChunk, ImageListEntry, Packet, Sensors, Vec3, Verification, VerificationPayload,
 } from './types';
 
 export * from './types';
@@ -15,6 +15,9 @@ const TC_SEC = 8;
 const HK_REST = 5 + 1 + 2 + 1 + 2 + 2;
 const hkBody = (channels: number) => HK_REST + channels * CHANNEL_BYTES;
 const SENS_BODY = 12 * 4 + 1 + 4;
+/** Trailing source codes of APID 2, one u8 per field. */
+const SENS_SOURCES = 6;
+const CRAFT_BODY = 12 * 4 + 1;
 const ATT_BODY = 16 + 1 + 1 + 4;
 const GPS_BODY = 4 * 4 + 4 + 6 * 4;
 /** Trailing network position block of APID 10: u8 state, five f32. */
@@ -135,13 +138,25 @@ export function encode(p: Packet): Uint8Array {
       body.f32(f(p.lightLux)); body.f32(f(p.pressureHpa)); body.f32(f(p.proximityCm));
       for (const v of [...p.accel, ...p.gyro, ...p.mag]) body.f32(f(v));
       body.u8(p.source); body.u32(p.sampleAgeMs);
+      if (p.fieldSources) {
+        if (p.fieldSources.length !== SENS_SOURCES) throw new Error('sensors need 6 field sources');
+        for (const s of p.fieldSources) body.u8(s);
+      }
+      break;
+    }
+    case 'craftStatus': {
+      apid = APID.CRAFT_STATUS;
+      tm(body, p);
+      if (p.panelW.length !== 6) throw new Error('craft status needs 6 panels');
+      for (const v of [...p.wheelRpm, ...p.dipoleAm2, ...p.panelW]) body.f32(f(v));
+      body.u8(p.source);
       break;
     }
     case 'gps': {
       apid = APID.GPS;
       tm(body, p);
       body.f32(f(p.simLatDeg)); body.f32(f(p.simLonDeg)); body.f32(f(p.simAltKm)); body.f32(f(p.simSpeedKmS));
-      body.u8(p.receiverState); body.u8((p.realSent ? 1 : 0) | (p.receiverEnabled ? 2 : 0));
+      body.u8(p.receiverState); body.u8((p.realSent ? 1 : 0) | (p.receiverEnabled ? 2 : 0) | (p.receiverSimulated ? 4 : 0));
       body.u8(p.satsInView); body.u8(p.satsUsed);
       body.f32(f(p.meanCn0DbHz)); body.f32(f(p.hAccM)); body.f32(f(p.fixAgeS));
       body.f32(f(p.realLatDeg)); body.f32(f(p.realLonDeg)); body.f32(f(p.realAltM));
@@ -216,7 +231,7 @@ export function decode(bytes: Uint8Array): Packet {
   if (version !== 0) throw new CodecError('bad-version', `version ${version}`);
   if (sec !== 1) throw new CodecError('no-secondary-header');
   if (bytes.length !== 6 + lenField + 1) throw new CodecError('bad-length', `field ${lenField}, bytes ${bytes.length}`);
-  const known = [APID.HOUSEKEEPING, APID.SENSORS, APID.ATTITUDE, APID.COMMAND, APID.IMAGE_CHUNK, APID.VERIFICATION, APID.GPS] as number[];
+  const known = [APID.HOUSEKEEPING, APID.SENSORS, APID.ATTITUDE, APID.COMMAND, APID.IMAGE_CHUNK, APID.VERIFICATION, APID.GPS, APID.CRAFT_STATUS] as number[];
   if (!known.includes(apid)) throw new CodecError('unknown-apid', `apid ${apid}`);
   if ((apid === APID.COMMAND) !== (type === 1)) throw new CodecError('bad-value', 'packet type does not match APID');
   const r = new Reader(bytes, 6);
@@ -245,7 +260,17 @@ export function decode(bytes: Uint8Array): Packet {
         kind: 'sensors', seq, utcMs, playback, lightLux: light, pressureHpa: press, proximityCm: prox,
         accel: v3(), gyro: v3(), mag: v3(), source: r.u8(), sampleAgeMs: r.u32(),
       };
+      if (r.remaining >= SENS_SOURCES) s.fieldSources = Array.from({ length: SENS_SOURCES }, () => r.u8());
       return s;
+    }
+    case APID.CRAFT_STATUS: {
+      r.need(CRAFT_BODY);
+      const v3 = (): Vec3 => [n(r.f32()), n(r.f32()), n(r.f32())];
+      const c: CraftStatus = {
+        kind: 'craftStatus', seq, utcMs, playback, wheelRpm: v3(), dipoleAm2: v3(),
+        panelW: Array.from({ length: 6 }, () => n(r.f32())), source: r.u8(),
+      };
+      return c;
     }
     case APID.GPS: {
       r.need(GPS_BODY);
@@ -257,6 +282,7 @@ export function decode(bytes: Uint8Array): Packet {
         meanCn0DbHz: n(r.f32()), hAccM: n(r.f32()), fixAgeS: n(r.f32()),
         realLatDeg: n(r.f32()), realLonDeg: n(r.f32()), realAltM: n(r.f32()),
       };
+      g.receiverSimulated = (fl & 4) !== 0;
       // Older flight sides end here; the block is optional.
       if (r.remaining >= GPS_NET) {
         g.netState = r.u8(); g.netAccM = n(r.f32()); g.netAgeS = n(r.f32());

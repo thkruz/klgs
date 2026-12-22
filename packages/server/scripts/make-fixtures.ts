@@ -140,6 +140,24 @@ for (const [name, p] of [
   bad('invalid-short-gps', b, 'short-data');
 }
 
+// Per-field sensor sources, a modeled GPS receiver and APID 11 (added without a version change). Appended last.
+const craft = (seq: number, utcMs: number, extra: Partial<Packet> = {}): Packet => ({
+  kind: 'craftStatus', seq, utcMs, playback: false, wheelRpm: [1200.5, -300.25, 0], dipoleAm2: [0.125, 0, -0.0625],
+  panelW: [2.5, 0, 0.75, 0, 0, 1.25], source: 2, ...extra,
+} as Packet);
+for (const [name, p] of [
+  ['sens-mixed-sources', sens(90, false, T0 + 19000, { source: 2, pressureHpa: null, proximityCm: null, fieldSources: [2, 0, 0, 1, 1, 2] } as Partial<Packet>)],
+  ['sens-field-sources-simulated', sens(91, true, T0 + 20000, { source: 2, sampleAgeMs: 0, fieldSources: [2, 2, 0, 2, 2, 2] } as Partial<Packet>)],
+  ['gps-receiver-simulated', gps(92, T0 + 21000, { receiverSimulated: true } as Partial<Packet>)],
+  ['craft-status', craft(93, T0 + 22000)],
+  ['craft-status-playback', craft(94, T0 + 23000, { playback: true } as Partial<Packet>)],
+] as [string, Packet][]) out.push({ name, hex: toHex(encode(p)), decoded: decode(encode(p)) });
+{
+  const cb = encode(craft(95, T0));
+  const b = cb.slice(0, cb.length - 8); b[4] = ((b.length - 7) >> 8) & 0xff; b[5] = (b.length - 7) & 0xff;
+  bad('invalid-short-craft', b, 'short-data');
+}
+
 const file = fileURLToPath(new URL('../../../missions/klsat/protocol/fixtures.json', import.meta.url));
 writeFileSync(file, JSON.stringify(out, null, 1) + '\n');
 console.log(`wrote ${out.length} fixtures`);
