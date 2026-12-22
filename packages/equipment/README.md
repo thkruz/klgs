@@ -22,3 +22,12 @@ at the start of the step, so every module reads the same reference. `signal-path
 
 To continue a station after a restart, save three things: `rfFrontEnd.snapshot()`, the random streams' `snapshot()` and
 the clock's step count.
+
+## Restoring into a running station
+
+`rfFrontEnd.restore(snapshot)`, and `restore({ state, memory })` on each module, put a snapshot into objects already in use. A save synced back into a host, or loaded over it, does not rebuild them.
+
+- Every module keeps its `state` object. Its values are replaced by copies of the saved ones, and a setting the save does not have goes back to its default or is removed.
+- A module given no `memory` starts from its settings, as its constructor does. An OMT then draws a new isolation figure.
+- What is on the lines stays until the next step, so restoring the current values never empties an output. A front end snapshot with `links` puts those back instead.
+- The clock and the random streams belong to the host, which restores them itself.

@@ -1,5 +1,6 @@
 import type { EquipmentContext } from './context';
 import { fnv1a, SeededStream } from './random';
+import { replaceState } from './restore';
 
 export interface GpsdoState {
   isPowered: boolean;
@@ -39,6 +40,8 @@ export interface GpsdoState {
   selfTestPassed: boolean;
   /** Free-running ageing, ppm per year. */
   agingRate: number;
+  /** Seconds a warm-up takes from a 10 C oven (default 600). The countdown and the oven heating scale with it. */
+  warmupDurationS?: number;
 }
 
 interface PendingTimer {
@@ -172,9 +175,19 @@ export class Gpsdo {
     memory?: GpsdoMemory,
   ) {
     this.state = { ...Gpsdo.defaultState(), ...state };
-    if (memory) {
-      this.memory = structuredClone(memory);
-      return;
+    this.memory = this.loadMemory(memory);
+  }
+
+  /** Puts a snapshot back. The last disturbance stays until the next step. */
+  restore(saved: { state: GpsdoState; memory?: GpsdoMemory }): void {
+    replaceState(this.state, { ...Gpsdo.defaultState(), ...saved.state });
+    this.memory = this.loadMemory(saved.memory);
+  }
+
+  /** The saved memory, or else timers started from the settings. */
+  private loadMemory(saved?: GpsdoMemory): GpsdoMemory {
+    if (saved) {
+      return structuredClone(saved);
     }
     const s = this.state;
     const configured = s.nominalSatelliteCount ?? (s.satelliteCount >= 4 ? s.satelliteCount : DEFAULT_SATELLITE_COUNT);
@@ -191,6 +204,7 @@ export class Gpsdo {
     if (s.isPowered && s.warmupTimeRemaining === 0 && !s.isLocked) this.startHoldoverTick();
     if (s.isPowered && s.warmupTimeRemaining > 0) this.startWarmupTick();
     if (s.isPowered) this.startStabilityTick();
+    return this.memory;
   }
 
   snapshot(): { state: GpsdoState; memory: GpsdoMemory } {
@@ -408,9 +422,13 @@ export class Gpsdo {
       return;
     }
     if (state.warmupTimeRemaining > 0) {
+      const durationS = this.warmupDurationS;
+      // A duration set part way through a warm-up, or on a saved one, also bounds what is left of it.
+      if (state.warmupDurationS !== undefined) state.warmupTimeRemaining = Math.min(state.warmupTimeRemaining, durationS);
       state.warmupTimeRemaining -= 1;
-      state.temperature += (OVEN_TARGET_C - state.temperature) * 0.02;
-      const progress = 1 - state.warmupTimeRemaining / WARMUP_SPEC_S;
+      const heating = durationS === WARMUP_SPEC_S ? 0.02 : 1 - 0.98 ** (WARMUP_SPEC_S / durationS);
+      state.temperature += (OVEN_TARGET_C - state.temperature) * heating;
+      const progress = 1 - state.warmupTimeRemaining / durationS;
       state.frequencyAccuracy = 1000 * ((OCXO.holdoverOffset * 1e11) / 1000) ** progress;
       state.allanDeviation = 100 * ((OCXO.allanDeviation1s * 1e11) / 100) ** progress;
       state.phaseNoise = -80 + (OCXO.phaseNoise10Hz + 80) * progress;
@@ -514,9 +532,14 @@ export class Gpsdo {
     state.temperature += (target - state.temperature) * rate;
   }
 
+  private get warmupDurationS(): number {
+    return this.state.warmupDurationS ?? WARMUP_SPEC_S;
+  }
+
   private resetToWarmup(): void {
     const { state } = this;
-    state.warmupTimeRemaining = Math.ceil((OVEN_TARGET_C - state.temperature) / 0.1);
+    const atSpecS = (OVEN_TARGET_C - state.temperature) / 0.1;
+    state.warmupTimeRemaining = Math.ceil((atSpecS * this.warmupDurationS) / WARMUP_SPEC_S);
     state.isLocked = false;
     state.lockDuration = 0;
     state.allanDeviation = 99;

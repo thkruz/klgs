@@ -1,5 +1,6 @@
 import type { EquipmentContext } from './context';
 import { bandpassPowerResponse, carrierTransmission, transmissionLossDb } from './filter-response';
+import { replaceState } from './restore';
 import { SignalOrigin } from './signal-origin';
 import type { dBm, Hertz, IfCarrier, MHz } from './units';
 
@@ -75,6 +76,11 @@ export class IfFilter {
 
   snapshot(): { state: IfFilterState; memory: IfFilterMemory } {
     return { state: { ...this.state }, memory: {} };
+  }
+
+  /** Puts a snapshot back, as saved. The last outputs stay until the next step. */
+  restore(saved: { state: IfFilterState; memory?: IfFilterMemory }): void {
+    replaceState(this.state, saved.state);
   }
 
   /** Selects a setting of the bank. */

@@ -1,4 +1,5 @@
 import { dbToLinearPower, linearPowerToDb } from './db';
+import { replaceState } from './restore';
 import { TapPoint } from './tap-points';
 import type { BaseCarrier, IfFrequency, RfFrequency } from './units';
 
@@ -64,6 +65,11 @@ export class Coupler {
 
   snapshot(): { state: CouplerState; memory: CouplerMemory } {
     return { state: structuredClone(this.state), memory: {} };
+  }
+
+  /** Puts a snapshot back, as saved. */
+  restore(saved: { state: CouplerState; memory?: CouplerMemory }): void {
+    replaceState(this.state, saved.state);
   }
 
   update(): void {

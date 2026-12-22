@@ -57,6 +57,11 @@ export class ReferenceLock {
     return isLocked;
   }
 
+  /** Puts the saved due time back. Whether a pull-in was under way stays as it was: see `resume`. */
+  restore(saved: ReferenceLockMemory): void {
+    this.lockDueMs = saved.lockDueMs;
+  }
+
   /** After a restore: sets whether a pull-in was under way, without advancing. */
   resume(isAcquiring: boolean): void {
     this.isWaiting = isAcquiring;

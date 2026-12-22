@@ -5,6 +5,7 @@ import { dbToLinearPower, linearPowerToDb } from './db';
 import { carrierTransmission, transmissionLossDb } from './filter-response';
 import { combinePhaseNoiseDbcHz, FreeRunDrift, type FreeRunDriftMemory, LO_PHASE_NOISE_DBC_HZ, loErrorHz } from './lo-reference';
 import { ReferenceLock } from './reference-lock';
+import { replaceState } from './restore';
 import { SignalOrigin } from './signal-origin';
 import type { dB, dBm, IfCarrier, IfFrequency, MHz, RfCarrier, RfFrequency } from './units';
 
@@ -164,7 +165,20 @@ export class Lnb {
     memory?: LnbMemory,
   ) {
     this.state = { ...Lnb.defaultState(), ...state };
-    const { lockDueMs, drift, ...rest } = memory ?? {
+    this.lock = new ReferenceLock(ctx);
+    // A PLL LNB without its reference free-runs: 20 ppm start, 5 ppm per root hour, 200 ppm bound.
+    this.drift = new FreeRunDrift(() => ctx.random('lnb'), 5, 20, 200);
+    this.memory = this.loadMemory(memory);
+  }
+
+  /** Puts a snapshot back. The last outputs stay until the next step. */
+  restore(saved: { state: LnbState; memory?: LnbMemory }): void {
+    replaceState(this.state, { ...Lnb.defaultState(), ...saved.state });
+    this.memory = this.loadMemory(saved.memory);
+  }
+
+  private loadMemory(saved?: LnbMemory): Omit<LnbMemory, 'lockDueMs' | 'drift'> {
+    const { lockDueMs, drift, ...own } = saved ?? {
       powerOnTimestampMs: null,
       lastRunMs: null,
       compressionDb: 0,
@@ -174,11 +188,9 @@ export class Lnb {
       isReferencePresent: true,
       isReferenceWarmedUp: true,
     };
-    this.memory = { ...rest };
-    this.lock = new ReferenceLock(ctx, { lockDueMs });
-    // A PLL LNB without its reference free-runs: 20 ppm start, 5 ppm per root hour, 200 ppm bound.
-    this.drift = new FreeRunDrift(() => ctx.random('lnb'), 5, 20, 200);
+    this.lock.restore({ lockDueMs });
     this.drift.restore(drift);
+    return own;
   }
 
   snapshot(): { state: LnbState; memory: LnbMemory } {

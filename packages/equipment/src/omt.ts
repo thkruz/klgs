@@ -1,6 +1,7 @@
 import { dbToPowerRatio, linearPolarizationLossWithXpdDb } from 'rftk';
 import type { EquipmentContext } from './context';
 import { dbToLinearPower, linearPowerToDb } from './db';
+import { replaceState } from './restore';
 import { SignalOrigin } from './signal-origin';
 import type { dB, dBm, RfCarrier } from './units';
 
@@ -84,15 +85,22 @@ export class Omt {
   }
 
   /** A new unit draws its scatter from the 'omt' stream. A restored one keeps what it was built with. */
-  constructor(ctx: EquipmentContext, state: OmtState = Omt.defaultState(), memory?: OmtMemory) {
+  constructor(private readonly ctx: EquipmentContext, state: OmtState = Omt.defaultState(), memory?: OmtMemory) {
     this.state = { ...Omt.defaultState(), ...state };
-    if (memory) {
-      this.memory = structuredClone(memory);
-      return;
-    }
-    const unitIsolationDb = this.state.crossPolIsolation + ctx.random('omt').next() * 5;
+    this.memory = memory ? structuredClone(memory) : this.newUnit();
+  }
+
+  /** Puts a snapshot back. The last outputs and input stay until the next step. */
+  restore(saved: { state: OmtState; memory?: OmtMemory }): void {
+    replaceState(this.state, { ...Omt.defaultState(), ...saved.state });
+    this.memory = saved.memory ? structuredClone(saved.memory) : this.newUnit();
+  }
+
+  /** A unit with no memory gets its own isolation, drawn above the figure in its settings. */
+  private newUnit(): OmtMemory {
+    const unitIsolationDb = this.state.crossPolIsolation + this.ctx.random('omt').next() * 5;
     this.state.crossPolIsolation = unitIsolationDb;
-    this.memory = { unitIsolationDb, nominalInsertionLossDb: this.state.insertionLoss, txOut: [] };
+    return { unitIsolationDb, nominalInsertionLossDb: this.state.insertionLoss, txOut: [] };
   }
 
   snapshot(): { state: OmtState; memory: OmtMemory } {

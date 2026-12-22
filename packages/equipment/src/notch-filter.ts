@@ -1,5 +1,6 @@
 import type { EquipmentContext } from './context';
 import { carrierTransmission, notchPowerResponse, transmissionLossDb } from './filter-response';
+import { replaceState } from './restore';
 import { SignalOrigin } from './signal-origin';
 import type { dB, dBm, IfCarrier, MHz } from './units';
 
@@ -80,6 +81,11 @@ export class NotchFilter {
   snapshot(): { state: NotchFilterState; memory: NotchFilterMemory } {
     const [a, b, c] = this.state.notches;
     return { state: { ...this.state, notches: [{ ...a }, { ...b }, { ...c }] }, memory: {} };
+  }
+
+  /** Puts a snapshot back, as saved. The last outputs stay until the next step. */
+  restore(saved: { state: NotchFilterState; memory?: NotchFilterMemory }): void {
+    replaceState(this.state, saved.state);
   }
 
   setPower(isPowered: boolean): NotchFilterAction | null {

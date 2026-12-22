@@ -4,6 +4,7 @@ import type { EquipmentContext } from './context';
 import { dbToLinearPower, linearPowerToDb } from './db';
 import { FreeRunDrift, LO_PHASE_NOISE_DBC_HZ, loErrorHz } from './lo-reference';
 import { ReferenceLock } from './reference-lock';
+import { replaceState } from './restore';
 import { SignalOrigin } from './signal-origin';
 import { type ThermalSample, ThermalTrendLog } from './thermal-trend';
 import type { dB, dBm, Hertz, IfCarrier, MHz, RfCarrier, RfFrequency } from './units';
@@ -157,24 +158,35 @@ export class Buc {
     memory?: BucMemory,
   ) {
     this.state = { ...Buc.defaultState(), ...state };
-    this.referenceLock = new ReferenceLock(ctx, memory?.referenceLock);
+    this.referenceLock = new ReferenceLock(ctx);
     this.drift = new FreeRunDrift(() => ctx.random('buc'), DRIFT_PPM_PER_SQRT_HOUR, DRIFT_INITIAL_PPM, DRIFT_LIMIT_PPM);
-    if (!memory) {
-      this.memory = {
-        lastThermalRunMs: null,
-        isThermalPrimed: false,
-        isCurrentPrimeDue: false,
-        isLogBackfillDue: true,
-        thermalOffsetC: 0,
-        coolingFactor: 1,
-        excessCurrentA: 0,
-      };
-      return;
-    }
-    const { referenceLock: _lock, drift, temperatureLog, ...own } = memory;
-    this.memory = { ...own };
+    this.memory = this.loadMemory(memory);
+  }
+
+  /** Puts a snapshot back. The last outputs and input stay until the next step. */
+  restore(saved: { state: BucState; memory?: BucMemory }): void {
+    replaceState(this.state, { ...Buc.defaultState(), ...saved.state });
+    this.memory = this.loadMemory(saved.memory);
+  }
+
+  private loadMemory(saved?: BucMemory): Omit<BucMemory, 'referenceLock' | 'drift' | 'temperatureLog'> {
+    const { referenceLock, drift, temperatureLog, ...own } = saved ?? {
+      lastThermalRunMs: null,
+      isThermalPrimed: false,
+      isCurrentPrimeDue: false,
+      isLogBackfillDue: true,
+      thermalOffsetC: 0,
+      coolingFactor: 1,
+      excessCurrentA: 0,
+      referenceLock: { lockDueMs: null },
+      drift: { isRunning: false, ppm: 0 },
+      temperatureLog: [],
+    };
+    this.referenceLock.restore(referenceLock);
     this.drift.restore(drift);
-    (this.temperatureLog.samples as ThermalSample[]).push(...temperatureLog.map((s) => ({ ...s })));
+    const samples = this.temperatureLog.samples as ThermalSample[];
+    samples.splice(0, samples.length, ...temperatureLog.map((s) => ({ ...s })));
+    return own;
   }
 
   snapshot(): { state: BucState; memory: BucMemory } {

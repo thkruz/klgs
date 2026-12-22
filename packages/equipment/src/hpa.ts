@@ -2,6 +2,7 @@ import { im3ProductsDbm, outputBackoffFromP1dbDb } from 'rftk';
 import { type AmplifierModel, amplifierFromDatasheet, carrierToIm3Db, inputForOutputDbm, outputPowerDbm } from './amplifier-models';
 import type { EquipmentContext } from './context';
 import { dbToLinearPower, linearPowerToDb } from './db';
+import { replaceState } from './restore';
 import { SignalOrigin } from './signal-origin';
 import type { dB, dBm, Hertz, RfCarrier, RfFrequency } from './units';
 
@@ -91,6 +92,10 @@ const NO_IMD_DBC = -80;
 /** Product pairs grow as the square of the carrier count. */
 const MAX_IM_CARRIERS = 4;
 
+function initialMemory(): HpaMemory {
+  return { lastThermalRunMs: null, isThermalPrimed: false, twoToneInputDbm: null, carrierToIm3Db: null };
+}
+
 /**
  * High power amplifier: a memoryless curve behind an input attenuator. The composite drive goes through the curve and
  * every carrier gets the composite gain. Intermodulation products and regrowth shoulders are reported apart from the
@@ -101,7 +106,7 @@ export class Hpa {
   outputs: RfCarrier[] = [];
   /** IM3 products or regrowth shoulders at the output. */
   distortion: RfCarrier[] = [];
-  private memory: HpaMemory = { lastThermalRunMs: null, isThermalPrimed: false, twoToneInputDbm: null, carrierToIm3Db: null };
+  private memory: HpaMemory = initialMemory();
   private input: HpaInput | null = null;
   private cachedModel: AmplifierModel | null = null;
   private modelKey = '';
@@ -133,6 +138,12 @@ export class Hpa {
 
   snapshot(): { state: HpaState; memory: HpaMemory } {
     return { state: { ...this.state }, memory: { ...this.memory } };
+  }
+
+  /** Puts a snapshot back. The last outputs and input stay until the next step. */
+  restore(saved: { state: HpaState; memory?: HpaMemory }): void {
+    replaceState(this.state, { ...Hpa.defaultState(), ...saved.state });
+    this.memory = saved.memory ? { ...saved.memory } : initialMemory();
   }
 
   get model(): AmplifierModel {

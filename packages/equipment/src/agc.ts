@@ -1,5 +1,6 @@
 import type { Clock } from './context';
 import { dbToLinearPower, linearPowerToDb } from './db';
+import { replaceState } from './restore';
 import { SignalOrigin } from './signal-origin';
 import type { dB, dBm, IfCarrier } from './units';
 
@@ -52,6 +53,10 @@ const LIMIT_MARGIN_DB = 0.5;
 /** Loop step, ms. The host calls `update` 60 times per simulated second. */
 const STEP_MS = 16.67;
 
+function initialMemory(): AgcMemory {
+  return { isLevelled: false, hangStartMs: null, isNoiseOnly: false, noiseOnlySinceMs: null };
+}
+
 function detectorReading(mw: number): dBm {
   return (mw > 0 ? Math.max(DETECTOR_FLOOR_DBM, linearPowerToDb(mw)) : DETECTOR_FLOOR_DBM) as dBm;
 }
@@ -63,7 +68,7 @@ function detectorReading(mw: number): dBm {
 export class Agc {
   state: AgcState;
   outputs: IfCarrier[] = [];
-  private memory: AgcMemory = { isLevelled: false, hangStartMs: null, isNoiseOnly: false, noiseOnlySinceMs: null };
+  private memory: AgcMemory = initialMemory();
   private isInputPowered = true;
   private isRepositioning = false;
 
@@ -93,6 +98,12 @@ export class Agc {
 
   snapshot(): { state: AgcState; memory: AgcMemory } {
     return { state: { ...this.state }, memory: { ...this.memory } };
+  }
+
+  /** Puts a snapshot back. The last outputs and input flags stay until the next step. */
+  restore(saved: { state: AgcState; memory?: AgcMemory }): void {
+    replaceState(this.state, saved.state);
+    this.memory = saved.memory ? { ...saved.memory } : initialMemory();
   }
 
   get isNoiseOnly(): boolean {

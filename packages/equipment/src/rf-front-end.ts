@@ -122,6 +122,16 @@ export interface RfFrontEndSnapshot {
   };
 }
 
+type Modules = Omit<RfFrontEndSnapshot, 'cables' | 'links'>;
+
+/** A snapshot to put back. A module without memory starts from its settings. */
+export type RfFrontEndRestore = {
+  [M in keyof Modules]: { state: Modules[M]['state']; memory?: Modules[M]['memory'] };
+} & {
+  cables?: RfCableLosses;
+  links?: RfFrontEndSnapshot['links'];
+};
+
 export class RfFrontEnd {
   cables: RfCableLosses;
   readonly omt: Omt;
@@ -152,6 +162,26 @@ export class RfFrontEnd {
     // The filter reloads its setting when built. A fault written into the saved figures must survive.
     if (saved) this.filter.state = structuredClone(saved.filter.state);
     if (from?.links) this.resume(from.links);
+  }
+
+  /**
+   * Puts a snapshot into this front end, keeping every module and state object. The snapshot's `links` replace what
+   * is on the lines. Without them the lines keep what they carry until the next step, so restoring the values the
+   * front end already has changes nothing. Clock and random streams are the host's to restore.
+   */
+  restore(saved: RfFrontEndRestore): void {
+    const from = structuredClone(saved);
+    this.cables = from.cables ?? {};
+    this.omt.restore(from.omt);
+    this.buc.restore(from.buc);
+    this.hpa.restore(from.hpa);
+    this.lnb.restore(from.lnb);
+    this.filter.restore(from.filter);
+    this.notchFilter.restore(from.notchFilter);
+    this.agc.restore(from.agc);
+    this.coupler.restore(from.coupler);
+    this.gpsdo.restore(from.gpsdo);
+    if (from.links) this.resume(from.links);
   }
 
   /** Advances the chain by one 1/60 s step. */
