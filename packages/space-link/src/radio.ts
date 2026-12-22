@@ -63,15 +63,18 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 const above = (v: unknown): v is number => finite(v) && v > 0;
 const list = (v: unknown, n: number): boolean => Array.isArray(v) && v.length === n && v.every(finite);
 
+/** Carriers a craft may declare, Hz: from VHF to Ka band and a little more. The dish and path models do not hold far outside it. */
+const carrierHz = (v: unknown): v is number => finite(v) && v >= 100e6 && v <= 50e9;
+
 /** The radio of a hello's `craft` object, or null when there is none or it makes no sense. */
 export function parseCraftRadio(v: any): CraftRadio | null {
   const d = v?.downlink; const u = v?.uplink;
-  if (!above(d?.frequencyHz) || !above(d.powerW) || !above(d.bitRateBps) || !finite(d.requiredEbN0Db)) return null;
-  if (!above(u?.frequencyHz) || !above(u.systemTemperatureK) || !above(u.bitRateBps) || !finite(u.requiredEbN0Db)) return null;
+  if (!carrierHz(d?.frequencyHz) || !above(d.powerW) || !above(d.bitRateBps) || !finite(d.requiredEbN0Db)) return null;
+  if (!carrierHz(u?.frequencyHz) || !above(u.systemTemperatureK) || !above(u.bitRateBps) || !finite(u.requiredEbN0Db)) return null;
   if (!finite(v.lineLossDb) || v.lineLossDb < 0 || !Array.isArray(v.antennas) || v.antennas.length === 0 || v.antennas.length > 16) return null;
   for (const a of v.antennas) {
     if (!list(a?.boresight, 3) || Math.abs(Math.hypot(...(a.boresight as number[])) - 1) > 1e-3) return null;
-    if (!finite(a.peakGainDbi) || !finite(a.floorGainDbi) || !above(a.beamwidthDeg) || a.beamwidthDeg >= 180) return null;
+    if (!finite(a.peakGainDbi) || !finite(a.floorGainDbi) || !finite(a.beamwidthDeg) || a.beamwidthDeg < 0.01 || a.beamwidthDeg >= 180) return null;
   }
   return v as CraftRadio;
 }

@@ -3,10 +3,12 @@ import { TapPoint } from '@klgs/equipment';
 import { DEFAULT_GROUND_RADIO } from '@klgs/space-link';
 import { MAX_CATCH_UP_STEPS, ReceiveChain } from '../src/receiveChain';
 
+const ANTENNA_K = 42;
+
 function rig(seed = 'test') {
   let t = Date.UTC(2026, 11, 19, 6);
   const chain = new ReceiveChain(seed, () => t);
-  const run = (ms: number, carrierDbm: number | null = -90) => { t += ms; chain.step(carrierDbm); };
+  const run = (ms: number, carrierDbm: number | null = -90) => { t += ms; chain.step(carrierDbm, ANTENNA_K); };
   return { chain, run };
 }
 
@@ -19,13 +21,16 @@ describe('the receive chain of the first station', () => {
     expect(chain.view().lnaInputDbm).toBeCloseTo(-97.5, 9);
   });
 
-  it('gives the link the same numbers as no equipment model while healthy', () => {
+  it('gives the link the noise of the LNA and mixer alone, and adds the antenna noise once in its own reading', () => {
+    // LNA 0.6 dB: 290 (10^0.06 - 1) = 42.965 K. Mixer 16 dB behind 40 dB: 290 (10^1.6 - 1) / 10^4 = 1.126 K.
+    const lnbK = 42.965 + 1.126;
     const { chain, run } = rig();
     for (const ms of [0, 1000, 60_000, 3_600_000]) {
       run(ms);
       const g = chain.ground();
-      expect(g.receive!.systemTemperatureK).toBeCloseTo(150, 6);
-      expect(g).toEqual({ ...DEFAULT_GROUND_RADIO, receive: { ...DEFAULT_GROUND_RADIO.receive, systemTemperatureK: g.receive!.systemTemperatureK } });
+      expect(g.receive!.receiverK).toBeCloseTo(lnbK, 2);
+      expect(g.transmit).toEqual(DEFAULT_GROUND_RADIO.transmit);
+      expect(chain.view().systemTemperatureK).toBeCloseTo(ANTENNA_K + lnbK, 2);
     }
     expect(chain.view()).toMatchObject({ lnb: { powered: true, referenceLocked: true }, gpsdo: { locked: true, warmingUp: false }, conditions: [] });
   });

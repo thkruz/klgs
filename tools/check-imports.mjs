@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ALLOWED = {
-  'packages/equipment': ['@klgs/rf-environment'],
+  'packages/equipment': [],
   'packages/rf-environment': ['@klgs/equipment'],
   'packages/station': ['@klgs/equipment', '@klgs/rf-environment'],
   'packages/mission': ['@klgs/station'],

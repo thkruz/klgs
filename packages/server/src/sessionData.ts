@@ -228,13 +228,16 @@ export async function writeCsv(dir: string, id: string, o: CsvOptions, write: (c
   return rows;
 }
 
-/** Commands issued in a session, from the event log (sent and refused), as CSV. */
+/** Commands issued in a session, from the event log (sent and refused), as CSV. Faults the instructor injects are left out: anyone may download this file. */
 export async function writeCommandsCsv(dir: string, id: string, write: (chunk: string) => Promise<void> | void): Promise<number> {
   await write('utc,target,event,command,args,commandId,role,position,reason\n');
   let n = 0;
   const names = new Map<unknown, string>();
+  const hidden = new Set<unknown>();
   for await (const e of readEvents(dir, id)) {
     const d = e.detail ?? {};
+    if (d.name === 'SET_FAULT') hidden.add(d.commandId);
+    if (d.name === 'SET_FAULT' || (d.commandId !== undefined && hidden.has(d.commandId))) continue;
     if (e.kind === 'verification') {
       // Craft's answer to a command (accepted, completed, rejected, failed): one row per stage.
       await write([new Date(e.t).toISOString(), e.target ?? '', String(d.stage ?? 'verification'), names.get(d.commandId) ?? '', '',

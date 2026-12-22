@@ -1,0 +1,9 @@
+{
+ "loads": {"light":{"maxDb":3,"timeConstantS":900},"mid":{"maxDb":6,"timeConstantS":600},"heavy":{"maxDb":8,"timeConstantS":400}},
+ "runs": [
+  {"name":"build melt rebuild hold","startDb":0,"segments":[[600,1,"mid",null,false,3.792723352971346],[120,1,"mid",null,true,1.792723352971353],[300,0.5,"mid",null,false,2.7233696526960554],[100,1,null,null,false,2.7233696526960554],[50,1,null,null,true,1.890036319362725],[1000,1,null,null,true,0]]},
+  {"name":"heater overrun then off then on","startDb":0,"segments":[[900,1,"heavy",0.4,true,4.7727855353669915],[200,1,"heavy",0.4,false,6.042595481731988],[100,1,"heavy",0.4,true,5.885534371883633],[100,1,"heavy",null,true,4.218867705216972]]},
+  {"name":"authored starting ice","startDb":2,"segments":[[60,1,null,null,false,2],[600,1,"mid",null,false,4.528482235314231],[400,1,null,null,true,0]]},
+  {"name":"long steps","startDb":0,"segments":[[1,1800,"mid",null,false,5.7012775897928165],[1,120,"mid",null,true,3.7012775897928165],[1,3600,"heavy",0.5,true,8],[3,700,"light",0.2,true,0.0877914951989025]]}
+ ]
+}

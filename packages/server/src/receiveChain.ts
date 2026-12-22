@@ -2,16 +2,14 @@ import { LNB_FRONT_END_GAIN_DB, RfFrontEnd, SignalOrigin, SimulationClock, TapPo
 import type { RfCarrier, RfFrontEndInput, RfFrontEndSnapshot } from '@klgs/equipment';
 import type { ReceiveChainView } from '@klgs/mission/api';
 import { DEFAULT_GROUND_RADIO } from '@klgs/space-link';
-import type { GroundRadio } from '@klgs/space-link';
 import { cascadeNoise, noiseFigureDbToTemperatureK } from 'rftk';
+import type { StationRadio } from './stationLink';
 
 /** S-band downlink of the first station. */
 const DOWNLINK_HZ = 2245e6;
 /** Local oscillator that puts the downlink inside the LNB's IF passband: 4000 - 2245 = 1755 MHz. */
 const LO_MHZ = 4000;
 const LNB_GAIN_DB = 55;
-/** System noise temperature of the healthy station, K: what the link assumes without any equipment model. */
-const HEALTHY_SYSTEM_K = DEFAULT_GROUND_RADIO.receive!.systemTemperatureK;
 const STEPS_PER_SECOND = 60;
 /** Most steps run for one gap. Older time only moves the clock, so warm-up and lock timers still see it. */
 export const MAX_CATCH_UP_STEPS = 300;
@@ -20,16 +18,16 @@ const RECEIVE_MODULES = new Set(['lnb', 'filter', 'notchFilter', 'agc', 'gpsdo']
 
 /**
  * Where the chain's carriers enter, relative to the link's carrier. The link gives the power at the LNA input, with dish
- * gain and feed loss already counted. A healthy front end adds no loss between its feed port and its LNA (its nominal
- * feed loss is part of that figure), so the same power goes in.
+ * gain and feed loss already counted. A healthy front end adds no loss between its feed port and its LNA (the dish
+ * description has the feed loss), so the same power goes in.
  */
 export const feedCarrierDbm = (lnaInputDbm: number): number => lnaInputDbm;
 
 /** The receive equipment of the first station, stepped in fixed steps along the session's time. */
 export class ReceiveChain {
   readonly frontEnd: RfFrontEnd;
-  /** Antenna noise at the LNA input, K: what the LNB's own noise leaves of the healthy system temperature. */
-  readonly antennaNoiseK: number;
+  /** Antenna noise at the LNA input, K, as the link last gave it. The feed's own noise is in it, the LNB's is not. */
+  private antennaNoiseK: number | null = null;
   private readonly clock: SimulationClock;
   private readonly startMs: number;
   private steps = 0;
@@ -48,17 +46,17 @@ export class ReceiveChain {
       { gainDb: LNB_FRONT_END_GAIN_DB, noiseTemperatureK: noiseFigureDbToTemperatureK(lnb.state.lnaNoiseFigure) },
       { gainDb: 0, noiseTemperatureK: noiseFigureDbToTemperatureK(lnb.state.mixerNoiseFigure) },
     ]).noiseTemperatureK;
-    this.antennaNoiseK = HEALTHY_SYSTEM_K - lnb.state.noiseTemperature;
   }
 
-  /** Runs the steps that are due, with this carrier at the LNA input (null: no signal). */
-  step(carrierDbm: number | null): void {
+  /** Runs the steps that are due, with this carrier (null: no signal) and this antenna noise at the LNA input. */
+  step(carrierDbm: number | null, antennaNoiseK: number): void {
+    this.antennaNoiseK = antennaNoiseK;
     const due = Math.floor(((this.now() - this.startMs) * STEPS_PER_SECOND) / 1000) - this.steps;
     if (due <= 0) return;
     const run = Math.min(due, MAX_CATCH_UP_STEPS);
     this.clock.step(due - run);
     this.carrierDbm = carrierDbm;
-    const input = this.input();
+    const input = this.input(antennaNoiseK);
     for (let i = 0; i < run; i++) {
       this.clock.step();
       this.frontEnd.update(input);
@@ -66,13 +64,13 @@ export class ReceiveChain {
     this.steps += due;
   }
 
-  /** The ground side of the link as of the last step. */
-  ground(): GroundRadio {
-    const systemTemperatureK = this.systemTemperatureK();
-    return {
-      ...DEFAULT_GROUND_RADIO,
-      receive: systemTemperatureK === null ? null : { systemTemperatureK, feedLossDb: DEFAULT_GROUND_RADIO.receive!.feedLossDb },
-    };
+  /**
+   * The equipment side of the link as of the last step. The LNB's noise covers its LNA and mixer. The passive losses after
+   * its 55 dB of gain would add under 0.1 K and are left out.
+   */
+  ground(): StationRadio {
+    const { lnb } = this.frontEnd;
+    return { receive: lnb.isLivePowered ? { receiverK: lnb.state.noiseTemperature } : null, transmit: DEFAULT_GROUND_RADIO.transmit };
   }
 
   view(): ReceiveChainView {
@@ -97,13 +95,13 @@ export class ReceiveChain {
 
   snapshot(): RfFrontEndSnapshot { return this.frontEnd.snapshot(); }
 
-  /** Antenna noise plus the LNB's own; null while the LNB cannot receive. */
+  /** Antenna noise plus the LNB's own; null while the LNB cannot receive or before the first step. */
   private systemTemperatureK(): number | null {
     const { lnb } = this.frontEnd;
-    return lnb.isLivePowered ? this.antennaNoiseK + lnb.state.noiseTemperature : null;
+    return lnb.isLivePowered && this.antennaNoiseK !== null ? this.antennaNoiseK + lnb.state.noiseTemperature : null;
   }
 
-  private input(): RfFrontEndInput {
+  private input(antennaNoiseK: number): RfFrontEndInput {
     const carriers: RfCarrier[] = this.carrierDbm === null ? [] : [{
       signalId: 'downlink', frequency: DOWNLINK_HZ as RfCarrier['frequency'], power: feedCarrierDbm(this.carrierDbm) as RfCarrier['power'],
       // The link does not say how wide the carrier is; 1 MHz sits well inside the IF filter.
@@ -112,7 +110,7 @@ export class ReceiveChain {
     }];
     return {
       antenna: {
-        isPowered: true, rxCarriers: carriers, noiseAtLnaK: this.antennaNoiseK, polarizationDeg: 0, isLoopback: false,
+        isPowered: true, rxCarriers: carriers, noiseAtLnaK: antennaNoiseK, polarizationDeg: 0, isLoopback: false,
         isRepositioning: false, isLinearFeed: false,
       },
       transmit: { carriers: [], loopbackCarriers: [] },

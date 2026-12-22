@@ -64,6 +64,14 @@ describe('the modeled radio link in a ground session', () => {
     expect(late.pointingErrorDeg).toBeGreaterThan(0.5); expect(late.downMarginDb!).toBeLessThan(good.downMarginDb! - 0.4);
   });
 
+  it('a stale orbit misses the craft: the dish follows the schedule while the craft is elsewhere', () => {
+    const r = make(); const { mid } = r.pass();
+    for (let i = 0; i < 20; i++) { r.state(mid + i * 1000, { offsetS: 60 }); r.att(); r.step(1000); }
+    const now = r.snap().instructor!.link!.now!;
+    expect(now.elDeg).toBeGreaterThan(0); expect(now.pointingErrorDeg).toBeGreaterThan(3); expect(now.downMarginDb!).toBeLessThan(-3);
+    expect(r.received()).toBe(0); expect(r.snap().view!.radio!.state).toBe('none');
+  });
+
   it('no carrier while the craft does not transmit', () => {
     const r = make(); r.state(r.pass().mid, { transmitting: false }); expect(r.snap().view!.radio!.state).toBe('none');
   });
@@ -115,7 +123,11 @@ describe('the modeled radio link in a ground session', () => {
     const r = make(); r.state(r.pass().mid); r.att(); r.step(1000); r.snap(); r.step(1000);
     const { radio, receiveChain } = r.snap().view!;
     expect(receiveChain!.lnaInputDbm).toBeCloseTo(radio!.carrierDbm!, 6);
-    expect(receiveChain!.systemTemperatureK).toBeCloseTo(150, 6);
+    // Sky, spillover, feed and LNB: well under the 150 K once assumed, and never under the feed and LNB alone (75.6 K).
+    const systemK = receiveChain!.systemTemperatureK!;
+    expect(systemK).toBeGreaterThan(80); expect(systemK).toBeLessThan(100);
+    // The link and the chain use one temperature: Eb/N0 = C - 10 log10(k T) - 10 log10(bit rate).
+    expect(radio!.ebN0Db!).toBeCloseTo(radio!.carrierDbm! - 30 + 228.5992 - 10 * Math.log10(systemK) - 10 * Math.log10(radio!.bitRateBps), 3);
     expect(receiveChain!.outputDbm).not.toBeNull();
   });
 
