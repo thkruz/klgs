@@ -173,6 +173,54 @@ describe('resume on restart', () => {
   });
 });
 
+describe('command log across a restart', () => {
+  const log = async (s: RunningServer, role: 'operator' | 'instructor' = 'operator') => (await state(s, role)).view?.commands ?? [];
+
+  it('keeps the records, takes a late verification, sends again and does not reuse an id', async () => {
+    const dir = fresh();
+    const { s, f } = await runFirst(dir);
+    f.beacon();
+    await waitFor(async () => (await state(s)).view?.mode, 'beacon');
+    const i = instructor(s); await i.opened;
+    i.send({ type: 'fault', fault: 1, active: true });
+    i.send({ type: 'command', name: 'PING' });
+    const ping = await waitFor(async () => (await log(s)).find((c) => c.name === 'PING' && c.stage === 'completed'), 'completed');
+    // already on disk, so a crash would not lose it
+    expect(readRunFile(dir)!.commands!.targets.sim!.records.map((r) => r.name)).toContain('PING');
+    f.close(); await stop(s);
+    const saved = readRunFile(dir)!;
+    saved.commands!.nextId += 1_000_000; // as if the clock of the restarted server were behind
+    writeRunFile(dir, saved);
+
+    const s2 = await start(dir);
+    expect((await log(s2)).map((c) => c.name)).not.toContain('SET_FAULT');
+    const f2 = await connectSim(s2); f2.beacon();
+    await waitFor(async () => (await state(s2)).view?.mode, 'beacon after restart');
+    expect((await log(s2)).find((c) => c.commandId === ping.commandId)).toMatchObject({ stage: 'completed', sends: 1 });
+    const i2 = instructor(s2); await i2.opened;
+    i2.send({ type: 'resend', commandId: ping.commandId });
+    const again = await waitFor(async () => (await log(s2)).find((c) => c.commandId === ping.commandId && c.stages.length > ping.stages.length), 'verification of the resend');
+    expect(again).toMatchObject({ name: 'PING', sends: 2 });
+    expect(f2.received.filter((c) => c.commandId === ping.commandId)).toHaveLength(1);
+    i2.send({ type: 'command', name: 'PING' });
+    const next = await waitFor(async () => (await log(s2)).find((c) => c.commandId !== ping.commandId && c.name === 'PING'), 'new command');
+    expect(next.commandId).toBeGreaterThanOrEqual(saved.commands!.nextId);
+    await stop(s2);
+  });
+
+  it('resumes a run file written without a command log', async () => {
+    const dir = fresh();
+    const { s, f } = await runFirst(dir);
+    f.close(); await stop(s);
+    const old = readRunFile(dir)!; delete old.commands;
+    writeRunFile(dir, old);
+    const s2 = await start(dir);
+    expect(s2.ground.resumed).toBe(true);
+    expect(s2.ground.missionId).toBe(old.missionId);
+    await stop(s2);
+  });
+});
+
 describe('adoption of a run that predates the run file', () => {
   it('rebuilds the clock, schedule and ack from events.jsonl and mission.json', async () => {
     const dir = fresh();

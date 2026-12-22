@@ -81,6 +81,10 @@ export class CommandIds {
   private value: number;
   constructor(startMs: number, epochMs = Date.UTC(2026, 0, 1)) { this.value = (Math.floor((startMs - epochMs) / 1000) * 16) >>> 0; }
   next(): number { return this.value++ >>> 0; }
+  /** The number the next id follows from, for a host that saves it. */
+  get upcoming(): number { return this.value; }
+  /** Never go back below a saved `upcoming`, whatever the clock says after a restart. */
+  skipTo(saved: number) { this.value = Math.max(this.value, saved); }
 }
 
 export class Commanding<C extends CommandHeader> {

@@ -253,6 +253,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       clearInterval(timer);
       for (const ws of [...wsFlight.clients, ...wsConsole.clients]) ws.terminate();
       await new Promise<void>((ok) => server.close(() => ok()));
+      ground.close();
     },
   };
 }

@@ -176,4 +176,9 @@ describe('state', () => {
     const last = new CommandIds(2 ** 28 * 1000 - 1000, 0); for (let i = 0; i < 16; i++) last.next();
     expect(last.next()).toBe(0); // ids are 32 bits
   });
+  it('command ids skip to a saved number and never go back', () => {
+    const a = new CommandIds(10_000, 0); a.next();
+    const b = new CommandIds(0, 0); b.skipTo(a.upcoming); expect(b.next()).toBe(161);
+    b.skipTo(5); expect(b.next()).toBe(162);
+  });
 });

@@ -15,7 +15,7 @@ import type {
 } from '@klgs/mission/api';
 import { GoBoard, POSITIONS } from '@klgs/mission/positions';
 import { CommandIds, Commanding } from '@klgs/mission/commanding';
-import type { CommandLink, CommandOptions, LinkMode } from '@klgs/mission/commanding';
+import type { CommandingSnapshot, CommandLink, CommandOptions, LinkMode } from '@klgs/mission/commanding';
 import { INSTRUCTOR_OPS, KLSAT_COMMANDS, verificationReport } from '@klgs/mission-klsat/commands';
 import { TokenStore } from './pairing';
 import { ImageCache } from '@klgs/payload/imageCache';
@@ -280,6 +280,10 @@ export class Ground implements ReplayHost {
       this.t[id].clockAnchor = { realMs: rec.sentAtMs, missionS: 0 };
     }
     for (const id of ['sim', 'phone'] as const) { const h = r.hold?.[id]; if (h) this.t[id].hold = { armedS: h.armedS ?? null, untilMs: h.untilMs ?? null, procedure: !!h.procedure }; }
+    if (r.commands) {
+      for (const id of TARGETS) { const saved = r.commands.targets[id]; if (saved) this.commanding[id] = this.commandingFor(id, saved); }
+      this.commandIds.skipTo(r.commands.nextId);
+    }
     // the event log the consoles show: the last 500 events of the session
     this.events = readEventsSync(join(this.missionDir, 'events.jsonl')).filter((e) => e.target !== 'replay').slice(-500) as InstructorView['events'];
   }
@@ -290,6 +294,8 @@ export class Ground implements ReplayHost {
     this.event('history_restored', undefined, { packets: n });
     return n;
   }
+  /** The server stops: keep what arrived since the last save, such as verifications. */
+  close() { this.saveRun(); }
   private saveRun() {
     const sent: RunFile['sent'] = {};
     for (const id of ['sim', 'phone'] as const) { const x = this.t[id].scheduleSent; if (x) sent[id] = { ...x }; }
@@ -301,6 +307,7 @@ export class Ground implements ReplayHost {
         version: 1, missionId: this.missionId, startedAtMs: prev?.startedAtMs ?? this.startedAtMs, updatedAtMs: this.now(), scheduleSource: this.scheduleSource,
         scheduleFile: process.env.KLSAT_SCHEDULE_FILE ?? prev?.scheduleFile ?? null, linkMode: this.linkModeConfigured,
         schedule: this.schedule, scheduleMeta: this.scheduleMeta, sent, hold,
+        commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
   }
@@ -704,7 +711,7 @@ export class Ground implements ReplayHost {
     const disabled = id === 'bench' || id === 'hackrf' ? 'SignalBench is receive-only' : id === 'replay' ? 'replay: commands are disabled, the console shows a recording' : null;
     return { disabled, connected: !!s.link && !!s.hello, linkMode: this.linkModeOf(s), inContact: this.contactOf(s).yes };
   }
-  private commandingFor(id: TargetId): Commanding<Command> {
+  private commandingFor(id: TargetId, saved?: CommandingSnapshot<Command>): Commanding<Command> {
     return new Commanding(id, KLSAT_COMMANDS, {
       now: () => this.now(), nextId: () => this.commandIds.next(), link: () => this.commandLink(id),
       prepare: (cmd, rec) => { if (cmd.opcode === OPCODE.GET_IMAGE) this.askForMissing(this.t[id], cmd, rec); },
@@ -714,8 +721,9 @@ export class Ground implements ReplayHost {
         this.ifaces.tx(id, bytes.length, true);
         this.logPacket('tx', id, bytes, summarize(cmd));
       },
-      event: (kind, detail) => this.event(kind, id, detail),
-    });
+      // a sent command is saved at once: after a crash it could not be resent or matched to its verification
+      event: (kind, detail) => { this.event(kind, id, detail); if (kind === 'command_sent') this.saveRun(); },
+    }, saved);
   }
   /** GET_IMAGE asks only for the chunks that are missing when part of the image is here and the craft can send a part. */
   private askForMissing(s: TargetState, cmd: Command, rec: CommandRecord) {
