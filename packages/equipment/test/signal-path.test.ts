@@ -11,6 +11,7 @@ import {
   totalRxGainDb,
 } from '../src/signal-path';
 import { TapPoint } from '../src/tap-points';
+import type { NotchConfig } from '../src/notch-filter';
 
 const path = (over: Partial<SignalPathState> = {}): SignalPathState => ({
   antenna: { isPowered: true, noiseAtLnaK: 45 },
@@ -81,6 +82,34 @@ describe('receive path accounting', () => {
       [TapPoint.RX_RF_POST_OMT]: 0,
       [TapPoint.RX_RF_POST_LNA]: 60,
     });
+  });
+
+  it('takes the post-LNA losses off the noise once', () => {
+    const lossy = path({
+      lnb: { isPowered: true, isLivePowered: true, gainDb: 60, noiseTemperatureK: 50, compressionDb: 3 },
+      cables: { bucToHpaDb: 1, hpaToFeedDb: 0.5, rxIfDb: 10 },
+    });
+    const ktbDbm = 10 * Math.log10(1.380649e-23 * 95 * 20e6) + 30;
+    expect(preAgcNoiseDbm(lossy)).toBeCloseTo(ktbDbm + 60 - 3 - 10 - 2, 9);
+    expect(gainToTapDb(lossy, TapPoint.RX_RF_POST_LNA)).toBe(57);
+    expect(gainToTapDb(lossy, TapPoint.RX_IF)).toBe(55);
+  });
+
+  it('takes the notches and the LNB passband off the noise over the filter band', () => {
+    // Mean of a flat spectrum over 20 MHz through |H|^2.
+    const lossDb = (h: (offsetMHz: number) => number) => {
+      let sum = 0;
+      for (let i = 0; i < 20000; i++) sum += h(-10 + (i + 0.5) / 1000);
+      return -10 * Math.log10(sum / 20000);
+    };
+    const at = (centreMHz: number, notches: NotchConfig[] = []) =>
+      preAgcNoiseDbm(path()) - preAgcNoiseDbm(path({ noiseBand: { centreHz: centreMHz * 1e6, isDirectSampling: false, notches } }));
+    const notch = { centerFrequency: 1500, bandwidth: 10, depth: 30, enabled: true } as NotchConfig;
+    expect(at(1500)).toBe(0);
+    expect(at(1500, [{ ...notch, enabled: false }])).toBe(0);
+    expect(at(1500, [notch])).toBeCloseTo(lossDb((x) => 1 - (1 - 1e-3) / (1 + (x / 5) ** 8)), 3);
+    // Centred on the 2150 MHz edge: a 25 MHz skirt, third order.
+    expect(at(2150)).toBeCloseTo(lossDb((x) => (x <= 0 ? 1 : 1 / (1 + (x / 25) ** 6))), 3);
   });
 
   it('passes nothing past a stage without power', () => {

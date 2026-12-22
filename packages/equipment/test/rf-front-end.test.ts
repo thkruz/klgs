@@ -65,6 +65,44 @@ describe('RfFrontEnd', () => {
     expect(rf.tapOutputs.b.power).toBeCloseTo(carrierAtTapDbm - 20, 6);
   });
 
+  it('gives noise ahead of the AGC every loss after the LNB that the carriers pay', () => {
+    const measure = ({ rxIf = 0, postLna = 0, carrierDbm = -90, notch = false } = {}) => {
+      const { clock, rf } = rig();
+      rf.lnb.state.gain = 55 as never;
+      rf.lnb.state.noiseTemperature = receiverK;
+      rf.agc.state.minGain = 20 as never;
+      rf.agc.state.maxGain = 20 as never;
+      rf.cables = { rxIf };
+      // IF 1980 MHz; the notch sits beside the carrier, inside the 20 MHz noise band.
+      if (notch) rf.notchFilter.setNotch(0, { centerFrequency: 1987 as never, bandwidth: 4 as never, depth: 40 as never, enabled: true });
+      const world = newWorld();
+      world.antenna.noiseAtLnaK = 40;
+      world.antenna.rxCarriers = [{ ...carrier('down', 4.1e9, carrierDbm, 5e6), polarization: 'V' } as never];
+      const input = toInput(world);
+      input.plant.postLnaLossDb = postLna;
+      clock.step();
+      rf.update(input);
+      const noise = externalNoiseDbm(rf.pathState());
+      const [out] = rf.tapCarriers()[TapPoint.RX_IF];
+      return { noise, cn: out.power - noise, compression: rf.lnb.compressionDb };
+    };
+    // LNA 0.6 dB, then the 16 dB mixer behind the 40 dB front end: the second stage adds 1.1 K.
+    const receiverK = 290 * (10 ** 0.06 - 1) + (290 * (10 ** 1.6 - 1)) / 10 ** 4;
+    const cnDb = -90 - (10 * Math.log10(1.380649e-23 * (40 + receiverK) * 20e6) + 30);
+
+    const clean = measure();
+    expect(clean.cn).toBeCloseTo(cnDb, 6);
+    expect(measure({ rxIf: 10 }).cn).toBeCloseTo(cnDb, 6);
+    expect(measure({ postLna: 6 }).cn).toBeCloseTo(cnDb, 6);
+    expect(measure({ rxIf: 10 }).noise).toBeCloseTo(clean.noise - 10, 6);
+
+    const driven = measure({ carrierDbm: -50 });
+    expect(driven.compression).toBeGreaterThan(0.05);
+    expect(driven.noise).toBeCloseTo(clean.noise - driven.compression, 6);
+
+    expect(clean.noise - measure({ notch: true }).noise).toBeGreaterThan(0.5);
+  });
+
   it('names the module on every condition', () => {
     const { clock, rf } = rig();
     rf.lnb.setPower(false);

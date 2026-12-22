@@ -39,6 +39,44 @@ function checkInversion(actual: any, expected: any, seen: Set<string>): void {
   }
 }
 
+// What the original left off the noise ahead of the AGC, dB, by sample. The IF cable is 3 dB in every sample.
+const CABLE_DB = 3;
+/** LNB compression with a transmit loop driving its input. */
+const COMPRESSION_DB: Record<number, number> = { 66: 0.858, 67: 0.858, 70: 99.835 };
+/** Notch in the filter band (38 to 44), and the band of a loop carrier on the LNB passband skirt (66, 67). */
+const BAND_LOSS_DB: Record<number, number> = { 38: 0.469, 39: 0.469, 40: 0.469, 41: 0.469, 42: 3.106, 43: 3.106, 44: 3.106, 66: 4.966, 67: 4.966 };
+
+/**
+ * Where the noise fix departs from the recording: the noise now pays the post-LNA losses, so the AGC, which levels
+ * carriers and noise together, settles a little higher. Asserts the corrected values, then puts back the recorded
+ * ones. RX IF powers are still compared, with the change of AGC gain taken out.
+ */
+function checkNoiseLosses(now: any, was: any, n: number): void {
+  const compression = COMPRESSION_DB[n] ?? 0;
+  const extraGain = now.states.agc.currentGain - was.states.agc.currentGain;
+  // Noise only reaches the AGC lower, so its gain can rise by no more than the cable loss.
+  expect(extraGain).toBeGreaterThanOrEqual(-1e-9);
+  expect(extraGain).toBeLessThanOrEqual(CABLE_DB + 1e-9);
+
+  if (was.externalNoise !== null) {
+    expect(now.externalNoise - extraGain, `sample ${n} noise`).toBeCloseTo(was.externalNoise - CABLE_DB - compression - (BAND_LOSS_DB[n] ?? 0), 2);
+    now.externalNoise = was.externalNoise;
+  }
+  // gain[1] is RX IF, gain[7] is RX RF post LNA; -Infinity is saved as null.
+  if (was.gain[1] !== null) {
+    expect(now.gain[1] - extraGain, `sample ${n} RX IF gain`).toBeCloseTo(was.gain[1] - CABLE_DB - compression, 2);
+    now.gain[1] = was.gain[1];
+  }
+  if (compression && was.gain[7] !== null) {
+    expect(now.gain[7], `sample ${n} post-LNA gain`).toBeCloseTo(was.gain[7] - compression, 2);
+    now.gain[7] = was.gain[7];
+  }
+  now.lines[1].forEach((carrier: any[], i: number) => (carrier[2] -= extraGain));
+  if (now.coupled[1].power !== null) now.coupled[1].power -= extraGain;
+  // The AGC meters and gain follow from the loop's history.
+  for (const key of ['currentGain', 'inputPower', 'outputPower']) now.states.agc[key] = was.states.agc[key];
+}
+
 describe('RF front end parity', () => {
   it('matches the recorded session', () => {
     const samples = JSON.parse(JSON.stringify(rfFrontEndScript(rfFrontEndDriver()))) as unknown[];
@@ -47,6 +85,7 @@ describe('RF front end parity', () => {
     const inverted = new Set<string>();
     for (let i = 0; i < recorded.length && found.length === 0; i++) {
       checkInversion(samples[i], recorded[i], inverted);
+      checkNoiseLosses(samples[i], recorded[i], i);
       differences(samples[i], recorded[i], `sample ${i}`, found);
     }
     expect(found.slice(0, 25)).toEqual([]);

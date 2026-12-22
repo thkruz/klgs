@@ -174,7 +174,7 @@ export class RfFrontEnd {
       loopbackCarriers: this.buc.state.isLoopback ? this.buc.outputs : [],
       reference: this.reference(),
       isSupplyPowered: plant.isLnbSupplyPowered,
-      ifCableLossDb: this.cableLossDb('rxIf') + plant.postLnaLossDb,
+      ifCableLossDb: this.rxIfLossDb(input),
     });
     this.filter.update({ carriers: this.lnb.outputs, loopbackCarriers: transmit.loopbackCarriers });
     this.notchFilter.update({ carriers: this.filter.outputs });
@@ -208,12 +208,31 @@ export class RfFrontEnd {
         isLivePowered: lnb.isLivePowered,
         gainDb: lnb.state.gain,
         noiseTemperatureK: lnb.state.noiseTemperature,
+        compressionDb: lnb.isLivePowered ? lnb.compressionDb : 0,
       },
       filter: { isPowered: filter.state.isPowered, bandwidthMHz: filter.state.bandwidth, insertionLossDb: filter.state.insertionLoss },
       agc: { isBypassed: agc.state.isBypassed, currentGainDb: agc.state.currentGain },
       buc: { gainDb: this.buc.state.gain },
       hpa: { gainDb: this.hpa.state.gain },
-      cables: { bucToHpaDb: this.cableLossDb('bucToHpa'), hpaToFeedDb: this.cableLossDb('hpaToFeed') },
+      cables: { bucToHpaDb: this.cableLossDb('bucToHpa'), hpaToFeedDb: this.cableLossDb('hpaToFeed'), rxIfDb: this.rxIfLossDb(this.input) },
+      noiseBand: this.noiseBand(),
+    };
+  }
+
+  private rxIfLossDb(input: RfFrontEndInput | null): number {
+    return this.cableLossDb('rxIf') + (input?.plant.postLnaLossDb ?? 0);
+  }
+
+  /** The IF filter's band: its fixed centre, or else the strongest received carrier it is following. */
+  private noiseBand(): SignalPathState['noiseBand'] {
+    const fixedMHz = this.filter.state.centerFrequency;
+    const strongest = this.lnb.outputs.reduce<IfCarrier | null>((best, c) => (!best || c.power > best.power ? c : best), null);
+    const centreHz = fixedMHz !== undefined ? fixedMHz * 1e6 : strongest?.frequency;
+    if (centreHz === undefined) return undefined;
+    return {
+      centreHz,
+      isDirectSampling: this.lnb.state.isDirectSampling ?? false,
+      notches: this.notchFilter.state.isPowered ? this.notchFilter.state.notches : [],
     };
   }
 

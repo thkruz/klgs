@@ -8,13 +8,18 @@
 
 import { dbToPowerRatio } from 'rftk';
 import { dbToLinearPower } from './db';
+import { transmissionLossDb } from './filter-response';
+import { DIRECT_SAMPLING_PASSBAND_HIGH_HZ, DIRECT_SAMPLING_PASSBAND_LOW_HZ, LNB_IF_PASSBAND_HIGH_HZ, LNB_IF_PASSBAND_LOW_HZ, lnbPassbandPower } from './lnb';
 import { lossNoiseAtOutputK, noiseFigureToK, T0_K, thermalNoiseDbm } from './noise';
+import { type NotchConfig, notchSetResponse } from './notch-filter';
 import { TapPoint } from './tap-points';
 
 /** Noise figure assumed for the receiver while the LNB is not running, dB. */
 export const DEFAULT_FALLBACK_NOISE_FIGURE_DB = 1.0;
 /** Stands in for the transmit chain's own noise, which is not modelled, K. */
 const TX_NOISE_K = 290;
+/** Points across the noise band for the notch and passband average. */
+const NOISE_BAND_POINTS = 960;
 
 export interface SignalPathState {
   /** Null when no antenna is connected (a bench set-up). */
@@ -25,12 +30,15 @@ export interface SignalPathState {
     fallbackReceiverNoiseFigureDb?: number;
   };
   omt: { isPowered: boolean; insertionLossDb: number; excessRxInsertionLossDb: number };
-  lnb: { isPowered: boolean; isLivePowered: boolean; gainDb: number; noiseTemperatureK: number };
+  lnb: { isPowered: boolean; isLivePowered: boolean; gainDb: number; noiseTemperatureK: number; compressionDb?: number };
   filter: { isPowered: boolean; bandwidthMHz: number; insertionLossDb: number };
   agc: { isBypassed: boolean; currentGainDb: number };
   buc: { gainDb: number };
   hpa: { gainDb: number };
-  cables: { bucToHpaDb: number; hpaToFeedDb: number };
+  /** `rxIfDb` is every loss between the LNB and the IF filter. */
+  cables: { bucToHpaDb: number; hpaToFeedDb: number; rxIfDb?: number };
+  /** Where the filter's noise band sits in the IF, and what shapes it there. Left out when nothing places the band. */
+  noiseBand?: { centreHz: number; isDirectSampling: boolean; notches: readonly NotchConfig[] };
 }
 
 /** Antenna noise alone at the LNA input, K. Loss above the OMT's built value attenuates it and adds its own. */
@@ -57,9 +65,34 @@ export function agcGainDb(path: SignalPathState): number {
   return path.agc.isBypassed ? 0 : path.agc.currentGainDb;
 }
 
-/** LNB gain less the IF filter's insertion loss: the gain ahead of the AGC. */
+/** LNB gain as compressed: every signal and the noise pay the compression. */
+function lnaGainDb(path: SignalPathState): number {
+  return path.lnb.gainDb - (path.lnb.compressionDb ?? 0);
+}
+
+/** The flat gain ahead of the AGC: LNB, IF cable and the IF filter's insertion loss. */
 export function preAgcGainDb(path: SignalPathState): number {
-  return path.lnb.gainDb - path.filter.insertionLossDb;
+  return lnaGainDb(path) - (path.cables.rxIfDb ?? 0) - path.filter.insertionLossDb;
+}
+
+/** What the LNB passband and the notches take off the noise in the filter's band, dB. */
+export function noiseBandLossDb(path: SignalPathState): number {
+  const band = path.noiseBand;
+  const widthHz = path.filter.bandwidthMHz * 1e6;
+  if (!band || !(widthHz > 0)) return 0;
+  const lowHz = band.isDirectSampling ? DIRECT_SAMPLING_PASSBAND_LOW_HZ : LNB_IF_PASSBAND_LOW_HZ;
+  const highHz = band.isDirectSampling ? DIRECT_SAMPLING_PASSBAND_HIGH_HZ : LNB_IF_PASSBAND_HIGH_HZ;
+  const active = band.notches.filter((n) => n.enabled);
+  const startHz = band.centreHz - widthHz / 2;
+  if (active.length === 0 && startHz >= lowHz && startHz + widthHz <= highHz) return 0;
+
+  const notch = notchSetResponse(active);
+  let sum = 0;
+  for (let i = 0; i < NOISE_BAND_POINTS; i++) {
+    const f = startHz + ((i + 0.5) / NOISE_BAND_POINTS) * widthHz;
+    sum += lnbPassbandPower(f, lowHz, highHz) * notch(f);
+  }
+  return transmissionLossDb(sum / NOISE_BAND_POINTS);
 }
 
 export function totalRxGainDb(path: SignalPathState): number {
@@ -69,7 +102,7 @@ export function totalRxGainDb(path: SignalPathState): number {
 /** Noise in the IF filter's bandwidth ahead of the AGC, dBm. */
 export function preAgcNoiseDbm(path: SignalPathState): number {
   if (!path.filter.isPowered) return Number.NEGATIVE_INFINITY;
-  return thermalNoiseDbm(systemNoiseK(path), path.filter.bandwidthMHz * 1e6) + preAgcGainDb(path);
+  return thermalNoiseDbm(systemNoiseK(path), path.filter.bandwidthMHz * 1e6) + preAgcGainDb(path) - noiseBandLossDb(path);
 }
 
 /** The same in mW, as the AGC takes it. */
@@ -112,7 +145,7 @@ export function gainToTapDb(path: SignalPathState, tapPoint: TapPoint): number {
     case TapPoint.RX_RF_POST_OMT:
       return isAntennaUp && omt.isPowered ? 0 : dead;
     case TapPoint.RX_RF_POST_LNA:
-      return isAntennaUp && omt.isPowered && lnb.isPowered ? lnb.gainDb : dead;
+      return isAntennaUp && omt.isPowered && lnb.isPowered ? lnaGainDb(path) : dead;
     case TapPoint.RX_IF:
       return isAntennaUp && omt.isPowered && lnb.isPowered && filter.isPowered ? totalRxGainDb(path) : dead;
     case TapPoint.TX_RF_POST_BUC:
