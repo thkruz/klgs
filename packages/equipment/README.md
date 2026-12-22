@@ -31,3 +31,12 @@ the clock's step count.
 - A module given no `memory` starts from its settings, as its constructor does. An OMT then draws a new isolation figure.
 - What is on the lines stays until the next step, so restoring the current values never empties an output. A front end snapshot with `links` puts those back instead.
 - The clock and the random streams belong to the host, which restores them itself.
+
+## The antenna's RF side
+
+`Antenna` takes a dish description (`DishConfig`) and applies it to carriers. `dish.ts` holds the same math as plain functions: gain, pattern, pointing loss, beamwidth, feed loss and polarization mismatch.
+
+- A receive carrier comes in with the power an isotropic antenna at the site would receive, so EIRP less path, gas and rain loss, and with the angle from boresight to its source. It leaves at the LNA input.
+- A transmit carrier comes in at the feed and leaves as EIRP on boresight. The host takes `pointingLossDb` off for each direction.
+- Pointing, path loss, gas and rain belong to the host. It passes gas and rain attenuation to the noise, G/T and C/N cost methods.
+- `S_BAND_LEO_3M7` is a 3.7 m S-band dish for low orbit. All of its values are assumed.
