@@ -13,8 +13,10 @@ Path losses for a ground station, and contracts for a composable RF environment:
 
 `path.ts` and `PathEnvironment` compute what a path costs: free space and rain from `rftk`, plus extra loss the host names. They import only types from `@klgs/equipment`.
 
-- The host brings the gas loss (`gasLossDb`) and the share of the slant path that rain fills (`rainPathFactor`). This package ships no dataset and no rain cell model.
+- The host brings the gas loss (`gasLossDb`) and the share of the slant path that rain fills (`rainPathFactor`). This package ships no dataset, and there is no default rain cell model.
 - Sources give EIRP toward the site and the emitted frequency. `arrivals` are what an isotropic antenna at the site receives, ready for `Antenna` once the host adds `offAxisDeg`.
 - `noiseInput` and `uplink` use the same path losses. The uplink is charged rain on the path to its target.
 - A carrier with no polarization is charged rain at a tilt of 45 degrees.
+- `authoredRainCellFactor` is an authored single rain cell model, not a published method. A host may pass it as `rainPathFactor`.
+- `FeedIce` builds up and melts the ice on one antenna's feed from the load and heater the host gives it.
 - There is no fading.
