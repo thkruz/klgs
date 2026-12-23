@@ -1,0 +1,13 @@
+{
+  "name": "@klgs/link-security",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CCSDS space data link security: SDLS and its extended procedures",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  }
+}
