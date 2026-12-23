@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { TmSender, encodeClcw, encodeSpacePacket } from '@klgs/link-frames';
-import { exportSecretKeyFile, trainingKeyFileFor } from '@klgs/link-security';
+import { encodeFsr, exportSecretKeyFile, trainingKeyFileFor } from '@klgs/link-security';
 import { NO_RESPONSE_MS } from '@klgs/mission/systems/timeline';
 import type { LinkProcedure, LinkProcedureArgs } from '@klgs/mission/api';
 import { LINK_FOLDER, LinkStore, linkFileName } from '../src/linkFile';
@@ -328,6 +328,19 @@ describe('a disk that takes nothing', () => {
   });
 });
 
+describe('numbers left out at a start', () => {
+  const crashes = (b: Bench) => { for (let i = 0; i < 150; i++) b.crash(); b.connect(); b.run(); };
+  it('count until the craft has a frame, so a lost frame does not lead out of its window', () => {
+    const b = new Bench().up; crashes(b);
+    b.rate.up = 0.5; expect(b.safe(1)).toBeNull(); b.run(3); b.rate.up = 0;
+    crashes(b); expect(b.safe(2)).toBeNull(); expect(b.ids()).toEqual([2]);
+  });
+  it('count anew after a frame that the craft reports', () => {
+    const b = new Bench().up; crashes(b); const skipped = () => new Map(b.security.snapshot().skipped).get(4);
+    b.run(3); expect(skipped()).toBe(900); b.safe(1); expect(skipped()).toBe(900); b.run(3); expect(skipped()).toBeUndefined();
+  });
+});
+
 describe('restart of either side', () => {
   const cases = (['ground', 'craft', 'both'] as const).flatMap((who) => [[who, 'kept', 'kept'], [who, 'empty', 'kept'], [who, 'kept', 'empty'], [who, 'empty', 'empty']] as const)
     .filter(([who, ground, craft]) => (who !== 'craft' || ground === 'kept') && (who !== 'ground' || craft === 'kept'));
@@ -481,6 +494,25 @@ describe('downlink frames without protection', () => {
     expect(b.link.frames()[0]).toMatchObject({ vc: 7, type: 'idle', result: 'ok' });
     b.run(30); expect(b.reports).toEqual([]);
   });
+  const liar = (n: number) => new TmSender({
+    scid: SCID, frameLength: TM_FRAME_LENGTH, fecf: true, idleVc: 7,
+    ocf: () => encodeFsr({ alarm: true, badSequence: false, badMac: n % 2 === 0, badSa: n % 2 === 1, lastSpi: 1 + (n % 5), lastSequence: n & 0xff }),
+  });
+  it('takes no security report from an idle frame while the keys fit, and still shows a real one', () => {
+    const b = new Bench().up; b.safe(1); b.run(3);
+    const { fsr } = b.security.view();
+    for (let i = 0; i < 300; i++) { b.link.receive(encodeDownlink(liar(i).idleFrame())); b.run(); }
+    expect(b.reports).toEqual([]); expect(b.security.view().fsr).toMatchObject({ lastSpi: fsr!.lastSpi, sequence: fsr!.sequence, alarm: false });
+    b.link.airForeign(b.onAir.at(-1)!, 0); b.run(3);
+    expect(b.reports).toEqual(['The spacecraft rejected a command frame: a sequence number that is old or too far ahead']);
+  });
+  it('shows one unverified text for such reports when no frame passes with the keys', () => {
+    const b = new Bench(new LinkCraft(SCID), false); b.resync();
+    b.craft = new LinkCraft(SCID); b.connect(); b.security.connected(); b.run(3);
+    for (let i = 0; i < 100; i++) { b.link.receive(encodeDownlink(liar(i).idleFrame())); b.run(); }
+    expect(b.reports.filter((t) => /spacecraft/.test(t) && /reject/.test(t))).toEqual([expect.stringMatching(/^Not verified: /)]);
+    expect(b.security.view().fsr).toBeNull();
+  });
   it('leaves COP-1 enough reports with one telemetry frame a second', () => {
     const b = new Bench().up;
     for (let n = 1; n <= 20; n++) { expect(b.command(n)).toBeNull(); b.run(3, 1); expect(b.last(n)).toBe('confirmed'); }
@@ -620,6 +652,33 @@ describe('the start of COP-1', () => {
     b.run(1); expect(b.link.directive('init-ad', undefined)).toMatch(/did not report yet/);
     b.run(4); expect(b.link.directive('init-ad', undefined)).toBeNull();
     b.command(2); b.run(); expect(b.ids()).toEqual([2]); expect(b.last(2)).toBe('confirmed');
+  });
+});
+
+describe('a craft that connects again and asks for a repetition', () => {
+  /** The craft missed one frame and got the next one, so its report has the retransmit flag. */
+  const asking = () => {
+    const b = new Bench().up; b.command(1); b.run(2);
+    b.rate.up = 0.5; b.command(2); b.rate.up = 0; b.command(3);
+    expect(b.craft.farm.report().retransmit).toBe(true);
+    b.link.disconnected('test'); b.onAir = []; b.events = []; return b;
+  };
+  const sets = (b: Bench) => b.events.filter((e) => e.kind === 'cop1_directive');
+  it('starts the service with Set V(R) once, and sends no frame of before', () => {
+    const b = asking(), vr = b.craft.farm.report().reportValue; b.connect(); b.run(3);
+    expect(b.link.view()).toMatchObject({ fop: { state: 1 }, clcw: { retransmit: false, reportValue: vr } });
+    expect(b.onAir).toHaveLength(1); expect(b.events.some((e) => e.kind === 'cop1_alert')).toBe(false);
+    expect(sets(b)).toEqual([{ kind: 'cop1_directive', detail: expect.objectContaining({ directive: 'init-ad-set-vr', value: vr, auto: true }) }]);
+    expect(b.last(2)).toBe('unknown'); expect(b.last(3)).toBe('unknown');
+    expect(b.command(4)).toBeNull(); b.run(2); expect(b.ids()).toEqual([1, 4]); expect(b.last(4)).toBe('confirmed');
+  });
+  it('tries it once per connection', () => {
+    const b = asking(); b.rate.up = 0.5; b.connect(); b.run(60); expect(sets(b).filter((e) => e.detail.auto)).toHaveLength(1);
+    b.rate.up = 0; b.connect(); b.run(3); expect(b.link.view().fop.state).toBe(1);
+  });
+  it.each(['lockout', 'wait'] as const)('leaves %s to an operator', (flag) => {
+    const b = asking(), report = b.craft.farm.report(); b.craft.farm.report = () => ({ ...report, [flag]: true });
+    b.connect(); b.run(10); expect(b.onAir).toEqual([]); expect(b.link.view().fop.state).toBe(6);
   });
 });
 

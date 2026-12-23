@@ -23,7 +23,7 @@ const RESET_WAIT_MS = 5000;
 const MAX_REPAIRS = 3;
 /**
  * Numbers left out at the start of a server that did not stop in order: SAFE goes out also when its number could not be stored.
- * From FEW_FROM numbers without a frame on, it is a few only, and MAX_SKIPPED is the end: the window of the craft is 1024.
+ * From FEW_FROM numbers without a frame on board on, it is a few only, and MAX_SKIPPED is the end: the window of the craft is 1024.
  */
 const RESTART_SKIP = 32, FEW_SKIP = 4, FEW_FROM = 512, MAX_SKIPPED = 900;
 /** The older copy is one save behind the newest file, and that save can be the skip of a start. */
@@ -50,7 +50,7 @@ export interface LinkSecuritySaved {
   verified: [number, number][];
   /** Changes made here that the craft may not have. The same procedure sends them again. */
   unconfirmed: string[];
-  /** Per uplink association, the numbers that starts left out since its last frame. */
+  /** Per uplink association, the numbers that starts left out since the last frame that the craft reported. */
   skipped?: [number, number][];
   /** A one-way mark of the first keys that these keys come from. */
   firstKeys?: string;
@@ -132,6 +132,8 @@ export class LinkSecurity implements LinkProtection {
   private doubt: SaTable | null = null;
   private repairs = 0;
   private told = false;
+  /** The craft's reports without protection were mentioned on this connection. */
+  private toldUnverified = false;
   private readonly skipped: Map<number, number>;
   private firstKeys: string | undefined;
   private lost: boolean;
@@ -171,7 +173,7 @@ export class LinkSecurity implements LinkProtection {
   private up(vcid: number, mapId: number): Channel { return { link: 'tc', scid: this.o.scid, vcid, mapId }; }
   private down(vcid: number): Channel { return { link: 'tm', scid: this.o.scid, vcid }; }
   /** A new connection. Returns whether both sides should start again together before the first command. */
-  connected(): boolean { this.disconnected(); this.strange = 0; this.repairs = 0; this.told = false; return this.fresh || this.lost; }
+  connected(): boolean { this.disconnected(); this.strange = 0; this.repairs = 0; this.told = false; this.toldUnverified = false; return this.fresh || this.lost; }
   disconnected() { this.endReset('the connection of the craft ended'); }
   /**
    * The ground should start a resynchronization by itself: it can not use its own numbers, or the craft has other keys or lower numbers,
@@ -192,11 +194,7 @@ export class LinkSecurity implements LinkProtection {
     const channel = this.up(vc, mapId), spi = this.sas.sendingSa(channel);
     return spi !== null && this.sas.operationalFor(channel).includes(spi) ? null : 'no security association with an active key works on this channel';
   }
-  protect(vc: number, segment: SegmentHeader, data: Uint8Array): TcParts {
-    const parts = this.apply(this.sas, vc, segment, data);
-    this.skipped.delete(this.sas.sendingSa(this.up(vc, segment.mapId))!);
-    return parts;
-  }
+  protect(vc: number, segment: SegmentHeader, data: Uint8Array): TcParts { return this.apply(this.sas, vc, segment, data); }
   protectAgain(vc: number, segment: SegmentHeader, data: Uint8Array): TcParts | null { return this.doubt && this.apply(this.doubt, vc, segment, data); }
   private apply(sas: SaTable, vc: number, segment: SegmentHeader, data: Uint8Array): TcParts {
     // The MAC covers the virtual channel and the segment header; the other header bits count as zero.
@@ -217,7 +215,7 @@ export class LinkSecurity implements LinkProtection {
       if (this.strange !== null) this.strange++;
       const { mismatch } = this;
       if (mismatch && !this.told) { this.told = true; this.o.report('link_security', 'caution', mismatch); }
-      this.reject(`down ${got.status} ${vc}`, `The ground rejected a telemetry frame on virtual channel ${vc}: ${REJECTED[got.status]} (association ${got.spi})`);
+      this.reject(`down ${got.status} ${vc}`, `The ground rejected a telemetry frame on virtual channel ${vc}: ${REJECTED[got.status]}${got.status === 'bad-spi' ? '' : ` (association ${got.spi})`}`);
       return null;
     }
     if (!this.lost && !this.pending) { this.strange = null; this.repairs = 0; this.doubt = null; this.told = false; }
@@ -227,14 +225,25 @@ export class LinkSecurity implements LinkProtection {
     return clear;
   }
   clear(vc: number) { this.reject(`down clear ${vc}`, `The ground rejected a telemetry frame on virtual channel ${vc}: that channel has no protection, so anybody could have sent it`); }
-  report(ocf: Uint8Array): boolean {
+  report(ocf: Uint8Array, clear: boolean): boolean {
     if (!isFsr(ocf)) return false;
     let value: FrameSecurityReport;
     try { value = decodeFsr(ocf); } catch { return true; }
-    const last = this.fsr?.value;
     const why = value.badMac ? REJECTED['bad-mac'] : value.badSequence ? REJECTED['bad-sequence'] : value.badSa ? REJECTED['bad-spi'] : null;
+    if (clear) {
+      // Anybody can send this one. It is worth a hint only while no frame passes with the keys, so that no real report can come.
+      if ((why || value.alarm) && !this.toldUnverified && (this.strange ?? 0) >= STRANGE_FRAMES) {
+        this.toldUnverified = true;
+        this.o.report('frame_rejected', 'caution', 'Not verified: a report without protection says that the spacecraft rejects command frames. Anybody could have sent it');
+      }
+      return true;
+    }
+    const last = this.fsr?.value;
     const isNew = !last || last.lastSpi !== value.lastSpi || last.lastSequence !== value.lastSequence || last.badMac !== value.badMac || last.badSequence !== value.badSequence || last.badSa !== value.badSa;
-    if (why && isNew) this.reject(`up ${why}`, `The spacecraft rejected a command frame: ${why} (association ${value.lastSpi}, number ending ${value.lastSequence})`);
+    // A good frame that came after the last report has a number of this run, so the craft is past the numbers that were left out.
+    if (last && isNew && !why) this.skipped.delete(value.lastSpi);
+    // Without the numbers of the frame, so that repeats join one row of the log. The view has them.
+    if (why && isNew) this.reject(`up ${why}`, `The spacecraft rejected a command frame: ${why}`);
     else if (value.alarm && !last?.alarm) this.reject('alarm', 'The spacecraft reports a security alarm: it rejected one or more command frames');
     this.fsr = { at: this.o.clock(), value };
     return true;

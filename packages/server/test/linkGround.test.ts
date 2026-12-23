@@ -22,7 +22,7 @@ afterAll(() => {
 });
 const PING = { type: 'command', name: 'PING' } as ClientMessage, SAFE = { type: 'command', name: 'SET_MODE', mode: 0, confirmed: true } as ClientMessage;
 
-interface RigOptions { framed?: boolean; network?: boolean; radio?: boolean; dir?: string; resume?: string; craft?: LinkCraft; t?: number; keyFile?: string; target?: 'sim' | 'phone'; fresh?: boolean }
+interface RigOptions { framed?: boolean; network?: boolean; radio?: boolean; dir?: string; resume?: string; craft?: LinkCraft; t?: number; keyFile?: string; target?: 'sim' | 'phone'; fresh?: boolean; diskFull?: boolean }
 function rig(o: RigOptions = {}) {
   const target = o.target ?? 'sim', framed = o.framed ?? true, dir = o.dir ?? folder();
   let t = o.t ?? START, wall = 0;
@@ -30,6 +30,9 @@ function rig(o: RigOptions = {}) {
     sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test',
     now: () => t + wall, clock: () => t, network: o.network, resumeSession: o.resume, newSession: o.fresh, random: () => 0.25, linkKeyFile: o.keyFile,
   });
+  // What the server does once it listens.
+  if (o.diskFull) mkdirSync(join(dir, LINK_FOLDER, `${LINK_FILE}.tmp`, 'x'), { recursive: true });
+  g.startLinks();
   const craft = o.craft ?? new LinkCraft(SCID), seq = new SequenceCounter();
   const texts: any[] = [], raw: Uint8Array[] = [], ran: Command[] = [], plain: Command[] = [];
   let connected = true, answers = true;
@@ -404,6 +407,18 @@ describe('numbers after a server that did not stop in order', () => {
     const b = again(a, { framed: false }), repaired = full(b); b.hello(link); expect(accepted(b)).toBe(1); repaired();
     const c = again(b, { framed: false }), fixed = full(c); c.hello(link); expect(accepted(c)).toBe(1); fixed();
     expect(accepted(again(c))).toBe(1);
+  });
+  it('says what the first SAFE may do when the numbers can not be written at the start, and a second one works', () => {
+    const a = rig(); a.run(3000); expect(accepted(a)).toBe(1);
+    const b = again(a, { diskFull: true }); expect(b.g.linkCautions).toEqual([expect.stringMatching(/may refuse the first SAFE[^]*second one works/)]);
+    expect(accepted(b)).toBe(1);
+    full(b)(); const c = again(b, { diskFull: true }); expect(c.g.linkCautions).toHaveLength(1); expect(accepted(c)).toBe(0); expect(accepted(c)).toBe(1);
+  });
+  it('uses no numbers for a start that never got to run', () => {
+    const a = rig(); a.run(3000); expect(accepted(a)).toBe(1);
+    const read = () => readFileSync(join(secrets(a), LINK_FILE), 'utf8'), before = read(), store = new LinkStore(a.dir);
+    store.close(); expect(read()).toBe(before);
+    store.start(); const after = read(); expect(after).not.toBe(before); store.start(); expect(read()).toBe(after);
   });
   it('never repeats a number when the file is damaged before the next save', () => {
     const a = rig(); a.run(3000); expect(accepted(a)).toBe(1);

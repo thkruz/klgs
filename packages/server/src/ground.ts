@@ -159,7 +159,7 @@ export interface PassRecord {
   contacts: ContactRecord[] | null;
 }
 
-interface Assembly { chunkCount: number; totalLength: number; crc: number; chunks: Map<number, Uint8Array>; status: ImageInfo['status']; computed: number | null; detail: string; lastChunkAt: number; /** when the missing chunks were asked for */ askedAt?: number }
+interface Assembly { chunkCount: number; totalLength: number; crc: number; chunks: Map<number, Uint8Array>; status: ImageInfo['status']; computed: number | null; detail: string; lastChunkAt: number; /** the same in time of `clock`, which waits use */ lastChunkClock?: number; /** when the missing chunks were asked for */ askedAt?: number }
 interface TargetState {
   id: TargetId;
   link: FlightLink | null;
@@ -330,7 +330,6 @@ export class Ground implements ReplayHost {
       this.schedule = s.schedule; this.scheduleMeta = s.meta; this.scheduleSource = s.source;
     }
     this.writeMissionConfig();
-    this.startLinks();
     if (opts.network) this.network = new CommandNetwork({
       ...opts.networkExtras,
       startMs: this.now(), onUplink: (id, bytes, link) => this.uplink(id, bytes, link),
@@ -586,6 +585,7 @@ export class Ground implements ReplayHost {
   private readonly linkWritten = new Map<string, string>();
   private readonly linkSaveFailed = new Set<SentTarget>();
   private linksSavedAtMs = 0;
+  private linksStarted = false;
   /** Until when a sent command may reach the craft, by command id. */
   private readonly linkDeadlines = new Map<number, number>();
   private readonly linkNoise: Partial<Record<TargetId, Partial<Record<LinkDirection, number>>>> = {};
@@ -595,8 +595,11 @@ export class Ground implements ReplayHost {
 
   /** The first keys: a file of its own only for the simulated craft, because the app of a phone has the training keys. */
   private firstKeys(id: SentTarget, scid: number): KeyFile { return (id === 'sim' ? this.linkKeys.get(scid) : undefined) ?? trainingKeyFileFor(scid); }
-  private startLinks() {
-    for (const name of this.linkStore.start()) this.linkCautions.push(`${name} can not be written. If this server stops without a save, a command number of the space link can go out twice.`);
+  /** Call it when the server listens: a start that fails must not use up numbers. The first craft with frames does it otherwise. */
+  startLinks() {
+    if (this.linksStarted) return;
+    this.linksStarted = true;
+    for (const name of this.linkStore.start()) this.linkCautions.push(`${name} can not be written. The spacecraft may refuse the first SAFE of this start, and of the next one, because a SAFE of the start before can have used its number. Send SAFE again then: the second one works, or a later one if several went out before.`);
     for (const { target, saved } of this.linkStore.all()) {
       const { firstKeys } = saved.security, file = linkFileName(target, saved.scid);
       if (firstKeys && firstKeys !== markOf(this.firstKeys(target, saved.scid))) this.linkCautions.push(`The saved keys in ${file} come from other first keys than the key file now given (KLSAT_LINK_KEYS, or the training keys without it). The saved keys stay in use. To change to the key file: stop the server, move ${file} and ${file}.bak out of ${LINK_FOLDER}, and start the server and the simulator with the same key file.`);
@@ -611,6 +614,7 @@ export class Ground implements ReplayHost {
     s.framed = (id === 'sim' || id === 'phone') && !this.linkStore.plainTargets.includes(id) && offer?.version === 1 && Number.isInteger(offer.scid) && offer.scid >= 0 && offer.scid <= 1023;
     // A second hello can end the frames or name another craft: nothing of the link before goes on.
     if (before && (!s.framed || before.view().scid !== offer.scid)) { before.disconnected('the spacecraft ended the space link'); s.space!.security.disconnected(); this.saveLink(id as SentTarget); }
+    if (s.framed) this.startLinks();
     if (s.framed && before?.view().scid !== offer.scid) { s.space = this.newSpace(id as SentTarget, offer.scid); this.saveLink(id as SentTarget); }
     if (s.radio) s.radio.framed = s.framed;
     return s.framed;
@@ -1048,7 +1052,7 @@ export class Ground implements ReplayHost {
       a = { chunkCount: c.chunkCount, totalLength: c.totalLength, crc: c.crc32, chunks: new Map(), status: 'receiving', computed: null, detail: '', lastChunkAt: 0 };
       s.assemblies.set(c.imageId, a);
     }
-    a.chunks.set(c.chunkIndex, fromHex(c.dataHex)); a.lastChunkAt = this.now(); if (a.status === 'incomplete') a.status = 'receiving';
+    a.chunks.set(c.chunkIndex, fromHex(c.dataHex)); a.lastChunkAt = this.now(); a.lastChunkClock = this.clock(); if (a.status === 'incomplete') a.status = 'receiving';
     if (a.chunks.size >= a.chunkCount) this.finishImage(s, c.imageId, a);
   }
   private finishImage(s: TargetState, imageId: number, a: Assembly) {
@@ -1188,19 +1192,19 @@ export class Ground implements ReplayHost {
    * accepted pictures one after the other, so pieces of a picture asked for earlier count for one that waits for its turn. Pieces of
    * a picture asked for later do not: they show that this one is finished or lost.
    */
-  private pictureProgressAt(s: TargetState, rec: CommandRecord): number | null {
+  private pictureProgressAt(s: TargetState, rec: CommandRecord, time: 'lastChunkAt' | 'lastChunkClock' = 'lastChunkAt'): number | null {
     if (rec.opcode !== OPCODE.GET_IMAGE) return null;
-    let at = s.assemblies.get(rec.args.imageId)?.lastChunkAt ?? 0;
+    let at = s.assemblies.get(rec.args.imageId)?.[time] ?? 0;
     if (rec.stage === 'accepted') for (const [imageId, a] of s.assemblies) {
       const asked = this.commanding[s.id].records.findLast((r) => r.opcode === OPCODE.GET_IMAGE && r.args.imageId === imageId && r.stage !== 'refused' && r.stage !== 'rejected');
-      if (!asked || asked.commandId <= rec.commandId) at = Math.max(at, a.lastChunkAt);
+      if (!asked || asked.commandId <= rec.commandId) at = Math.max(at, a[time] ?? 0);
     }
     return at || null;
   }
   private queueFor(id: SentTarget, saved?: QueueSnapshot): CommandQueue<Command> {
     return new CommandQueue(KLSAT_COMMANDS, this.commanding[id], {
-      now: () => this.now(), link: () => this.commandLink(id), fresh: () => this.t[id].tm.contact().fresh,
-      progressAt: (rec) => this.pictureProgressAt(this.t[id], rec),
+      now: () => this.now(), clock: () => this.clock(), link: () => this.commandLink(id), fresh: () => this.t[id].tm.contact().fresh,
+      progressAt: (rec) => this.pictureProgressAt(this.t[id], rec, 'lastChunkClock'),
       event: (detail) => {
         this.event('command_queue', id, detail);
         const r = queueReport(detail, id); if (r) this.security(r);

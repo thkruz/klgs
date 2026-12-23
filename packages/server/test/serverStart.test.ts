@@ -1,59 +1,66 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { exportSecretKeyFile, KeyStore, trainingKeyFileFor } from '@klgs/link-security';
+import { exportSecretKeyFile, KeyStore, missionPlan, provision, trainingKeyFileFor } from '@klgs/link-security';
 import { startServer } from '../src/app';
 import { namedKeys } from '../src/linkKeys';
-import { LOCK_FILE, takeLock } from '../src/runLock';
+import { LINK_FOLDER, linkFileName } from '../src/linkFile';
+import { takeLock } from '../src/runLock';
+import { StartError } from '../src/startError';
 
 const dirs: string[] = [], folder = () => { const d = mkdtempSync(join(tmpdir(), 'klgs-start-')); dirs.push(d); return d; };
 afterAll(() => { for (const d of dirs) try { rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch (e) { console.error(e); } });
 const gone = () => spawnSync(process.execPath, ['-e', '']).pid;
 
+const locks = (dir: string) => readdirSync(dir).filter((n) => n.endsWith('.lock'));
+const lockOf = (dir: string, pid: number) => { const file = join(dir, `_server.${pid}.0123456789abcdef.lock`); writeFileSync(file, ''); return file; };
+
 describe('the lock of the sessions folder', () => {
   it('keeps a second server out before it writes anything, and is gone after the close', async () => {
     const dir = folder(), first = await startServer({ port: 0, sessionsDir: dir, quiet: true, broadcastMs: 1000 }), before = readdirSync(dir).sort();
-    expect(readFileSync(join(dir, LOCK_FILE), 'utf8')).toBe(String(process.pid));
+    expect(locks(dir)).toEqual([expect.stringContaining(`.${process.pid}.`)]);
     await expect(startServer({ port: 0, sessionsDir: dir, newSession: true, quiet: true })).rejects.toThrow(/Another ground server/);
     expect(readdirSync(dir).sort()).toEqual(before);
-    await first.close(); expect(existsSync(join(dir, LOCK_FILE))).toBe(false);
+    await first.close(); expect(locks(dir)).toEqual([]);
     await (await startServer({ port: 0, sessionsDir: dir, quiet: true })).close();
   });
   it('is taken over from a server that is gone, and not from one that runs', () => {
-    const dir = folder(), file = join(dir, LOCK_FILE);
-    writeFileSync(file, String(gone())); takeLock(dir)(); expect(readdirSync(dir)).toEqual([]);
+    const dir = folder();
+    lockOf(dir, gone()!); takeLock(dir)(); expect(readdirSync(dir)).toEqual([]);
     // An earlier process had the same number.
-    writeFileSync(file, String(process.pid)); takeLock(dir)();
-    writeFileSync(file, String(process.ppid)); expect(() => takeLock(dir)).toThrow(/Another ground server/); expect(existsSync(file)).toBe(true);
-    writeFileSync(file, ''); expect(() => takeLock(dir)).toThrow(/is starting/);
-    utimesSync(file, 1, 1); takeLock(dir)();
+    lockOf(dir, process.pid); takeLock(dir)(); expect(readdirSync(dir)).toEqual([]);
+    const file = lockOf(dir, process.ppid); expect(() => takeLock(dir)).toThrow(StartError); expect(() => takeLock(dir)).toThrow(/Another ground server/); expect(readdirSync(dir)).toEqual([basename(file)]);
   });
   it('is given back when the start fails', async () => {
     const dir = folder();
     await expect(startServer({ port: 0, sessionsDir: dir, resumeSession: 'm-20000101-01', quiet: true })).rejects.toThrow();
-    expect(existsSync(join(dir, LOCK_FILE))).toBe(false);
+    expect(locks(dir)).toEqual([]);
   });
+  it('is not taken when another server appears while the old lock is removed', () => {
+    const dir = folder(), old = lockOf(dir, 999_999); let other = '';
+    expect(() => takeLock(dir, (pid) => { if (pid !== 999_999) return true; other ||= lockOf(dir, process.ppid); return false; })()).not.toThrow();
+    expect(existsSync(old)).toBe(false); expect(() => takeLock(dir)).toThrow(StartError); expect(readdirSync(dir)).toEqual([basename(other)]);
+  });
+  it('goes to one of several processes at most', async () => {
+    const dir = folder(), log = join(folder(), 'log'), script = join(__dirname, 'lockRace.ts'); lockOf(dir, gone()!);
+    const codes = await Promise.all(Array.from({ length: 4 }, () => new Promise((r) => { spawn(process.execPath, ['--import', 'tsx', script, dir, log, '20'], { stdio: 'inherit' }).on('close', r); })));
+    expect(codes).toEqual([0, 0, 0, 0]); expect(readdirSync(dir)).toEqual([]);
+    expect(readFileSync(log, 'utf8')).toMatch(/^(take (\d+)\ngive \2\n)+$/);
+  }, 60_000);
 });
 
-describe('two servers that start in the same instant', () => {
-  it('gives the lock back to a server that took over the old one meanwhile, also when that one has no process number yet', () => {
-    for (const [content, why] of [['', /is starting/], [String(process.ppid), /Another ground server/]] as const) {
-      const dir = folder(), file = join(dir, LOCK_FILE); writeFileSync(file, '999999');
-      expect(() => takeLock(dir, () => { rmSync(file); writeFileSync(file, content); return false; })).toThrow(why);
-      expect(readFileSync(file, 'utf8')).toBe(content); expect(readdirSync(dir)).toEqual([LOCK_FILE]);
-    }
-  });
-  it('lets the lock appear with its process number', async () => {
-    const script = join(folder(), 'watch.mjs'), dir = folder(), file = join(dir, LOCK_FILE);
-    writeFileSync(script, `import { readFileSync } from 'node:fs'; let empty = 0; process.stdout.write('on');
-      const end = Date.now() + 1500; while (Date.now() < end) { try { if (!readFileSync(process.argv[2], 'utf8')) empty++; } catch {} } process.stdout.write(' ' + empty);`);
-    const child = spawn(process.execPath, [script, file]); let out = ''; child.stdout.on('data', (d) => { out += d; });
-    const closed = new Promise((r) => { child.on('close', r); });
-    while (!out) await new Promise((r) => setTimeout(r, 5));
-    while (child.exitCode === null) { for (let i = 0; i < 50; i++) { try { takeLock(dir)(); } catch { /* the reader has it open */ } } await new Promise((r) => setTimeout(r)); }
-    await closed; expect(out).toBe('on 0');
+describe('a start on a port that is taken', () => {
+  it('uses no numbers of the space link', async () => {
+    const dir = folder(), links = join(dir, LINK_FOLDER), name = linkFileName('sim', 0x0a1); mkdirSync(links, { recursive: true });
+    const sas = provision('ground', trainingKeyFileFor(0x0a1), missionPlan(0x0a1));
+    const text = JSON.stringify({ scid: 0x0a1, link: { version: 1, vs: 0, open: [], autoStart: true, parameters: { window: 10, t1Ms: 3000, limit: 3, timeoutType: 0 } }, security: { version: 1, sas: sas.snapshot(), craft: [], craftKeys: [], verified: [], unconfirmed: [], lost: false }, keys: exportSecretKeyFile(sas.keys) });
+    writeFileSync(join(links, name), text);
+    const first = await startServer({ port: 0, sessionsDir: folder(), quiet: true });
+    await expect(startServer({ port: first.port, sessionsDir: dir, quiet: true })).rejects.toThrow(/EADDRINUSE/); await first.close();
+    expect(readdirSync(links)).toEqual([name]); expect(readFileSync(join(links, name), 'utf8')).toBe(text);
+    await (await startServer({ port: 0, sessionsDir: dir, quiet: true })).close(); expect(readFileSync(join(links, name), 'utf8')).not.toBe(text);
   });
 });
 

@@ -308,12 +308,11 @@ async function start(opts: ServerOptions, linkKeys: LinkKeySets): Promise<Runnin
     ws.send(JSON.stringify(ground.snapshot(me.role, boundPort, me.position, ws)));
     for (const n of ground.takeNotices()) ws.send(JSON.stringify({ type: 'notice', level: 'info', text: n }));
   }
-  const timer = setInterval(() => { ground.holdTick(); ground.radioTick(); ground.queueTick(); ground.networkTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
-
   await new Promise<void>((ok, fail) => {
     server.once('error', fail);
-    server.listen(opts.port ?? 8787, '0.0.0.0', () => ok());
+    server.listen(opts.port ?? 8787, '0.0.0.0', () => { ground.startLinks(); ok(); });
   });
+  const timer = setInterval(() => { ground.holdTick(); ground.radioTick(); ground.queueTick(); ground.networkTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
   boundPort = (server.address() as { port: number }).port;
 
   return {

@@ -11,11 +11,14 @@ import { NO_RESPONSE_MS } from './systems/timeline';
 export type QueueMessage = Extract<ClientMessage, { type: 'command_queue' }>;
 
 export interface QueueHost {
+  /** The time for records. */
   now(): number;
+  /** Milliseconds for waits. It never goes back. */
+  clock(): number;
   link(): CommandLink;
   /** A live state of the spacecraft came in lately on the present connection. Nothing goes out without it. */
   fresh(): boolean;
-  /** When the spacecraft last sent something that belongs to this command, for one that takes long; null when nothing did. */
+  /** When, in time of `clock`, the spacecraft last sent something that belongs to this command, for one that takes long; null when nothing did. */
   progressAt?(rec: CommandRecord): number | null;
   /** Something to log. The snapshot already contains it. */
   event(detail: QueueEvent): void;
@@ -58,6 +61,8 @@ export class CommandQueue<C extends CommandHeader> {
   private nextId: number;
   /** The command whose answer an earlier server waited for, until the pause is logged. */
   private interrupted: StoredEntry | null = null;
+  /** The last change of the record of the command that is out, and when the queue saw it. */
+  private heard = { change: '', at: 0 };
 
   constructor(private readonly set: CommandSet<C>, private readonly commanding: Commanding<C>, private readonly host: QueueHost, saved?: QueueSnapshot) {
     const s = structuredClone(saved);
@@ -253,9 +258,15 @@ export class CommandQueue<C extends CommandHeader> {
       e.commandId = rec?.commandId ?? null;
       if (!rec || rec.stage === 'refused') return this.fail(e, 'refused', `was refused: ${rec?.reason ?? 'not a command'}`);
     }
+    this.hears(e);
     this.byItself('send', e, again ? { resend: true } : {});
   }
 
+  /** Starts the wait anew when the command went out or its record changed. After a restart the first look does. */
+  private hears(e: StoredEntry) {
+    const rec = e.commandId === null ? undefined : this.commanding.find(e.commandId), change = `${e.commandId} ${e.sentAtMs} ${rec?.stage} ${rec?.updatedAtMs}`;
+    if (this.heard.change !== change) this.heard = { change, at: this.host.clock() };
+  }
   /** What became of the command that went out, also when the answer comes after the queue gave up on it. */
   private followAnswer() {
     const head = this.entries[0];
@@ -268,8 +279,8 @@ export class CommandQueue<C extends CommandHeader> {
     } else if (rec?.stage === 'rejected') {
       this.fail(head, 'rejected', `was rejected${rec.reason && rec.reason !== 'NONE' ? ` (${rec.reason})` : ''}`);
     } else if (head.state === 'sent') {
-      const last = Math.max(head.sentAtMs!, rec?.updatedAtMs ?? 0, (rec && this.host.progressAt?.(rec)) ?? 0);
-      if (this.host.now() - last > NO_RESPONSE_MS) this.fail(head, 'unanswered', `got no ${rec?.stage === 'accepted' ? 'final ' : ''}answer in ${NO_RESPONSE_MS / 1000} s`);
+      this.hears(head);
+      if (this.host.clock() - Math.max(this.heard.at, (rec && this.host.progressAt?.(rec)) ?? 0) > NO_RESPONSE_MS) this.fail(head, 'unanswered', `got no ${rec?.stage === 'accepted' ? 'final ' : ''}answer in ${NO_RESPONSE_MS / 1000} s`);
     }
   }
 

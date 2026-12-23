@@ -46,8 +46,8 @@ export interface LinkProtection {
   readonly tmLengths: Record<number, { headerLength: number; trailerLength: number }>;
   /** A frame with packets came on a downlink channel that has no protection. */
   clear(vc: number): void;
-  /** True when the operational control field was a security report and not a CLCW. */
-  report(ocf: Uint8Array): boolean;
+  /** True when the operational control field was a security report and not a CLCW. `clear`: it came on a channel without protection. */
+  report(ocf: Uint8Array, clear: boolean): boolean;
 }
 
 /** The radio path. Error rate null: a cable, no errors. From 0.5 on nothing arrives. */
@@ -145,6 +145,8 @@ export class SpaceLink {
   /** The service should run as soon as a CLCW says where the craft stands. */
   private shouldStart = true;
   private stoppedByOperator = false;
+  /** No automatic start on this connection yet, so a repetition that the craft asks for is one of before. */
+  private firstStart = false;
   private clcw: { at: number; value: Clcw } | null = null;
   private lastGoodAt: number | null = null;
   private wasSynced = false;
@@ -175,7 +177,7 @@ export class SpaceLink {
   connected(send: (bytes: Uint8Array) => void) {
     this.disconnected('the connection of the craft was replaced');
     this.socket = send;
-    this.shouldStart = true; this.stoppedByOperator = false;
+    this.shouldStart = true; this.stoppedByOperator = false; this.firstStart = true;
     this.clcw = null; this.lastAd = null; this.lastGoodAt = null; this.wasSynced = false;
   }
   /** Nothing that waits may run on a later connection. */
@@ -484,9 +486,10 @@ export class SpaceLink {
     if (!this.wasSynced) { this.wasSynced = true; if (!this.stoppedByOperator) this.shouldStart = true; }
     for (const packet of got.packets) this.o.deliver(packet);
   }
-  /** The CLCW counts only on protected channels. The security report also comes on idle frames, when live telemetry has no key, and only informs. */
+  /** Reports count only on protected channels. */
   private control(ocf: Uint8Array, vc: number) {
-    if (this.o.protection?.report(ocf) || this.isClear(vc)) return;
+    const clear = this.isClear(vc);
+    if (this.o.protection?.report(ocf, clear) || clear) return;
     let c: Clcw;
     try { c = decodeClcw(ocf); } catch { return; }
     if (c.vcid !== UP.sequenced || c.copInEffect !== 1) return;
@@ -497,11 +500,19 @@ export class SpaceLink {
     this.expire();
     this.fop.clcw(reportOf(c), now);
     if (this.shouldStart && this.autoStart && this.socket && this.settled && this.fop.state === 6 && !c.lockout) {
-      this.shouldStart = false;
-      this.align();
-      this.fop.directive({ type: 'init-ad-clcw' }, now);
-      // The check is about the state that this report tells, so there is no need to wait for the next one.
-      this.fop.clcw(reportOf(c), now);
+      const first = this.firstStart;
+      this.shouldStart = this.firstStart = false;
+      if (first && c.retransmit && !c.wait) {
+        // The craft still asks for a frame that nobody has any more, and the CLCW check does not pass with that flag (232.1-B-2, table 5-1
+        // E4). Set V(R) clears it (table 6-1 E8), here with the number that the craft expects already.
+        this.o.event('cop1_directive', { directive: 'init-ad-set-vr', value: c.reportValue, auto: true, reason: 'the craft still asked for the repetition of a frame of the connection before' });
+        this.fop.directive({ type: 'init-ad-set-vr', value: c.reportValue }, now);
+      } else {
+        this.align();
+        this.fop.directive({ type: 'init-ad-clcw' }, now);
+        // The check is about the state that this report tells, so there is no need to wait for the next one.
+        this.fop.clcw(reportOf(c), now);
+      }
     }
     this.pump();
   }

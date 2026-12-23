@@ -27,6 +27,7 @@ export class LinkStore {
   /** The files whose newest version is good. Another one never replaces the last good copy. */
   private readonly good = new Set<string>();
   private readonly plain: Set<SentTarget>;
+  private started = false;
 
   constructor(sessionsDir: string) {
     this.dir = join(sessionsDir, LINK_FOLDER);
@@ -47,11 +48,13 @@ export class LinkStore {
   /** The newest version was usable. */
   trust(target: SentTarget, scid: number) { this.good.add(linkFileName(target, scid)); }
   /**
-   * Once at the start, before a craft can connect: leaves out the numbers that the run before may have used without storing them. Both
+   * When the server runs, before a craft can connect (a second call does nothing): leaves out the numbers that the run before may have used without storing them. Both
    * files get the new numbers, so that no copy leads back to numbers of this run. Returns the files where that failed.
    */
   start(): string[] {
     const failed: string[] = [];
+    if (this.started) return failed;
+    this.started = true;
     for (const [name, list] of this.copies) {
       const next = list.flatMap((copy): LinkCopy[] => {
         const { closed, ...saved } = copy.saved, security = closed && !copy.older ? saved.security : skipNumbers({ state: saved.security, keys: saved.keys }, copy.older);
@@ -63,8 +66,9 @@ export class LinkStore {
     }
     return failed;
   }
-  /** The server stops in order: call it after the last save. */
+  /** The server stops in order: call it after the last save. Without a start the files stay as they are. */
   close() {
+    if (!this.started) return;
     for (const [name, [copy]] of this.copies) {
       if (copy) try { this.writeBoth(name, { ...copy.saved, closed: true }); } catch { /* the next start leaves out numbers */ }
     }
