@@ -16,6 +16,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 | `packages/space-link` | Modeled radio path to a simulated craft: link budget and frame loss | In use |
 | `packages/packet-capture` | Turns simulated network traffic into PCAPNG files and reads them back. See its [README](packages/packet-capture/README.md) | Experimental, not used by the server yet |
 | `packages/bundle-protocol` | Bundle Protocol 7, integrity blocks, TCPCLv4 and LTP byte formats. See its [README](packages/bundle-protocol/README.md) | Experimental, not used by the server yet |
+| `packages/ground-network` | Simulated machines, links and routine traffic of a ground network. See its [README](packages/ground-network/README.md) | Experimental, not used by the server yet |
 | `packages/payload` | Picture storage and retrieval | In use |
 | `packages/server` | A ground session with its HTTP and WebSocket interface | In use |
 | `missions/klsat` | KLSAT-1 packet codec, limits, procedures and protocol fixtures | In use |

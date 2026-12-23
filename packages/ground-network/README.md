@@ -1,0 +1,67 @@
+# @klgs/ground-network
+
+Simulate the machines of a ground network and get every frame they send. The simulation runs in its own time and has no sockets, no clock and no user interface. It uses `@klgs/packet-capture` to build the frames.
+
+The same network, programs, seed and calls give the same frames. This package makes no claim of conformance. It is not a model of network performance.
+
+## What is supported
+
+| Part | Source |
+| --- | --- |
+| Sites with one local network and one router, and links with delay, jitter and loss | `network.ts` |
+| Machines with an address, a host name and a node number. Each can be switched off and on | `network.ts` |
+| ARP questions and answers, new hardware addresses and a lower time to live at each router | `network.ts`, `packet.ts` |
+| UDP datagrams up to 1472 bytes | `network.ts` |
+| TCP: open, send, acknowledge, send again after a loss, refuse, reset, time out and close | `tcp.ts` |
+| Routine programs: NTP, DNS, and status reports over TCP | `services.ts` |
+| Save and restore as text | `save.ts` |
+
+## Example
+
+```ts
+import { GroundNetwork, timeClient, timeServer } from '@klgs/ground-network';
+import type { SiteFrame } from '@klgs/ground-network';
+import { writePcapng } from '@klgs/packet-capture';
+
+const spec = {
+  sites: [{ id: 'center', router: '192.0.2.1' }, { id: 'station', router: '198.51.100.1' }],
+  links: [{ between: ['center', 'station'] as [string, string], latencyMs: 20 }],
+  machines: [
+    { id: 'clock', site: 'center', ip: '192.0.2.53', apps: { time: timeServer({ referenceIp: '192.0.2.1' }) } },
+    { id: 'modem', site: 'station', ip: '198.51.100.20', apps: { time: timeClient({ server: 'clock', everyMs: 16_000 }) } },
+  ],
+};
+const frames: SiteFrame[] = [];
+const startMs = Date.UTC(2030, 0, 1);
+const net = new GroundNetwork(spec, { startMs, onFrame: (f) => frames.push(f) });
+net.advanceTo(startMs + 60_000);
+
+const packets = frames.filter((f) => f.site === 'station').map(({ timeNs, data }) => ({ timeNs, data }));
+const file = writePcapng({ packets });
+
+// Later: continue from the same moment.
+const again = GroundNetwork.restore(spec, net.save());
+```
+
+A program is an object with the methods of `App`. It gets a `Host` to send, connect and wait. Keep everything that changes in `host.state`, because a saved network does not hold the program itself.
+
+## Choices to know about
+
+- **Save between calls.** Call `save` after `advanceTo`, not from inside a program. A packet on its way is saved and arrives once. A packet that arrived is not delivered again.
+- **Power.** A machine that is switched off loses its connections, timers and extra ports without telling the other end. It keeps `host.state`.
+- **Capture point.** `onFrame` gives the frames on the local network of a site, as a mirror port of its switch would. A packet between two sites appears once at each site.
+- **Order.** Packets on one path never overtake each other.
+- **Close.** When the other end closes, this end can send nothing more. Data after the first gap is dropped and sent again by the other end.
+- **Names.** The name server does not answer for a name that is not in its table.
+
+## What is not supported
+
+- IPv6, ICMP, fragments, VLANs, DHCP, and more than two routers on a route.
+- TCP congestion control, selective acknowledgment, window changes and keep-alive messages.
+- Bandwidth. A link delays packets but does not fill up.
+- Clock errors. All machines share the time of the simulation.
+- Bundles, LTP and TLS.
+
+## Tests
+
+`npx vitest run packages/ground-network`. Set `TSHARK` to the path of `tshark` to also read two minutes of routine traffic back with it. That test expects no malformed packets, no wrong checksums and no TCP warnings.
