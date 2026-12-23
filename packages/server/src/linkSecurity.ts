@@ -40,6 +40,8 @@ const HISTORY = 50;
 const REJECT_QUIET_MS = 10_000;
 const OCF_LENGTH = 4;
 const TM_HEADER_LENGTH = 6;
+/** Numbers per association that wait for a report. The report has 8 bits, so more would say nothing. */
+const SENT_KEPT = 256;
 
 export interface LinkSecuritySaved {
   version: 1;
@@ -142,6 +144,13 @@ export class LinkSecurity implements LinkProtection {
   /** Protected telemetry frames rejected on this connection before the first good one. Null after that. */
   private strange: number | null = null;
   private fsr: { at: number; value: FrameSecurityReport } | null = null;
+  /**
+   * The low 8 bits of the numbers this ground used per uplink association, oldest first, since the last one that the craft reported.
+   * Not saved: a new server starts with a baseline.
+   */
+  private readonly sent = new Map<number, number[]>();
+  /** A report came since the craft connected or the keys changed, so that the next change in it comes from a new frame. */
+  private baseline = false;
   /** The association of the last good frame per downlink channel. */
   private readonly downlink = new Map<number, number>();
   private readonly rejected = new Map<string, number>();
@@ -173,7 +182,7 @@ export class LinkSecurity implements LinkProtection {
   private up(vcid: number, mapId: number): Channel { return { link: 'tc', scid: this.o.scid, vcid, mapId }; }
   private down(vcid: number): Channel { return { link: 'tm', scid: this.o.scid, vcid }; }
   /** A new connection. Returns whether both sides should start again together before the first command. */
-  connected(): boolean { this.disconnected(); this.strange = 0; this.repairs = 0; this.told = false; this.toldUnverified = false; return this.fresh || this.lost; }
+  connected(): boolean { this.disconnected(); this.strange = 0; this.repairs = 0; this.told = false; this.toldUnverified = false; this.baseline = false; return this.fresh || this.lost; }
   disconnected() { this.endReset('the connection of the craft ended'); }
   /**
    * The ground should start a resynchronization by itself: it can not use its own numbers, or the craft has other keys or lower numbers,
@@ -200,6 +209,7 @@ export class LinkSecurity implements LinkProtection {
     // The MAC covers the virtual channel and the segment header; the other header bits count as zero.
     const primaryHeader = Uint8Array.of((this.o.scid >> 8) & 3, this.o.scid & 0xff, vc << 2, 0, 0);
     const { securityHeader, data: out, securityTrailer } = applySecurity(sas, { link: 'tc', primaryHeader, segmentHeader: (segment.sequenceFlags << 6) | segment.mapId, data });
+    this.noteSent(securityHeader);
     return { securityHeader, data: out, securityTrailer };
   }
   unprotect(frame: Uint8Array, vc: number): Uint8Array | null {
@@ -245,17 +255,52 @@ export class LinkSecurity implements LinkProtection {
     // Without the numbers of the frame, so that repeats join one row of the log. The view has them.
     if (why && isNew) this.reject(`up ${why}`, `The spacecraft rejected a command frame: ${why}`);
     else if (value.alarm && !last?.alarm) this.reject('alarm', 'The spacecraft reports a security alarm: it rejected one or more command frames');
-    if (!why && isNew && this.isAhead(value)) this.reject(`ahead ${value.lastSpi}`,
-      `The spacecraft accepted a command frame that this ground did not send: its number for association ${value.lastSpi} is higher than the last one used here. Somebody else may have the key`, 'unknown_sender');
+    if (this.isForeign(value, isNew, !why)) this.reject(`foreign ${value.lastSpi} ${value.lastSequence}`,
+      `The spacecraft accepted a command frame that this ground did not send: its number for association ${value.lastSpi} is not one that was used here. Somebody else may have the key`, 'unknown_sender');
     this.fsr = { at: this.o.clock(), value };
     return true;
   }
-  /** The report has the low 8 bits of the number only. A spacecraft that is behind the ground shows as more than half of that range. */
-  private isAhead(value: FrameSecurityReport): boolean {
-    // A ground that lost its own numbers can not judge those of the craft.
-    if (this.lost || this.pending || this.home(value.lastSpi)?.link !== 'tc') return false;
-    const ahead = (value.lastSequence - Number(this.sas.counter(value.lastSpi) & 0xffn)) & 0xff;
-    return ahead > 0 && ahead < 128;
+  /** The security header of a command frame: the association in 2 octets, then the number in 4. */
+  private noteSent(securityHeader: Uint8Array) {
+    const spi = (securityHeader[0] << 8) | securityHeader[1], numbers = this.sent.get(spi) ?? [];
+    numbers.push(securityHeader[5]);
+    if (numbers.length > SENT_KEPT) numbers.shift();
+    this.sent.set(spi, numbers);
+  }
+  /**
+   * Whether the report shows a frame that the craft accepted and this ground did not send. The report is about the last frame on board, whatever
+   * its association, so after the baseline each change in it comes from a new frame, and the number of a frame of this ground is in `sent`.
+   * How far a number is ahead says nothing: starts of the server leave numbers out, and lost frames use them up.
+   *
+   * The baseline is the first report after a start of the server, a connection or a resynchronization. A craft that restarts connects again and
+   * says hello, so it gets a new baseline too. The flight program then reports association 0 with number 0 until the next frame, because it stores
+   * the numbers of the associations but not its last report. A craft that stores the report, or goes back to an older one, is covered as well.
+   * A new, started or renumbered association needs none: that changes no report before a frame uses it, and that frame is in `sent`.
+   *
+   * What it can not see: a foreign frame with low 8 bits that this ground also used and that wait for a report, for example one exactly 256 after
+   * such a number; one that is followed by another frame before the next report; and one before the baseline.
+   */
+  private isForeign(value: FrameSecurityReport, isNew: boolean, accepted: boolean): boolean {
+    // A ground that lost its own numbers can not judge those of the craft, and during a resynchronization both change.
+    if (this.lost || this.pending) { this.baseline = false; return false; }
+    // Association 0 does not exist: no frame came since the craft started.
+    const known = this.baseline && value.lastSpi !== 0;
+    this.baseline = true;
+    if (!accepted) return false;
+    const numbers = this.sent.get(value.lastSpi) ?? [], at = numbers.indexOf(value.lastSequence);
+    if (isNew && at >= 0) numbers.splice(0, at + 1);
+    return known && isNew && at < 0;
+  }
+  /** The craft's report, or null when none came on this connection within this time. */
+  currentReport(maxAgeMs: number): FrameSecurityReport | null {
+    return this.baseline && this.fsr && this.o.clock() - this.fsr.at <= maxAgeMs ? this.fsr.value : null;
+  }
+  /** Commands, SAFE and telemetry each have an association that works on both sides, as far as the ground knows. */
+  get associationsOk(): boolean {
+    const heard = this.downlink.get(0);
+    const works = (channel: Channel, spi: number | null | undefined) => spi !== null && spi !== undefined && this.sas.operationalFor(channel).includes(spi) && this.craft.get(spi) === 'operational';
+    return !this.lost && !this.pending && works(this.down(0), heard)
+      && [this.up(UP.sequenced, MAP.commands), this.up(UP.expedited, MAP.commands)].every((channel) => works(channel, this.sas.sendingSa(channel)));
   }
   private reject(key: string, text: string, kind: 'frame_rejected' | 'unknown_sender' = 'frame_rejected') {
     const now = this.o.clock(), before = this.rejected.get(key);
@@ -548,7 +593,8 @@ export class LinkSecurity implements LinkProtection {
     this.sas = sas;
     this.initiator = new EpInitiator(sas, { random: this.o.random });
     this.craft = new Map(this.planned());
-    for (const old of [this.craftKeys, this.verified, this.unconfirmed, this.downlink, this.rejected, this.skipped]) old.clear();
+    for (const old of [this.craftKeys, this.verified, this.unconfirmed, this.downlink, this.rejected, this.skipped, this.sent]) old.clear();
+    this.baseline = false;
     this.firstKeys = markOf(this.o.file);
     this.procedures = []; this.run = null; this.fsr = null;
     this.lost = false; this.fresh = false;
@@ -560,6 +606,7 @@ export class LinkSecurity implements LinkProtection {
     const { pending } = this;
     if (!pending) return;
     this.pending = null;
+    this.baseline = false;
     this.doubt = unsure ? pending.sas : null;
     this.strange = 0;
     if (!problem) this.o.save();
