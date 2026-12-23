@@ -58,7 +58,7 @@ const DIRECT: RunAction[] = ['pause', 'resume', 'abort'];
 const owns = (run: Run, a: Actor) => a.position === run.startedBy.position && (run.startedBy.role !== 'instructor' || a.role === 'instructor');
 
 /** A stop by FLIGHT, or by the instructor at any seat, binds the operator who runs the procedure. */
-const holds = (run: Run, a: Actor) => !owns(run, a) || (a.role === 'instructor' && run.startedBy.role !== 'instructor');
+const holds = (run: Run, a: Actor) => !owns(run, a) || (a.role === 'instructor' && (run.heldBy !== null || run.startedBy.role !== 'instructor'));
 /** The instructor ends every hold, FLIGHT only its own. */
 const mayRelease = (run: Run, a: Actor) => a.role === 'instructor' || (a.position === 'FLIGHT' && run.heldBy === 'FLIGHT');
 const HOLDER: Record<Holder, string> = { FLIGHT: 'FLIGHT', instructor: 'the instructor' };
@@ -117,7 +117,11 @@ export class ProcedureRunner {
   // ---------- control ----------
   private canControl(run: Run, action: RunAction, actor: Actor): string | null {
     const from = run.startedBy, same = actor.position === from.position;
-    if (owns(run, actor)) return run.heldBy && action !== 'abort' && !(action === 'resume' && mayRelease(run, actor)) ? `${HOLDER[run.heldBy]} holds this run: you may only abort it` : null;
+    if (owns(run, actor)) {
+      if (!run.heldBy) return null;
+      const may: RunAction[] = actor.role === 'instructor' ? DIRECT : mayRelease(run, actor) ? ['resume', 'abort'] : ['abort'];
+      return may.includes(action) ? null : `${HOLDER[run.heldBy]} holds this run: you may only ${may.includes('resume') ? 'resume or ' : ''}abort it`;
+    }
     if (!mayDirect(actor)) return same ? 'the instructor started this run: only FLIGHT or the instructor may control it'
       : `only ${from.position === 'FLIGHT' ? '' : `${from.position}, `}FLIGHT or the instructor may control this run`;
     return DIRECT.includes(action) ? null : `${same ? 'the instructor started this run' : `the run belongs to ${from.position}`}: you may only pause, resume or abort it`;
@@ -283,7 +287,7 @@ export class ProcedureRunner {
       case 'command': {
         if (sub.cmdId === null) {
           const claim = claimOf(def.command), other = claim && this.runsOn(run.target).find((r) => r !== run && isActive(r) && r.claims.has(claim));
-          if (other) return { t: 'fail', reason: `${maySee(other, run.startedBy) ? other.startedBy.position : 'another position'} commands the craft with another procedure: retry when that one has ended, or ask FLIGHT to abort it` };
+          if (other) return { t: 'fail', reason: `${readsSecurity(other.proc) ? 'another position' : other.startedBy.position} commands the craft with another procedure: retry when that one has ended, or ask FLIGHT to abort it` };
           const hz = hazardOf(def.command);
           if (hz && !sub.hazardOk) return { t: 'prompt', prompt: { kind: 'hazard', text: hz.text, word: hz.word } };
           const built = this.buildMessage(def.command, tel());

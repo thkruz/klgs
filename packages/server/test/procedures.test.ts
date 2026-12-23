@@ -497,11 +497,23 @@ describe('runs of several positions', () => {
     expect(r.runner.control('sim', 'pause', FLIGHT)).toBeNull(); expect(r.runner.control('sim', 'resume', boss('FLIGHT'))).toBeNull();
     expect(view(r, FLIGHT).state).toBe('running');
   });
+  it('lets the instructor take over a hold of FLIGHT, also at the seat of the run', () => {
+    for (const [role, seat] of [['operator', 'EPS'], ['operator', 'COMMS'], ['instructor', 'EPS']] as const) {
+      const r = rig([proc([step.wait(5)])]), boss = at(seat, 'instructor');
+      r.runner.start('sim', 'p', at('EPS', role)); const id = view(r, at('EPS')).runId;
+      expect(r.runner.control('sim', 'pause', FLIGHT, undefined, id)).toBeNull();
+      if (seat === 'EPS') expect(r.runner.control('sim', 'skip', boss)).toBe('FLIGHT holds this run: you may only resume or abort it');
+      expect(r.runner.control('sim', 'pause', boss, undefined, id)).toBeNull();
+      expect(r.runner.control('sim', 'pause', boss, undefined, id)).toBe('the instructor holds this run already');
+      expect(r.runner.control('sim', 'resume', FLIGHT, undefined, id)).toMatch(/only the instructor/);
+      expect(r.runner.control('sim', 'resume', boss, undefined, id)).toBeNull(); expect(view(r, at('EPS'))).toMatchObject({ state: 'running', heldBy: null });
+    }
+  });
   it('does not name the position of a hidden run that keeps a command back', () => {
     const r = rig([proc([step.check('securityAlarm', '!=', true), step.command({ name: 'SET_MODE', mode: 1 })], { id: 'hidden' }), proc([step.command({ name: 'CAPTURE' })], { id: 'pic' })]);
     r.h.tel.fields.securityAlarm = false;
     r.runner.start('sim', 'hidden', at('EPS', 'instructor')); r.runner.start('sim', 'pic', at('COMMS', 'instructor')); r.runner.control('sim', 'abort', at('COMMS', 'instructor'));
-    r.runner.start('sim', 'pic', at('PAYLOAD'));
+    r.runner.start('sim', 'pic', at('PAYLOAD', 'instructor'));
     expect(view(r, at('PAYLOAD')).steps[0].detail).toMatch(/^another position commands the craft/);
   });
   it('lets one run at a time change the craft, and never keeps SAFE or a PING back', () => {
