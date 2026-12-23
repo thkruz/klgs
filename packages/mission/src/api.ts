@@ -59,6 +59,8 @@ export type SecurityKind =
   /** Something other than this computer asked for a console or its data. */
   | 'access_refused'
   | 'authority_refused' | 'hold_placed' | 'hold_lifted' | 'hold_override'
+  /** A command went out that the approved plan of the pass does not have. */
+  | 'off_plan'
   /** The spacecraft answered a command that is not in this ground's log. */
   | 'unknown_command'
   | 'invalid_packet'
@@ -124,6 +126,29 @@ export interface CommandAttempt {
   reason: string | null;
   /** Why FLIGHT or the instructor sent it through a command hold. */
   holdOverride?: string;
+  /** How a sent command compares with the approved plan of the pass. Absent when no plan was in force, and for a resend. */
+  plan?: AttemptPlan;
+}
+/** The planned command that a sent one was, or why the plan does not have it. */
+export type AttemptPlan = { passId: string; revision: number } & ({ id: number } | { reason: string });
+
+/** The passes of a target and what is planned for them. The plan itself comes from /api/plan: read it again when `changes` moved on. */
+export interface CommandPlansView {
+  /** Mission time, which passes and plans use. */
+  nowMs: number;
+  /** Every pass with a plan, and the next ones without. */
+  passes: {
+    id: string; startMs: number; endMs: number;
+    plan: {
+      changes: number; draftNumber: number;
+      /** Number of the revision in force, or null. */
+      inForce: number | null;
+      /** Ids of the planned commands that went out. */
+      sent: number[];
+      /** The prediction of the pass changed since the revision in force was approved. */
+      moved: boolean;
+    } | null;
+  }[];
 }
 
 export interface CommandRecord {
@@ -429,6 +454,8 @@ export interface View {
   commandHold: CommandHold | null;
   /** Commands that wait for contact. Absent for a target that never takes a command, such as a replay. */
   commandQueue?: CommandQueueView;
+  /** Command plans of the passes. Absent for a target that never takes a command. */
+  commandPlans?: CommandPlansView;
   /** Every try to send a command, newest first. What the instructor did to the simulator is left out, see operatorAudit. */
   commandAudit: CommandAttempt[];
   images: ImageInfo[];
@@ -543,6 +570,8 @@ export type ClientMessage =
   | { type: 'command_queue'; action: 'pause'; reason?: string }
   /** resume sends a command that failed again, skip drops it and goes on, clear drops every command that is not out. */
   | { type: 'command_queue'; action: 'resume' | 'skip' | 'clear' }
+  /** The command plan of a pass. FLIGHT and the instructor approve and withdraw; whoever may send a command may plan it. */
+  | ({ type: 'command_plan' } & import('./commandPlan').PlanMessage)
   /** Shared security incidents. CYBER and the instructor open, link and close; FLIGHT adds notes too. Event ids are those of the security log. */
   | { type: 'incident'; action: 'open'; title: string; eventIds?: number[] }
   | { type: 'incident'; action: 'note'; id: number; text: string }

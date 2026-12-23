@@ -150,6 +150,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
         res.end(JSON.stringify(ground.packetStore.reply(target, apid, ground.now(), dictionary.limits.staleAfterMs)));
         return;
       }
+      if (p === '/api/plan') {
+        const target = url.searchParams.get('target') === 'phone' ? 'phone' : 'sim', plan = ground.commandPlan(target, url.searchParams.get('pass') ?? '');
+        res.writeHead(plan ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(plan));
+        return;
+      }
       if (p === '/api/network/capture' && ground.network) {
         const position = parsePosition(url.searchParams.get('pos')), site = url.searchParams.get('site') ?? undefined;
         const refuse = (code: number, text: string) => { res.writeHead(code, { 'content-type': 'text/plain' }); res.end(text); };

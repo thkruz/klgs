@@ -8,7 +8,7 @@ import type { Command } from '@klgs/mission-klsat/codec';
 /**
  * current-run.json in the sessions directory: what a restarted ground server needs to carry on in the same session.
  * It is rewritten (whole file, via a temporary file and a rename) at mission start, on every schedule send, on the
- * schedule ack, when the link mode or a contact hold changes, when a command goes out, when a command queue or a security incident changes, every minute while a
+ * schedule ack, when the link mode or a contact hold changes, when a command goes out, when a command queue, a command plan or a security incident changes, every minute while a
  * radio link is modeled and when the server stops. See ground/README.md "Resuming a run".
  */
 export const RUN_FILE = 'current-run.json';
@@ -37,6 +37,8 @@ export interface RunFile {
   commands?: { nextId: number; targets: Partial<Record<TargetId, CommandingSnapshot<Command>>> };
   /** the commands that wait for contact; absent in older run files */
   queues?: Partial<Record<SentTarget, import('@klgs/mission/commandQueue').QueueSnapshot>>;
+  /** the command plans of the passes; absent in older run files */
+  plans?: Partial<Record<SentTarget, import('./passPlans').PassPlansSnapshot>>;
   /** the security log; absent in older run files */
   security?: import('@klgs/mission/security').SecuritySnapshot;
   /** the security incidents; absent in older run files */

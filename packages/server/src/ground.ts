@@ -16,7 +16,7 @@ import type {
 import { GoBoard, POSITIONS, mayOperateStation, onlyObserves } from '@klgs/mission/positions';
 import { STATION_FAULTS, STATION_SWITCHES } from '@klgs/station/types';
 import { CommandIds, Commanding, operatorAudit } from '@klgs/mission/commanding';
-import { SecurityLog, attemptReport, queueReport, seesSecurity } from '@klgs/mission/security';
+import { SecurityLog, attemptReport, offPlanReport, queueReport, seesSecurity } from '@klgs/mission/security';
 import type { SecurityReport } from '@klgs/mission/security';
 import { CommandQueue } from '@klgs/mission/commandQueue';
 import { Incidents } from '@klgs/mission/incidents';
@@ -28,6 +28,8 @@ import { KLSAT_TELEMETRY, autonomyOf, equipmentOf, enumName as name, sensorSourc
 import type { TelemetryKind } from '@klgs/mission-klsat/telemetry';
 import { TokenStore } from './pairing';
 import { CommandNetwork } from './commandNetwork';
+import { PassPlans, scheduleWindows } from './passPlans';
+import type { PassPlansSnapshot } from './passPlans';
 import { ImageCache } from '@klgs/payload/imageCache';
 import { AttitudeResolver } from './attitudeResolver';
 import { HistoryStore, channelCatalog, ingestFile } from './history';
@@ -201,6 +203,8 @@ export class Ground implements ReplayHost {
   private commanding: Record<TargetId, Commanding<Command>> = byTarget((id) => this.commandingFor(id));
   /** Commands that wait for contact (see mission/commandQueue.ts). */
   private queues: Record<SentTarget, CommandQueue<Command>> = { sim: this.queueFor('sim'), phone: this.queueFor('phone') };
+  /** Command plans, per target (see passPlans.ts). */
+  private plans: Record<SentTarget, PassPlans<Command>> = { sim: this.plansFor('sim'), phone: this.plansFor('phone') };
   private selected: TargetId | null = null;
   private frameStaleMs: number;
   private commandIds: CommandIds;
@@ -310,7 +314,7 @@ export class Ground implements ReplayHost {
       for (const id of TARGETS) { const saved = r.commands.targets[id]; if (saved) this.commanding[id] = this.commandingFor(id, saved); }
       this.commandIds.skipTo(r.commands.nextId);
     }
-    for (const id of ['sim', 'phone'] as const) this.queues[id] = this.queueFor(id, r.queues?.[id]);
+    for (const id of ['sim', 'phone'] as const) { this.queues[id] = this.queueFor(id, r.queues?.[id]); this.plans[id] = this.plansFor(id, r.plans?.[id]); }
     // the event log the consoles show: the last 500 events of the session
     this.events = readEventsSync(join(this.missionDir, 'events.jsonl')).filter((e) => e.target !== 'replay').slice(-500) as InstructorView['events'];
   }
@@ -340,6 +344,7 @@ export class Ground implements ReplayHost {
         schedule: this.schedule, scheduleMeta: this.scheduleMeta, sent, hold,
         commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
         queues: { sim: this.queues.sim.snapshot(), phone: this.queues.phone.snapshot() },
+        plans: { sim: this.plans.sim.snapshot(), phone: this.plans.phone.snapshot() },
         security: this.securityLog.snapshot(), incidents: this.incidents.snapshot(), stations, contacts,
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
@@ -791,6 +796,13 @@ export class Ground implements ReplayHost {
         if (this.network && (id === 'sim' || id === 'phone') && !INSTRUCTOR_OPS.has(cmd.opcode)) this.network.send(id, bytes, this.now(), s.link);
         else this.uplink(id, bytes, s.link);
       },
+      planned: (rec) => {
+        // Nobody plans what the ground asks for by itself or what the instructor does to the simulator.
+        if ((id !== 'sim' && id !== 'phone') || rec.auto || rec.channel === 'instructor') return null;
+        // `chunks` says how much of a picture was still missing. It is not part of what somebody planned.
+        const { chunks: _, ...args } = rec.args;
+        return this.plans[id].sent({ name: rec.name, args });
+      },
       // saved at once: after a crash a sent command could not be resent or matched to its verification, and a hold must stay in force
       event: (kind, detail) => {
         this.event(kind, id, detail);
@@ -798,8 +810,11 @@ export class Ground implements ReplayHost {
           const placed = detail.action === 'place';
           this.security({ kind: placed ? 'hold_placed' : 'hold_lifted', level: 'info', target: id, source: `${detail.role} at ${detail.position}`, text: `Command hold ${placed ? 'placed' : 'lifted'}${detail.reason ? `: ${detail.reason}` : ''}` });
         } else {
-          const r = attemptReport(this.commanding[id].attempts.at(-1)!, id);
+          const a = this.commanding[id].attempts.at(-1)!, r = attemptReport(a, id);
           if (r) this.security(r);
+          // Making the spacecraft safe needs no plan.
+          const off = KLSAT_COMMANDS.neverHeld(OPCODE[a.name as keyof typeof OPCODE], a.args) ? null : offPlanReport(a, id);
+          if (off) this.security(off);
         }
         this.saveRun();
       },
@@ -844,6 +859,28 @@ export class Ground implements ReplayHost {
       },
     }, saved);
   }
+  private plansFor(id: SentTarget, saved?: PassPlansSnapshot): PassPlans<Command> {
+    const schedule = () => this.t[id].scheduleSent?.schedule ?? this.schedule;
+    return new PassPlans(KLSAT_COMMANDS, {
+      // Before the first upload the mission stands at its start.
+      now: () => schedule().startUtcMs + (this.t[id].scheduleSent ? this.estClockS(this.t[id]).s ?? 0 : 0) * 1000,
+      windows: () => scheduleWindows(schedule()),
+    }, saved);
+  }
+  private handlePlan(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'command_plan' }>, target?: TargetId): string | null {
+    const id = target ?? this.selected; if (!id) return 'no target selected';
+    if (id !== 'sim' && id !== 'phone') return this.commandLink(id).disabled;
+    const r = this.plans[id].act(role, position, m);
+    if ('refused' in r) {
+      if (r.report) this.security({ ...r.report, target: id });
+      return r.refused;
+    }
+    this.event('command_plan', id, { passId: m.passId, ...r.change });
+    this.saveRun();
+    return null;
+  }
+  /** The plan of one pass with every change, for a console that shows it. */
+  commandPlan(id: SentTarget, passId: string) { return this.plans[id].plan(passId); }
   private handleQueue(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'command_queue' }>, target?: TargetId): string | null {
     const id = target ?? this.selected; if (!id) return 'no target selected';
     if (id !== 'sim' && id !== 'phone') return this.commandLink(id).disabled;
@@ -919,6 +956,7 @@ export class Ground implements ReplayHost {
     sched.linkMode = this.linkModeConfigured;
     s.scheduleSent = { sentAtMs: this.now(), ackAtMs: null, missionId: this.missionId, schedule: sched };
     s.clockAnchor = { realMs: this.now(), missionS: 0 }; s.positions = [];
+    if (target === 'sim' || target === 'phone') for (const plan of this.plans[target].scheduleSent()) this.append('plans.jsonl', JSON.stringify({ target, ...plan }));
     { const j = JSON.stringify(sched); s.link.send(j); this.ifaces.tx(s.id, j.length, false); }
     this.writeMissionConfig();
     this.event('schedule_sent', target, { rate: sched.rate, startUtcMs: sched.startUtcMs, linkMode: sched.linkMode, events: sched.events.length, validForS: sched.validForS, sentAtMs: s.scheduleSent.sentAtMs });
@@ -1061,6 +1099,7 @@ export class Ground implements ReplayHost {
     if (this.isStationMessage(m)) return this.handleStation(role, position, m, eff === 'replay');
     // before the wall display branch, which treats what it gets as a command
     if (m.type === 'incident') return this.handleIncident(role, position, m);
+    if (m.type === 'command_plan') return this.handlePlan(role, position, m, eff);
     if (position === 'WALL') {
       // the try is still logged: a wall display that sends commands is something security must see
       if (role === 'operator' && this.selected) {
@@ -1422,7 +1461,7 @@ export class Ground implements ReplayHost {
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
       commandHold: this.commanding[id].hold,
-      ...(id === 'sim' || id === 'phone' ? { commandQueue: this.queues[id].view() } : {}),
+      ...(id === 'sim' || id === 'phone' ? { commandQueue: this.queues[id].view(), commandPlans: this.plans[id].view() } : {}),
       commandAudit: operatorAudit(this.commanding[id].attempts),
       images, imageCatalog: this.imageCaches[id].catalog(), imageListedAtMs: this.imageCaches[id].listedAtMs(), imageListStatus: this.listStatus(s), linkGaps: s.gaps.slice(-10),
       playback: {
