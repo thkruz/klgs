@@ -67,3 +67,10 @@ the clock's step count.
 - Two readings at the same run time are equal, so several pages can call `update` in one step.
 - `afcStepHz(reading)` is how far to move the tuning. The host owns the tuning, moves it, and calls `followTuning` so that the lock history stays.
 - It stops at Es/N0 and lock. It does not decode frames.
+
+## The modulator
+
+`Modulator` is one transmit modem: start-up, carrier key, loopback, output budget, trips and an intermittent fault. `output` is the carrier that leaves it. The host puts it on the BUC input, or on the loopback input when `state.isLoopback` is set.
+
+- `update()` returns what finished in this step, so a host can report it.
+- The budget counts carrier power and bandwidth together. A keyed carrier over the budget trips the modem.
