@@ -17,3 +17,7 @@ export { TCP_FLAG, tcpFrame, tcpSegment } from './tcp';
 export type { TcpOptions } from './tcp';
 export { tcpConversation } from './tcp-conversation';
 export type { Side, TcpConversationOptions, TcpPacket, TcpWrite } from './tcp-conversation';
+export { selfSignedCertificate } from './certificate';
+export type { SelfSignedCertificate } from './certificate';
+export { tlsSession } from './tls-session';
+export type { TlsFlight, TlsMessage, TlsSession, TlsSessionOptions } from './tls-session';
