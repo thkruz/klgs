@@ -13,7 +13,8 @@ import { Lnb, type LnbCondition, type LnbMemory, type LnbState } from './lnb';
 import { NotchFilter, type NotchFilterCondition, type NotchFilterMemory, type NotchFilterState } from './notch-filter';
 import { Omt, type OmtInput, type OmtMemory, type OmtState } from './omt';
 import type { ReceiveLine } from './receive-modem';
-import { noiseAtTapDbm, preAgcNoiseMw, type SignalPathState, totalRxGainDb } from './signal-path';
+import { gainToTapDb, noiseAtTapDbm, preAgcNoiseMw, type SignalPathState, totalRxGainDb } from './signal-path';
+import type { AnalyzerLine } from './spectrum-analyzer';
 import { TapPoint } from './tap-points';
 import type { dBm, IfCarrier, RfCarrier } from './units';
 
@@ -293,6 +294,25 @@ export class RfFrontEnd {
       driveTargetDbm: this.agc.state.targetLevel,
       filter: { centerHz: centerFrequency === undefined ? undefined : centerFrequency * 1e6, bandwidthHz: bandwidth * 1e6, order },
       notches: this.notchFilter.state.isPowered ? this.notchFilter.state.notches.filter((n) => n.enabled) : [],
+    };
+  }
+
+  /** The lines a spectrum analyzer on the two coupled ports sees, as of the last step. */
+  tapLines(): { a: AnalyzerLine; b: AnalyzerLine } {
+    const { tapPointA, tapPointB, couplingFactorA, couplingFactorB } = this.coupler.state;
+    return { a: this.tapLine(tapPointA, couplingFactorA), b: this.tapLine(tapPointB, couplingFactorB) };
+  }
+
+  private tapLine(tapPoint: TapPoint, couplingFactorDb: number): AnalyzerLine {
+    const path = this.pathState();
+    const gainDb = gainToTapDb(path, tapPoint);
+    const distortion = { [TapPoint.TX_RF_POST_HPA]: this.hpa.distortion, [TapPoint.TX_RF_POST_OMT]: this.omt.outputs.txDistortion } as Partial<TapCarriers>;
+    const { isPowered, notches } = this.notchFilter.state;
+    return {
+      carriers: [...(this.tapCarriers()[tapPoint] ?? []), ...(distortion[tapPoint] ?? [])] as (IfCarrier | RfCarrier)[],
+      noiseDbm: (bandwidthHz) => noiseAtTapDbm(path, tapPoint, bandwidthHz) + gainDb,
+      couplingLossDb: -couplingFactorDb,
+      notches: isPowered && tapPoint === TapPoint.RX_IF ? notches.filter((n) => n.enabled) : [],
     };
   }
 

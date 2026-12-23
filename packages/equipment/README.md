@@ -60,6 +60,7 @@ the clock's step count.
 ## The demodulator
 
 `Demodulator` reads one carrier out of the IF and decides whether it has lock. `modcod.ts` holds the thresholds and error rates and `adc.ts` the converter.
+`readFrames` turns its result into frame sync, error rates and a channel quality, and `FrameDecoder` counts the frames that fail.
 
 - The host passes the carriers at the AGC output, the noise at that point in any bandwidth, the IF filter and the notches. The demodulator does not hold the front end.
 - Lock compares the effective Es/N0 with the threshold of the tuned modulation and coding. It acquires 0.5 dB above and drops 0.5 dB below. C/N is a reading only.
@@ -67,6 +68,18 @@ the clock's step count.
 - Two readings at the same run time are equal, so several pages can call `update` in one step.
 - `afcStepHz(reading)` is how far to move the tuning. `ReceiveModem` does this for you. A host that uses the demodulator alone moves the tuning and calls `followTuning` so that the lock history stays.
 - It stops at Es/N0 and lock. It does not decode frames.
+
+## The spectrum analyzer
+
+`RfFrontEnd.tapLines` gives the lines on the two coupled ports and `SpectrumTrace.sweep` turns them into a trace. `analyzerBandwidths` picks the filters and `instrumentNoiseDbm` the instrument's own noise.
+
+- The display corrects for the coupler, so a weak coupling raises the instrument's noise and not the signal.
+- A notch dips only the line it is on.
+- The trace draws from the stream you pass. Use one of its own, so that a trace does not shift the draws of a device.
+
+## The transponder
+
+`operateTransponder` gives what a bent-pipe satellite sends back: the output of each carrier and the noise it picked up on the way.
 
 ## The modulator
 
