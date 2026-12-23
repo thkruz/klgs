@@ -10,6 +10,8 @@ import type { Carrier, TcpclSession } from './state';
 
 const SEGMENT = 16_384;
 const NOTHING = new Uint8Array(0);
+/** A session with smaller segments than this is not worth its messages. */
+const MIN_SEGMENT = 64;
 const CONTACT = encodeTcpcl({ kind: 'contact', canTls: false });
 
 const join = (parts: readonly Uint8Array[]): Uint8Array => {
@@ -51,7 +53,11 @@ export class TcpclCarrier {
     for (const m of messages) { if (!stateOf(h).tcpcl[c]) return; this.message(h, c, s, m); }
     if (!decoder.problem || !stateOf(h).tcpcl[c]) return;
     const { problem } = decoder;
-    if (problem.reason === 'version') h.write(c, encodeTcpcl({ kind: 'sess-term', reply: false, reason: TermReason.versionMismatch }));
+    if (problem.reason === 'version' && !s.outgoing) {
+      // Section 4.3: the side that accepted says its own version first. The side that opened only closes.
+      h.write(c, CONTACT);
+      h.write(c, encodeTcpcl({ kind: 'sess-term', reply: false, reason: TermReason.versionMismatch }));
+    }
     if (problem.reason === 'unknown-type') h.write(c, encodeTcpcl({ kind: 'reject', reason: RejectReason.typeUnknown, rejectedType: problem.type }));
     this.drop(h, c, `bad TCPCL data: ${problem.reason}`);
   }
@@ -82,6 +88,12 @@ export class TcpclCarrier {
     h.write(c, encodeTcpcl({ kind: 'sess-term', reply: false, reason }));
   }
 
+  /** Ends a session that cannot start. */
+  private fail(h: Host, c: number, reason: string): void {
+    h.write(c, encodeTcpcl({ kind: 'sess-term', reply: false, reason: TermReason.contactFailure }));
+    this.drop(h, c, reason);
+  }
+
   /** Forgets the session and closes the connection. */
   private drop(h: Host, c: number, reason: string): void {
     const s = stateOf(h).tcpcl[c];
@@ -95,7 +107,7 @@ export class TcpclCarrier {
     if (s.stage !== 'ready' || !t || t.started) return;
     if (t.bytes.length > s.transferMru) { s.sending = null; this.up.failed(h, s.next!, t.key, 'too large for the other node'); return; }
     t.started = true; t.id = s.nextTransfer++; s.lastMs = h.nowMs;
-    const size = Math.max(1, Math.min(SEGMENT, s.segmentMru)), total = new Uint8Array(8);
+    const size = Math.min(SEGMENT, s.segmentMru), total = new Uint8Array(8);
     new DataView(total.buffer).setBigUint64(0, BigInt(t.bytes.length));
     for (let at = 0; at < t.bytes.length; at += size) {
       const start = at === 0, end = at + size >= t.bytes.length;
@@ -117,22 +129,23 @@ export class TcpclCarrier {
       case 'sess-init':
         if (s.stage !== 'init') { unexpected(7); return; }
         if (!s.outgoing) init();
-        if (s.outgoing && nodeOf(m.nodeId) !== s.next) {
-          h.write(c, encodeTcpcl({ kind: 'sess-term', reply: false, reason: TermReason.contactFailure }));
-          this.drop(h, c, `another node answered: ${m.nodeId || 'no name'}`);
-          return;
-        }
+        if (s.outgoing && nodeOf(m.nodeId) !== s.next) { this.fail(h, c, `another node answered: ${m.nodeId || 'no name'}`); return; }
+        // Section 4.8: no session extension is known here, so a critical one ends the session.
+        if (m.extensions.some((x) => x.critical)) { this.fail(h, c, 'critical session extension'); return; }
+        if (m.segmentMru < MIN_SEGMENT) { this.fail(h, c, 'segment limit of the other node is too small'); return; }
         s.stage = 'ready'; s.segmentMru = Number(m.segmentMru); s.transferMru = Number(m.transferMru);
         this.startTransfer(h, c, s);
         return;
       case 'segment': this.segment(h, c, s, m, unexpected); return;
       case 'ack': {
+        if (m.transferId >= s.nextTransfer) { unexpected(2); return; }
         const t = s.sending;
         if (!t?.started || Number(m.transferId) !== t.id) return;
         if (m.flags & SegmentFlag.end && Number(m.length) === t.bytes.length) { s.sending = null; this.up.done(h, s.next!, t.key); }
         return;
       }
       case 'refuse': {
+        if (m.transferId >= s.nextTransfer) { unexpected(3); return; }
         const t = s.sending;
         if (!t?.started || Number(m.transferId) !== t.id) return;
         s.sending = null;
@@ -150,21 +163,31 @@ export class TcpclCarrier {
 
   private segment(h: Host, c: number, s: TcpclSession, m: Extract<TcpclMessage, { kind: 'segment' }>, unexpected: (type: number) => void): void {
     const id = String(m.transferId);
+    const refuse = (reason: number): void => {
+      s.receiving = null; s.refused = { id, reason };
+      h.write(c, encodeTcpcl({ kind: 'refuse', reason, transferId: m.transferId }));
+    };
     if (s.stage !== 'ready' && s.stage !== 'ending') { unexpected(1); return; }
+    // Section 5.2.4: later segments of a refused transfer are refused too.
+    if (s.refused?.id === id) { refuse(s.refused.reason); return; }
     if (m.flags & SegmentFlag.start) {
       if (s.receiving) { unexpected(1); return; }
-      s.receiving = { id, parts: [], length: 0 };
+      if (s.stage === 'ending') { refuse(RefuseReason.sessionTerminating); return; }
+      let total: number | null = null;
+      for (const x of m.extensions) {
+        if (x.type === TRANSFER_LENGTH_EXTENSION && x.value.length === 8) total = Number(new DataView(x.value.buffer, x.value.byteOffset, 8).getBigUint64(0));
+        else if (x.critical || x.type === TRANSFER_LENGTH_EXTENSION) { refuse(RefuseReason.extensionFailure); return; }
+      }
+      s.receiving = { id, parts: [], length: 0, total };
     }
     const r = s.receiving;
-    if (r?.id !== id) { if (s.refused !== id) unexpected(1); return; }
+    if (r?.id !== id) { unexpected(1); return; }
     r.length += m.data.length;
-    if (r.length > MAX_BUNDLE) {
-      s.receiving = null; s.refused = id;
-      h.write(c, encodeTcpcl({ kind: 'refuse', reason: RefuseReason.noResources, transferId: m.transferId }));
-      return;
-    }
-    r.parts.push(m.data);
+    if (Math.max(r.length, r.total ?? 0) > MAX_BUNDLE) { refuse(RefuseReason.noResources); return; }
     const end = Boolean(m.flags & SegmentFlag.end);
+    // Section 5.2.5.1: the announced length decides.
+    if (r.total !== null && (r.length > r.total || (end && r.length < r.total))) { refuse(RefuseReason.notAcceptable); return; }
+    r.parts.push(m.data);
     if (end) { s.receiving = null; this.up.received(h, join(r.parts), 'tcpcl', s.peer); }
     h.write(c, encodeTcpcl({ kind: 'ack', flags: m.flags, transferId: m.transferId, length: r.length }));
   }

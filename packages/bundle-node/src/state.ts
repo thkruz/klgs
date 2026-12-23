@@ -27,8 +27,8 @@ export interface TcpclSession {
   transferMru: number;
   nextTransfer: number;
   sending: { key: string; bytes: Uint8Array; id: number; started: boolean } | null;
-  receiving: { id: string; parts: Uint8Array[]; length: number } | null;
-  refused: string | null;
+  receiving: { id: string; parts: Uint8Array[]; length: number; /** Length that the sender announced. */ total: number | null } | null;
+  refused: { id: string; reason: number } | null;
   lastMs: number;
 }
 

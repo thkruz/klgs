@@ -41,7 +41,7 @@ station.log(net.host('station', 'bundles')); // Each record has the time, action
 - **Integrity check.** `require` drops every bundle without a valid signature of its source, `record` only writes the result, and `off` does not look. `setCheck` changes it while the network runs.
 - **Keys.** Keys are options of the program. A saved network does not contain them.
 - **Power cut.** Stored bundles, the log and the plan stay. Running transfers start again.
-- **TCPCL.** The side that opened a session sends the bundles, one at a time. Keepalive is off (interval 0), and an idle session is closed.
+- **TCPCL.** The side that opened a session sends the bundles, one at a time. Keepalive is off (interval 0), and an idle session is closed. The node writes all segments of a transfer at once, so a refusal stops none of them; the receiver refuses each one.
 - **LTP.** A whole bundle is red data. A lost report is repeated when its checkpoint comes again, not by a timer of the receiver.
 - **Capture warnings.** Wireshark warns that a signed primary block has no CRC. That is allowed when an integrity block covers it (RFC 9171, 4.3.1). Read captures with `tshark -2`; one pass gives false TCPCL errors.
 
