@@ -37,6 +37,7 @@ interface Entry {
   /** Ids of the commands sent in this contact, and of those with an answer. */
   sentIds: number[];
   answeredIds: number[];
+  rejectedIds: number[];
 }
 
 export interface ContactRecorderSnapshot {
@@ -62,8 +63,8 @@ export class ContactRecorder {
   }
 
   /** Newest first. */
-  records(): ContactRecord[] {
-    return this.entries.map(({ record }) => structuredClone(record)).reverse();
+  records(max = CONTACTS_KEPT): ContactRecord[] {
+    return this.entries.slice(-max).map(({ record }) => structuredClone(record)).reverse();
   }
 
   snapshot(): ContactRecorderSnapshot {
@@ -123,9 +124,11 @@ export class ContactRecorder {
   }
 
   /** The answer counts for the last contact in which the command was sent. */
-  commandAnswered(commandId: number): void {
+  commandAnswered(commandId: number, isRejected = false): void {
     const entry = this.entries.findLast((e) => e.sentIds.includes(commandId));
-    if (entry && add(entry.answeredIds, commandId)) entry.record.commands.acknowledged++;
+    if (!entry) return;
+    if (add(entry.answeredIds, commandId)) entry.record.commands.acknowledged++;
+    if (isRejected && add(entry.rejectedIds, commandId)) entry.record.commands.rejected++;
   }
 
   private get open(): Entry | null {
@@ -143,9 +146,9 @@ export class ContactRecorder {
         id: this.nextId++, open: true, interrupted: !isContinuous, predicted: predicted ? { ...predicted } : null,
         measured: { aosMs: null, losMs: null, maxElevationDeg: null, peakCarrierDbm: null, peakMarginDb: null, minMarginDb: null },
         lockedS: 0, weakS: 0, noSignalS: 0,
-        downlinkFrames: { received: 0, lost: 0 }, uplinkFrames: { sent: 0 }, commands: { sent: 0, acknowledged: 0 },
+        downlinkFrames: { received: 0, lost: 0 }, uplinkFrames: { sent: 0 }, commands: { sent: 0, acknowledged: 0, rejected: 0 },
       },
-      signalAtMs: null, trailingS: 0, streams: [], sentIds: [], answeredIds: [],
+      signalAtMs: null, trailingS: 0, streams: [], sentIds: [], answeredIds: [], rejectedIds: [],
     };
     this.entries.push(entry);
     if (this.entries.length > CONTACTS_KEPT) this.entries.shift();

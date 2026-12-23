@@ -95,6 +95,9 @@ export interface GroundOptions {
 /** An image transfer without a new chunk for this long is over. */
 const IMAGE_SILENCE_MS = 5000;
 
+/** Contacts in the view, which goes to every console several times a second. The run file has more. */
+const CONTACTS_SHOWN = 10;
+
 interface Assembly { chunkCount: number; totalLength: number; crc: number; chunks: Map<number, Uint8Array>; status: ImageInfo['status']; computed: number | null; detail: string; lastChunkAt: number }
 interface TargetState {
   id: TargetId;
@@ -684,9 +687,10 @@ export class Ground implements ReplayHost {
   }
 
   private onVerification(s: TargetState, v: Verification) {
-    s.contacts.commandAnswered(v.commandId);
     if (s.id !== 'replay' && !this.commanding[s.id].find(v.commandId)) this.security({ kind: 'unknown_command', level: 'caution', target: s.id, source: 'spacecraft link', text: `The spacecraft answered command ${v.commandId}, which is not in the log of this ground` });
     const rec = this.commanding[s.id].verify(verificationReport(v));
+    // A second copy that the spacecraft turns away is not a rejection of the command.
+    s.contacts.commandAnswered(v.commandId, rec.stage === 'rejected' && rec.reason !== 'DUPLICATE');
     if (rec.opcode === OPCODE.SET_FAULT && rec.stage === 'completed' && !rec.duplicate) { if (rec.args.active) s.faults.add(rec.args.fault); else s.faults.delete(rec.args.fault); }
     if (v.payload.type === 'getImage') {
       const a = s.assemblies.get(v.payload.imageId);
@@ -719,7 +723,7 @@ export class Ground implements ReplayHost {
       prepare: (cmd, rec) => { if (cmd.opcode === OPCODE.GET_IMAGE) this.askForMissing(this.t[id], cmd, rec); },
       send: (bytes, cmd) => {
         const s = this.t[id];
-        if (!INSTRUCTOR_OPS.has(cmd.opcode)) s.contacts.commandSent(cmd.commandId);
+        if (!INSTRUCTOR_OPS.has(cmd.opcode) && !this.commanding[id].find(cmd.commandId)?.auto) s.contacts.commandSent(cmd.commandId);
         if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link!.send(bytes);
         this.ifaces.tx(id, bytes.length, true);
         this.logPacket('tx', id, bytes, summarize(cmd));
@@ -1253,7 +1257,7 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
-      sensorSources: sensorSources(s.tm.last('sensors')?.fieldSources), autonomy: autonomyOf(craftStatus?.control, craftStatus?.pointing), thermal: thermalOf(craftStatus?.thermal), radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio || s.radioSaved ? { contacts: s.contacts.records() } : {}),
+      sensorSources: sensorSources(s.tm.last('sensors')?.fieldSources), autonomy: autonomyOf(craftStatus?.control, craftStatus?.pointing), thermal: thermalOf(craftStatus?.thermal), radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio || s.radioSaved ? { contacts: s.contacts.records(CONTACTS_SHOWN) } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),

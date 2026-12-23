@@ -53,7 +53,7 @@ The flight simulator that connects to it is in the `klsat` repository. Set `KLSA
 
 ## Contact record
 
-`ContactRecorder` in `packages/station` writes down each contact. The view field `contacts` has the last 50, newest first. A record that still runs has `open: true`.
+`ContactRecorder` in `packages/station` writes down each contact. The run file keeps the last 50. The view field `contacts` has the last 10, newest first. A record that still runs has `open: true`.
 
 - `predicted` comes from the schedule. Its AOS and LOS are at the station's elevation mask.
 - `measured` comes from the receiver and the dish. Its AOS and LOS are the first and last signal, which can be outside the predicted times. The elevation is where the dish pointed, not where the spacecraft was.

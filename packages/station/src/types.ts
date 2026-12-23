@@ -99,6 +99,9 @@ export interface ContactRecord {
   downlinkFrames: { received: number; lost: number };
   /** The station cannot know which of its frames arrived. */
   uplinkFrames: { sent: number };
-  /** `acknowledged`: the spacecraft answered, also with a rejection. A command sent again counts once. */
-  commands: { sent: number; acknowledged: number };
+  /**
+   * Commands of the operators. `acknowledged`: the spacecraft answered. `rejected`: those of them that it did not carry
+   * out. A command sent again counts once.
+   */
+  commands: { sent: number; acknowledged: number; rejected: number };
 }

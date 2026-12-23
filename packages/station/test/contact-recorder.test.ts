@@ -24,7 +24,7 @@ describe('the contact record', () => {
       id: 1, open: false, interrupted: false, predicted: pass(100),
       measured: { aosMs: T0 + 105_000, losMs: T0 + 689_000, maxElevationDeg: 41.5, peakCarrierDbm: -98, peakMarginDb: 12, minMarginDb: -2 },
       lockedS: 560, weakS: 25, noSignalS: 15,
-      downlinkFrames: { received: 0, lost: 0 }, uplinkFrames: { sent: 0 }, commands: { sent: 0, acknowledged: 0 },
+      downlinkFrames: { received: 0, lost: 0 }, uplinkFrames: { sent: 0 }, commands: { sent: 0, acknowledged: 0, rejected: 0 },
     }]);
   });
 
@@ -62,8 +62,10 @@ describe('the contact record', () => {
     const r = rig(); r.until(110, 5);
     r.recorder.commandSent(8); r.recorder.commandSent(8); r.recorder.commandSent(9);
     r.until(690, 5); r.until(800, null);
-    r.recorder.commandAnswered(8); r.recorder.commandAnswered(8); r.recorder.commandAnswered(77);
-    expect(r.last().commands).toEqual({ sent: 2, acknowledged: 1 });
+    r.recorder.commandAnswered(8); r.recorder.commandAnswered(8); r.recorder.commandAnswered(77, true);
+    expect(r.last().commands).toEqual({ sent: 2, acknowledged: 1, rejected: 0 });
+    r.recorder.commandAnswered(9, true); r.recorder.commandAnswered(9, true);
+    expect(r.last().commands).toEqual({ sent: 2, acknowledged: 2, rejected: 1 });
   });
 
   it('goes on after a restart in the same contact, without the time in between', () => {
