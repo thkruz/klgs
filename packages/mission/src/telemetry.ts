@@ -19,8 +19,8 @@ export interface TelemetrySet<P extends TelemetryPacket, K extends P['kind'], S 
   stateKind: S;
   /** Number of the packet stream; each stream has its own sequence count. */
   stream(p: P): number;
-  /** Whether packets were lost between two sequence counts of one stream. */
-  isGap(previous: number, current: number): boolean;
+  /** How many packets of one stream were lost between two sequence counts. 0 when the count can not tell. */
+  lostBetween(previous: number, current: number): number;
   linkMode(state: PacketOf<P, S>): LinkMode;
   contact(state: PacketOf<P, S>): { text: string; yes: boolean };
   /** The value kept as a trend over time. */
@@ -52,7 +52,10 @@ export interface TelemetrySnapshot<P extends TelemetryPacket> {
   values: [string, ChannelValue][];
   lastFrameAt: number | null;
   sequence: [number, number][];
+  /** Streams heard since the target connected. */
+  heard: number[];
   sequenceGaps: number;
+  packetsLost: number;
   recorded: P[];
   recordedAt: number | null;
   freshAfterRecorded: number;
@@ -71,7 +74,9 @@ export class TargetTelemetry<P extends TelemetryPacket, K extends P['kind'], S e
   private readonly values: Map<string, ChannelValue>;
   private frameAt: number | null;
   private readonly sequence: Map<number, number>;
+  private readonly heard: Set<number>;
   private gaps: number;
+  private lost: number;
   private readonly recordedFrames: PacketOf<P, S>[];
   private recordedAt: number | null;
   private freshAfter: number;
@@ -81,18 +86,19 @@ export class TargetTelemetry<P extends TelemetryPacket, K extends P['kind'], S e
     const s = structuredClone(saved);
     this.latest = new Map(s?.last.map((l) => [l.packet.kind, l])); this.values = new Map(s?.values);
     this.stateIsCurrent = s?.stateOnThisConnection ?? false; this.frameAt = s?.lastFrameAt ?? null; this.sequence = new Map(s?.sequence); this.gaps = s?.sequenceGaps ?? 0;
+    this.heard = new Set(s?.heard); this.lost = s?.packetsLost ?? 0;
     this.recordedFrames = (s?.recorded ?? []) as PacketOf<P, S>[]; this.recordedAt = s?.recordedAt ?? null; this.freshAfter = s?.freshAfterRecorded ?? 0;
     this.trendPoints = s?.trend ?? [];
   }
   snapshot(): TelemetrySnapshot<P> {
     return structuredClone({
-      last: [...this.latest.values()], stateOnThisConnection: this.stateIsCurrent, values: [...this.values], lastFrameAt: this.frameAt, sequence: [...this.sequence], sequenceGaps: this.gaps,
+      last: [...this.latest.values()], stateOnThisConnection: this.stateIsCurrent, values: [...this.values], lastFrameAt: this.frameAt, sequence: [...this.sequence], heard: [...this.heard], sequenceGaps: this.gaps, packetsLost: this.lost,
       recorded: this.recordedFrames, recordedAt: this.recordedAt, freshAfterRecorded: this.freshAfter, trend: this.trendPoints,
     });
   }
 
   /** The target connected again: what it reported before says nothing about contact on this connection. The values stay for display. */
-  connected() { this.stateIsCurrent = false; }
+  connected() { this.stateIsCurrent = false; this.heard.clear(); }
 
   /**
    * Take in a decoded packet of any kind: a kind that is not telemetry only counts in its sequence. `at` is the time the host received
@@ -100,8 +106,11 @@ export class TargetTelemetry<P extends TelemetryPacket, K extends P['kind'], S e
    */
   receive(p: P, at: number, points: readonly ChannelPoint[] = []) {
     const stream = this.set.stream(p); const previous = this.sequence.get(stream);
-    if (previous !== undefined && this.set.isGap(previous, p.seq)) this.gaps++;
-    this.sequence.set(stream, p.seq);
+    // a lower count in the first packet of a connection is a spacecraft that started again, and says nothing about losses
+    const restarted = previous !== undefined && !this.heard.has(stream) && p.seq < previous;
+    const lost = previous === undefined || restarted ? 0 : this.set.lostBetween(previous, p.seq);
+    if (lost > 0) { this.gaps++; this.lost += lost; }
+    this.sequence.set(stream, p.seq); this.heard.add(stream);
     for (const x of points) if (!x.pb) this.values.set(x.id, { v: x.v, at });
     if (!this.isTelemetry(p)) return;
     if (p.playback) { if (this.isState(p)) this.receiveRecorded(p, at); return; }
@@ -129,8 +138,9 @@ export class TargetTelemetry<P extends TelemetryPacket, K extends P['kind'], S e
     return !state || !this.stateIsCurrent || this.stale() ? { text: 'NO SIGNAL', fresh: false, yes: false } : { ...this.set.contact(state), fresh: true };
   }
 
-  /** How often a sequence count jumped. One jump may be more than one lost packet. */
+  /** How often a sequence count jumped, and how many packets were lost in all the jumps. */
   get sequenceGaps(): number { return this.gaps; }
+  get packetsLost(): number { return this.lost; }
   /** Recorded state frames by the time the spacecraft stamped them, and when the last one came in. */
   get recorded(): readonly PacketOf<P, S>[] { return this.recordedFrames; }
   get recordedAtMs(): number | null { return this.recordedAt; }

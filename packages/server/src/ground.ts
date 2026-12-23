@@ -842,7 +842,7 @@ export class Ground implements ReplayHost {
     writeFileSync(join(dir, 'summary.json'), JSON.stringify({
       missionId: this.missionId, exportedUtc: new Date(this.now()).toISOString(),
       targets: Object.fromEntries([...TARGETS, 'replay' as TargetId].map((id) => [id, {
-        hello: this.t[id].hello, sequenceGaps: this.t[id].tm.sequenceGaps, playbackFrames: this.t[id].tm.recorded.length,
+        hello: this.t[id].hello, sequenceGaps: this.t[id].tm.sequenceGaps, packetsLost: this.t[id].tm.packetsLost, playbackFrames: this.t[id].tm.recorded.length,
         images: [...this.t[id].assemblies].map(([imageId, a]) => ({ imageId, status: a.status, detail: a.detail, crc32: hex32(a.crc) })),
         scheduleAcked: this.t[id].scheduleSent?.ackAtMs != null,
       }])),

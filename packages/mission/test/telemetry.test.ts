@@ -13,7 +13,7 @@ type Kind = 'beacon' | 'probe';
 const set: TelemetrySet<TestPacket, Kind, 'beacon'> = {
   kinds: { beacon: 'frame', probe: 'detail' }, stateKind: 'beacon',
   stream: (p) => ({ beacon: 1, probe: 2, reply: 3 })[p.kind],
-  isGap: (a, b) => { const d = (b - a + 10) % 10; return d > 1 && d < 5; },
+  lostBetween: (a, b) => { const d = (b - a + 10) % 10; return d > 1 && d < 5 ? d - 1 : 0; },
   linkMode: (b) => (b.open ? 'ENGINEERING' : 'MISSION'),
   contact: (b) => ({ text: b.visible ? 'SEEN' : 'HIDDEN', yes: b.visible }),
   trend: (b) => ({ physical: b.volts, simulated: null, effective: b.volts }),
@@ -91,8 +91,16 @@ describe('sequence gaps', () => {
     const { h, tm, probe } = rig(); const reply = (seq: number): TestPacket => ({ kind: 'reply', seq, utcMs: 0 });
     for (const p of [reply(8), probe({ seq: 3 }), reply(9), reply(0), probe({ seq: 4 })]) tm.receive(p, h.t);
     expect(tm.sequenceGaps).toBe(0);
-    tm.receive(reply(3), h.t); expect(tm.sequenceGaps).toBe(1);
-    tm.receive(reply(1), h.t); tm.receive(probe({ seq: 6, playback: true }), h.t); expect(tm.sequenceGaps).toBe(2);
+    tm.receive(reply(3), h.t); expect([tm.sequenceGaps, tm.packetsLost]).toEqual([1, 2]);
+    tm.receive(reply(1), h.t); tm.receive(probe({ seq: 6, playback: true }), h.t); expect([tm.sequenceGaps, tm.packetsLost]).toEqual([2, 3]);
+  });
+  it('a spacecraft that started again lost nothing, but one that only reconnected did', () => {
+    const { h, tm } = rig(); const reply = (seq: number): TestPacket => ({ kind: 'reply', seq, utcMs: 0 });
+    tm.receive(reply(8), h.t); tm.connected(); tm.receive(reply(1), h.t); expect(tm.packetsLost).toBe(0);
+    tm.receive(reply(3), h.t); expect(tm.packetsLost).toBe(1);
+    tm.connected(); tm.receive(reply(6), h.t); expect([tm.sequenceGaps, tm.packetsLost]).toEqual([2, 3]);
+    // the count runs over within one connection
+    tm.receive(reply(9), h.t); tm.receive(reply(1), h.t); expect(tm.packetsLost).toBe(6);
   });
 });
 

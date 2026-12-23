@@ -21,7 +21,7 @@ export const KLSAT_TELEMETRY: TelemetrySet<Packet, TelemetryKind, 'housekeeping'
   stateKind: 'housekeeping',
   stream: (p) => STREAM[p.kind],
   // a jump of about half the count or more is a count that went back, not that many lost packets
-  isGap: (previous, current) => { const d = seqDelta(previous, current); return d > 1 && d < 8000; },
+  lostBetween: (previous, current) => { const d = seqDelta(previous, current); return d > 1 && d < 8000 ? d - 1 : 0; },
   linkMode: (hk) => (hk.linkMode === 0 ? 'ENGINEERING' : 'MISSION'),
   contact: (hk) => ({ text: enumName('contact', hk.contact), yes: hk.contact === 1 }),
   // the battery's state of charge
