@@ -71,6 +71,7 @@ import { FIELD_NAMES } from '@klgs/mission/procedures/define';
 import { PROCEDURE_ENUMS } from '@klgs/mission-klsat/procedures';
 
 const dict = dictionary as any;
+const INSTRUCTOR_NAMES: ReadonlySet<string> = new Set([...INSTRUCTOR_OPS].map((op) => OPCODE_NAMES[op]));
 /** What a plan has of a command. `chunks` says how much of a picture was still missing, and nobody planned that. */
 const plannedPart = ({ name, args: { chunks: _, ...args } }: CommandRecord) => ({ name, args });
 const hex32 = (v: number) => v.toString(16).padStart(8, '0');
@@ -867,7 +868,8 @@ export class Ground implements ReplayHost {
     }
     if (!s.link || s.link !== link) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: s.link ? 'the connection changed' : 'no connection to the craft' }); return; }
     if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link.send(bytes);
-    this.ifaces.tx(id, bytes.length, true);
+    // The counters are on every console. An instructor's command would show there as traffic that no operator sent.
+    if (!INSTRUCTOR_OPS.has(cmd.opcode)) this.ifaces.tx(id, bytes.length, true);
     this.logPacket('tx', id, bytes, summarize(cmd));
   }
   /**
@@ -1414,7 +1416,7 @@ export class Ground implements ReplayHost {
       this.sysQuiet[id] = quiet;
     }
     for (const e of this.sysMon[id].update(now, samples, frameStale, silent)) this.event('sys_event', id, { kind: e.kind, level: e.level, tag: e.tag, text: e.text });
-    const log = buildEventLog(this.events, id, (cid) => { const r = this.commanding[id].find(cid); return r ? (r.auto || r.opcode === OPCODE.SET_FAULT ? null : r.name) : undefined; });
+    const log = buildEventLog(this.events, id, (cid) => { const r = this.commanding[id].find(cid); return r ? (r.auto || r.opcode === OPCODE.SET_FAULT ? null : r.name) : undefined; }, undefined, (name) => INSTRUCTOR_NAMES.has(name));
     const v = this.sysMon[id].view(now, log);
     return { ...v, master: this.acks[id].apply(v.master.items) };
   }

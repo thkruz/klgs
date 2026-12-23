@@ -15,10 +15,13 @@ const CHIP: Record<string, TimelineRow['final']> = { sent: 'SENT', accepted: 'AC
 /**
  * Newest first. Each record becomes a row with one chip per stage reached. A command still at SENT after [timeoutMs] gets a final
  * NO RESPONSE chip; a refused command shows SENT then REFUSED with the ground's reason.
+ * Commands of the instructor are cut to [max] on their own, so that they never push a command of the operators out of the list.
  */
 export function buildTimeline(records: CommandRecord[], now: number, max = 40, timeoutMs = NO_RESPONSE_MS): TimelineRow[] {
   const rows: TimelineRow[] = [];
-  for (const r of records.slice(-max).reverse()) {
+  const newest = (instructor: boolean) => records.filter((r) => (r.channel === 'instructor') === instructor).slice(-max);
+  const shown = new Set([...newest(false), ...newest(true)]);
+  for (const r of records.filter((x) => shown.has(x)).reverse()) {
     const chips: TimelineRow['chips'] = [];
     for (const st of r.stages ?? []) {
       const stage = CHIP[st.stage]; if (!stage) continue;

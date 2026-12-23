@@ -15,6 +15,10 @@ describe('command timeline', () => {
     expect(rows[0].text).toBe('SET_MODE mode=2 engineeringIntervalS=10');
     expect(rows[0].sentBy).toBe('instructor'); expect(rows[0].final).toBe('COMPLETED'); expect(rows[0].sentAtMs).toBe(1000);
   });
+  it('cuts the commands of the instructor on their own, so that they push no operator command out', () => {
+    const list = Array.from({ length: 9 }, (_, i) => rec(i, [{ stage: 'sent', t: i }], i > 2 ? { channel: 'instructor' } : {}));
+    expect(buildTimeline(list, 10, 3).map((r) => r.commandId)).toEqual([8, 7, 6, 2, 1, 0]);
+  });
   it('shows REJECTED with the reason in words', () => {
     const rows = buildTimeline([rec(2, [{ stage: 'sent', t: 1 }, { stage: 'accepted', t: 2 }, { stage: 'rejected', t: 3, reason: 'WRONG_MODE' }])], 10);
     expect(rows[0].final).toBe('REJECTED'); expect(rows[0].chips[2].reason).toBe('wrong mode');
