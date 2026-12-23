@@ -2052,8 +2052,9 @@ export class Ground implements ReplayHost {
       mission: { id: this.missionId, station: this.scheduleMeta.station ?? DEFAULT_STATION, ootk: this.opts.ootkVersion, protocol: dictionary.protocol },
       pairing: { token: tok.token, expiresAtMs: tok.expiresAtMs, hosts: this.opts.hosts, port, devToken: !!this.opts.devToken },
       selected: sel, replayViewing: viewing,
-      targets: Object.fromEntries(TARGETS.map((id) => [id, {
-        connected: this.connected(this.t[id]), build: this.t[id].hello?.build ?? null, craft: craftFromHello(this.t[id].hello),
+      // With the replay, never connected: a page needs the name and the parts of the recorded craft.
+      targets: Object.fromEntries([...TARGETS, 'replay' as const].map((id) => [id, {
+        connected: id !== 'replay' && this.connected(this.t[id]), build: this.t[id].hello?.build ?? null, craft: craftFromHello(this.t[id].hello),
         frameAgeMs: this.t[id].tm.frameAgeMs(),
       }])) as Snapshot['targets'],
       view: sel ? this.buildView(sel, { role, position }) : null,
@@ -2170,7 +2171,7 @@ export class Ground implements ReplayHost {
     const id = eff ?? this.selected; if (!id) return 'no target selected';
     const actor = { role, position };
     if (m.action === 'start') return this.proc.start(id, m.procedureId ?? '', actor, { singleStep: m.singleStep });
-    return this.proc.control(id, m.action, actor, m.text);
+    return this.proc.control(id, m.action, actor, m.text, m.runId);
   }
   /**
    * GET /api/procedures and /api/procedure-report/<runId>.<json|md>: the catalogue and the stored reports of this session. Reports with values of the

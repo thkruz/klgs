@@ -61,6 +61,9 @@ export interface Prompt {
   word?: string;
 }
 
+/** Who stopped a run from outside. The instructor ends every hold, FLIGHT only its own. */
+export type Holder = 'FLIGHT' | 'instructor';
+
 export interface RunView {
   runId: string;
   procedureId: string;
@@ -74,6 +77,8 @@ export interface RunView {
   /** Index (0 based) of the current step; steps.length at the end. */
   current: number;
   singleStep: boolean;
+  /** Who holds it from outside. */
+  heldBy: Holder | null;
   prompt: Prompt | null;
   steps: StepView[];
   reportId: string | null;
@@ -81,8 +86,23 @@ export interface RunView {
 
 export interface ReportSummary { runId: string; procedureId: string; title: string; outcome: 'completed' | 'aborted'; startedBy: string; endedAtMs: number; passed: number; failed: number; skipped: number; total: number }
 
-/** In the view sent to every console. */
-export interface ProcedureView { run: RunView | null; reports: ReportSummary[] }
+/** A run beside the one that a console shows. */
+export interface OtherRun {
+  runId: string;
+  title: string;
+  /** The position it belongs to. */
+  position: ConsolePosition;
+  state: RunState;
+  /** Number (1 based) and label of the current step, and how many steps there are. */
+  step: number;
+  steps: number;
+  label: string;
+  /** Set while FLIGHT or the instructor holds it. Only then can it be let go on from outside. */
+  heldBy: Holder | null;
+}
+
+/** In the view sent to a console: the run of its own position, and every other active run that it may see in the order of their starts. */
+export interface ProcedureView { run: RunView | null; others: OtherRun[]; reports: ReportSummary[] }
 
 /** What the catalogue endpoint returns for the console. */
 export interface ProcedureCatalogEntry { id: string; title: string; purpose: string; position: ConsolePosition; steps: { n: number; kind: StepKind; label: string; condition: string | null }[] }

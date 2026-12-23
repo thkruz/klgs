@@ -47,7 +47,7 @@ function rig(procs: Procedure[]) {
 }
 const FLIGHT = { role: 'operator', position: 'FLIGHT' } as const;
 const proc = (steps: Procedure['steps'], over: Partial<Procedure> = {}) => defineProcedure({ id: 'p', title: 'P', purpose: 'test', position: 'FLIGHT', steps, ...over });
-const view = (r: ReturnType<typeof rig>, actor?: { role: 'operator'; position: ConsolePosition }) => r.runner.runView('sim', actor)!;
+const view = (r: ReturnType<typeof rig>, actor?: { role: 'operator' | 'instructor'; position: ConsolePosition }) => r.runner.runView('sim', actor)!;
 
 describe('procedure validation', () => {
   const ctx = { mnemonics: MN };
@@ -194,24 +194,21 @@ describe('failure policy and control', () => {
     r.runner.control('sim', 'step', FLIGHT); expect(view(r)).toMatchObject({ state: 'paused', current: 2 });
     r.runner.control('sim', 'step', FLIGHT); expect(view(r).state).toBe('completed');
   });
-  it('only one active run per target; a finished run can be replaced', () => {
+  it('only one active run per position and target; a finished run can be replaced', () => {
     const r = rig([proc([step.confirm()])]); r.runner.start('sim', 'p', FLIGHT);
-    expect(r.runner.start('sim', 'p', FLIGHT)).toMatch(/already running on sim/);
+    expect(r.runner.start('sim', 'p', FLIGHT)).toBe('the FLIGHT position already has a procedure running on sim: P');
+    expect(r.runner.start('sim', 'p', { role: 'instructor', position: 'FLIGHT' })).toMatch(/FLIGHT position already has/);
     r.runner.control('sim', 'abort', FLIGHT);
     expect(r.runner.start('sim', 'p', FLIGHT)).toBeNull();
     expect(r.runner.start('phone', 'p', FLIGHT)).toBeNull();
     expect(r.runner.start('phone', 'nope', FLIGHT)).toMatch(/unknown procedure/);
   });
-  it('only the starting console, FLIGHT or the instructor may control; the wall may not start', () => {
-    const r = rig([proc([step.confirm()])]);
-    expect(r.runner.start('sim', 'p', { role: 'operator', position: 'WALL' })).toMatch(/read-only/);
-    r.runner.start('sim', 'p', { role: 'operator', position: 'EPS' });
-    expect(r.runner.control('sim', 'pause', { role: 'operator', position: 'COMMS' })).toMatch(/only the console that started the run \(EPS\)/);
-    expect(r.runner.control('sim', 'pause', { role: 'operator', position: 'WALL' })).toMatch(/read-only/);
-    expect(r.runner.control('sim', 'abort', { role: 'operator', position: 'COMMS' })).not.toBeNull();
-    expect(r.runner.control('sim', 'abort', { role: 'instructor', position: 'COMMS' })).toBeNull();
-    r.runner.start('sim', 'p', { role: 'operator', position: 'EPS' });
-    expect(r.runner.control('sim', 'abort', { role: 'operator', position: 'FLIGHT' })).toBeNull();
+  it('the wall may not start or control', () => {
+    const r = rig([proc([step.confirm()])]), wall = { role: 'operator', position: 'WALL' } as const;
+    r.runner.start('sim', 'p', FLIGHT);
+    expect(r.runner.start('sim', 'p', wall)).toMatch(/read-only/);
+    expect(r.runner.control('sim', 'abort', wall)).toMatch(/read-only/);
+    expect(r.runner.control('sim', 'abort', wall, undefined, view(r).runId)).toMatch(/read-only/);
   });
 });
 
@@ -225,13 +222,14 @@ describe('authority and hazardous commands', () => {
     ok.runner.start('sim', 'p', { role: 'instructor', position: 'EPS' }); expect(view(ok).state).toBe('running');
   });
   it('a hazardous command waits for the typed word before it is sent with confirmed', () => {
+    const eps = { role: 'operator', position: 'EPS' } as const;
     const r = rig([proc([step.command({ name: 'SET_MODE', mode: 2, engineeringIntervalS: 10 })])]);
-    r.runner.start('sim', 'p', { role: 'operator', position: 'EPS' });
+    r.runner.start('sim', 'p', eps);
     expect(r.h.sent).toHaveLength(0); expect(view(r)).toMatchObject({ state: 'waiting-operator', prompt: { kind: 'hazard', word: 'SLEEP' } });
-    expect(r.runner.control('sim', 'continue', FLIGHT)).toMatch(/typed confirmation word/);
-    expect(r.runner.control('sim', 'confirm', FLIGHT, 'SAFE')).toMatch(/does not match/);
+    expect(r.runner.control('sim', 'continue', eps)).toMatch(/typed confirmation word/);
+    expect(r.runner.control('sim', 'confirm', eps, 'SAFE')).toMatch(/does not match/);
     expect(r.h.sent).toHaveLength(0);
-    expect(r.runner.control('sim', 'confirm', FLIGHT, ' sleep ')).toBeNull();
+    expect(r.runner.control('sim', 'confirm', eps, ' sleep ')).toBeNull();
     expect(r.h.sent).toHaveLength(1);
     expect(r.h.sent[0].msg).toMatchObject({ name: 'SET_MODE', mode: 2, engineeringIntervalS: 10, confirmed: true });
     expect(r.h.sent[0].position).toBe('EPS');
@@ -360,25 +358,22 @@ describe('position procedures', () => {
     expect(at((t) => { t.fields.connected = false; })).toBe(2);
     expect(at((t) => { t.fields.securityBadMac = null; })).toBe(8);
   });
-  it('gives each position without commands a run of its own beside the commanding run', () => {
+  it('gives each position without commands a run of its own beside those of the others', () => {
     const r = setup(CASES[0]), at = (position: ConsolePosition) => ({ role: 'operator', position }) as const;
     const seen = (position: ConsolePosition) => r.runner.view('sim', at(position)).run?.procedureId ?? null;
     r.h.tel.fields.contact = 'NO';
     expect(r.runner.start('sim', 'link-security-check', at('CYBER'))).toBeNull();
     expect(r.runner.start('sim', 'after-contact-review', at('ANALYSIS'))).toBeNull();
-    expect(seen('FLIGHT')).toBeNull(); expect(seen('WALL')).toBeNull();
+    expect(r.runner.holdsContact('sim')).toBe(false);
     expect(r.runner.start('sim', 'command-link-check', at('COMMS'))).toBeNull();
-    expect(r.runner.start('sim', 'contact-close-out', FLIGHT)).toMatch(/running|active/);
-    expect(r.runner.start('sim', 'link-security-check', at('CYBER'))).toMatch(/running|active/);
-    expect(['FLIGHT', 'COMMS', 'WALL', 'CYBER', 'ANALYSIS'].map((p) => seen(p as ConsolePosition))).toEqual(['command-link-check', 'command-link-check', 'command-link-check', 'link-security-check', 'after-contact-review']);
-    // each one controls its own run, and all of them go on with the clock
+    expect(r.runner.start('sim', 'link-security-check', at('CYBER'))).toMatch(/already has/);
+    expect(['FLIGHT', 'COMMS', 'WALL', 'CYBER', 'ANALYSIS'].map((p) => seen(p as ConsolePosition))).toEqual([null, 'command-link-check', 'command-link-check', 'link-security-check', 'after-contact-review']);
     expect(r.runner.control('sim', 'abort', at('CYBER'))).toBeNull();
     expect(r.runner.holdsContact('sim')).toBe(true);
     expect(r.runner.view('sim', at('ANALYSIS')).run!.state).toBe('waiting-operator');
     expect(r.runner.control('sim', 'dismiss', at('CYBER'))).toBeNull();
-    expect(seen('CYBER')).toBe('command-link-check'); expect(seen('ANALYSIS')).toBe('after-contact-review');
-    expect(r.runner.control('sim', 'abort', at('CYBER'))).toMatch(/only the console that started/);
-    expect(r.runner.holdsContact('sim')).toBe(true);
+    expect(seen('CYBER')).toBeNull(); expect(seen('ANALYSIS')).toBe('after-contact-review');
+    expect(r.runner.control('sim', 'abort', at('CYBER'))).toBe('the CYBER position has no procedure run on this target');
   });
   it('lets the clock run in the slot of a position without commands', () => {
     const r = rig([proc([step.wait(5)], { position: 'CYBER' }), proc([step.wait(5)], { id: 'q' })]), cyber = { role: 'operator', position: 'CYBER' } as const;
@@ -389,9 +384,10 @@ describe('position procedures', () => {
   it('shows a run and a report with link security only to those who see it, also after a restart', () => {
     const r = setup(CASES[0]), at = (position: ConsolePosition) => ({ role: 'operator', position }) as const;
     r.runner.start('sim', 'link-security-check', FLIGHT); r.runner.control('sim', 'abort', FLIGHT);
+    r.runner.start('sim', 'link-security-check', at('CYBER')); r.runner.control('sim', 'abort', at('CYBER'));
     const again = new ProcedureRunner((r.runner as any).host, PROCEDURES, { mnemonics: MN });
-    for (const p of ['FLIGHT', 'CYBER'] as const) { expect(r.runner.view('sim', at(p)).run).not.toBeNull(); expect(r.runner.view('sim', at(p)).reports).toHaveLength(1); expect(again.view('sim', at(p)).reports).toHaveLength(1); }
-    for (const p of ['EPS', 'COMMS', 'PAYLOAD', 'ANALYSIS', 'WALL'] as const) { expect(r.runner.view('sim', at(p))).toEqual({ run: null, reports: [] }); expect(again.view('sim', at(p)).reports).toEqual([]); }
+    for (const p of ['FLIGHT', 'CYBER'] as const) { expect(r.runner.view('sim', at(p)).run).not.toBeNull(); expect(r.runner.view('sim', at(p)).reports).toHaveLength(2); expect(again.view('sim', at(p)).reports).toHaveLength(2); }
+    for (const p of ['EPS', 'COMMS', 'PAYLOAD', 'ANALYSIS', 'WALL'] as const) { expect(r.runner.view('sim', at(p))).toEqual({ run: null, others: [], reports: [] }); expect(again.view('sim', at(p)).reports).toEqual([]); }
   });
   it('asks for the newest incomplete picture by its number', () => {
     const c = CASES.find((x) => x.id === 'rest-of-picture')!, r = setup(c);
@@ -413,5 +409,202 @@ describe('position procedures', () => {
     const r = setup(CASES[0]);
     expect(r.runner.start('sim', 'link-security-check', { role: 'operator', position: 'EPS' })).toMatch(/EPS position does not see the link security/);
     expect(r.runner.start('sim', 'link-security-check', FLIGHT)).toBeNull();
+  });
+});
+
+describe('runs of several positions', () => {
+  const at = (position: ConsolePosition, role: 'operator' | 'instructor' = 'operator') => ({ role, position });
+  const CHECK = proc([step.say('look'), step.confirm('Ready?', { label: 'Decide' })], { id: 'q', title: 'Q' });
+  const PING = proc([step.command({ name: 'PING' }), step.command({ name: 'PING' })], { id: 'ping', title: 'Ping' });
+  const SECURITY = proc([step.check('securityAlarm', '==', false, { onFail: 'ask' })], { id: 'sec', title: 'Security', position: 'CYBER' });
+  const others = (r: ReturnType<typeof rig>, p: ConsolePosition, role: 'operator' | 'instructor' = 'operator') => r.runner.view('sim', at(p, role)).others;
+
+  it('gives every position its own run, and lists the other active ones with their step', () => {
+    const r = rig([proc([step.wait(5)]), CHECK]);
+    expect(r.runner.start('sim', 'p', FLIGHT)).toBeNull();
+    expect(r.runner.start('sim', 'q', at('EPS'))).toBeNull();
+    expect(r.runner.start('sim', 'q', at('COMMS'))).toBeNull();
+    expect(r.runner.view('sim', at('EPS')).run!.startedBy.position).toBe('EPS');
+    expect(others(r, 'FLIGHT')).toEqual([
+      { runId: view(r, at('EPS')).runId, title: 'Q', position: 'EPS', state: 'waiting-operator', step: 2, steps: 2, label: 'Decide', heldBy: null },
+      { runId: view(r, at('COMMS')).runId, title: 'Q', position: 'COMMS', state: 'waiting-operator', step: 2, steps: 2, label: 'Decide', heldBy: null }]);
+    expect(others(r, 'EPS').map((o) => o.position)).toEqual(['FLIGHT', 'COMMS']);
+    expect(r.runner.view('sim', at('PAYLOAD'))).toMatchObject({ run: null, others: [{ position: 'FLIGHT' }, { position: 'EPS' }, { position: 'COMMS' }] });
+    expect(r.runner.view('phone', FLIGHT)).toMatchObject({ run: null, others: [] });
+    r.advance(6000);
+    expect(others(r, 'EPS').map((o) => o.position)).toEqual(['COMMS']);
+    expect(view(r, at('FLIGHT')).state).toBe('completed');
+  });
+  it('counts the instructor as the position it sits at, and keeps its run from an operator there', () => {
+    const r = rig([CHECK]);
+    r.runner.start('sim', 'q', at('EPS', 'instructor'));
+    expect(view(r, at('EPS')).startedBy.role).toBe('instructor');
+    expect(r.runner.start('sim', 'q', at('EPS'))).toMatch(/EPS position already has/);
+    expect(r.runner.control('sim', 'continue', at('EPS'))).toMatch(/the instructor started this run/);
+    expect(r.runner.control('sim', 'continue', at('EPS', 'instructor'))).toBeNull();
+    r.runner.start('sim', 'q', at('EPS'));
+    expect(r.runner.control('sim', 'continue', at('EPS', 'instructor'))).toBeNull();
+  });
+  it('lets FLIGHT and the instructor pause, resume and abort the run of another position, and nothing else', () => {
+    const r = rig([proc([step.wait(5)]), CHECK]);
+    for (const boss of [at('FLIGHT'), at('COMMS', 'instructor')]) {
+      r.runner.start('sim', 'p', at('EPS'));
+      const id = view(r, at('EPS')).runId, control = (action: Parameters<typeof r.runner.control>[1]) => r.runner.control('sim', action, boss, undefined, id);
+      expect(control('pause')).toBeNull(); expect(view(r, at('EPS')).state).toBe('paused');
+      for (const action of ['step', 'retry', 'skip', 'continue', 'confirm', 'dismiss'] as const) expect(control(action)).toBe('the run belongs to EPS: you may only pause, resume or abort it');
+      expect(control('resume')).toBeNull(); expect(view(r, at('EPS')).state).toBe('running');
+      expect(control('abort')).toBeNull(); expect(view(r, at('EPS')).state).toBe('aborted');
+      expect(control('abort')).toBe('the run has ended (aborted)');
+    }
+  });
+  it('keeps an operator at FLIGHT from driving the run of an instructor there', () => {
+    const r = rig([proc([step.confirm('Go?'), step.command({ name: 'SET_GPS', gpsReceiver: true, gpsReal: true })])]);
+    r.runner.start('sim', 'p', at('FLIGHT', 'instructor'));
+    for (const action of ['continue', 'confirm', 'skip', 'step', 'retry', 'dismiss'] as const) expect(r.runner.control('sim', action, FLIGHT)).toBe('the instructor started this run: you may only pause, resume or abort it');
+    expect(r.h.sent).toEqual([]);
+    expect(r.runner.control('sim', 'abort', FLIGHT)).toBeNull();
+  });
+  it('holds a run from outside until it is let go on, also at a question, and leaves its single steps alone', () => {
+    const r = rig([proc([step.wait(5)]), CHECK, PING]);
+    const eps = at('EPS'), act = (action: Parameters<typeof r.runner.control>[1]) => r.runner.control('sim', action, FLIGHT, undefined, view(r, eps).runId);
+    r.runner.start('sim', 'p', eps); act('pause');
+    for (const action of ['resume', 'step', 'skip', 'retry'] as const) expect(r.runner.control('sim', action, eps)).toBe('FLIGHT holds this run: you may only abort it');
+    r.advance(60_000); expect(act('resume')).toBeNull(); r.advance(4000); expect(view(r, eps).state).toBe('running');
+    r.advance(1500); expect(view(r, eps).state).toBe('completed');
+    r.runner.start('sim', 'q', eps); expect(act('pause')).toBeNull();
+    expect(view(r, eps)).toMatchObject({ state: 'waiting-operator', heldBy: 'FLIGHT' });
+    expect(r.runner.control('sim', 'continue', eps)).toMatch(/FLIGHT holds/);
+    expect(act('resume')).toBeNull(); expect(r.runner.control('sim', 'continue', eps)).toBeNull();
+    r.runner.start('sim', 'ping', eps, { singleStep: true });
+    expect(act('resume')).toMatch(/only a hold from outside/);
+    act('pause'); act('resume');
+    expect(view(r, eps)).toMatchObject({ state: 'paused', singleStep: true }); expect(r.h.sent).toEqual([]);
+  });
+  it('lets the instructor end every hold from any seat, and FLIGHT only its own', () => {
+    const r = rig([proc([step.wait(5)])]);
+    const boss = (p: ConsolePosition) => at(p, 'instructor'), id = (p: ConsolePosition) => view(r, at(p)).runId;
+    // Held from COMMS, then the instructor changes seats.
+    r.runner.start('sim', 'p', FLIGHT); expect(r.runner.control('sim', 'pause', boss('COMMS'), undefined, id('FLIGHT'))).toBeNull();
+    expect(r.runner.control('sim', 'resume', FLIGHT)).toBe('the instructor holds this run: you may only abort it');
+    expect(r.runner.control('sim', 'resume', boss('FLIGHT'))).toBeNull(); expect(view(r, FLIGHT)).toMatchObject({ state: 'running', heldBy: null });
+    // At the seat of the run itself.
+    r.runner.start('sim', 'p', at('EPS')); expect(r.runner.control('sim', 'pause', boss('EPS'))).toBeNull();
+    expect(r.runner.control('sim', 'resume', at('EPS'))).toMatch(/instructor holds/);
+    expect(r.runner.control('sim', 'resume', FLIGHT, undefined, id('EPS'))).toBe('the instructor holds this run: only the instructor may let it go on');
+    expect(r.runner.control('sim', 'abort', at('EPS'))).toBeNull(); expect(view(r, at('EPS'))).toMatchObject({ state: 'aborted', heldBy: null });
+    // FLIGHT stops the run that the instructor started there.
+    r.runner.control('sim', 'abort', FLIGHT); r.runner.start('sim', 'p', boss('FLIGHT'));
+    expect(r.runner.control('sim', 'pause', FLIGHT)).toBeNull(); expect(r.runner.control('sim', 'resume', boss('FLIGHT'))).toBeNull();
+    expect(view(r, FLIGHT).state).toBe('running');
+  });
+  it('lets the instructor take over a hold of FLIGHT, also at the seat of the run', () => {
+    for (const [role, seat] of [['operator', 'EPS'], ['operator', 'COMMS'], ['instructor', 'EPS']] as const) {
+      const r = rig([proc([step.wait(5)])]), boss = at(seat, 'instructor');
+      r.runner.start('sim', 'p', at('EPS', role)); const id = view(r, at('EPS')).runId;
+      expect(r.runner.control('sim', 'pause', FLIGHT, undefined, id)).toBeNull();
+      if (seat === 'EPS') expect(r.runner.control('sim', 'skip', boss)).toBe('FLIGHT holds this run: you may only resume or abort it');
+      expect(r.runner.control('sim', 'pause', boss, undefined, id)).toBeNull();
+      expect(r.runner.control('sim', 'pause', boss, undefined, id)).toBe('the instructor holds this run already');
+      expect(r.runner.control('sim', 'resume', FLIGHT, undefined, id)).toMatch(/only the instructor/);
+      expect(r.runner.control('sim', 'resume', boss, undefined, id)).toBeNull(); expect(view(r, at('EPS'))).toMatchObject({ state: 'running', heldBy: null });
+    }
+  });
+  it('does not name the position of a hidden run that keeps a command back', () => {
+    const r = rig([proc([step.check('securityAlarm', '!=', true), step.command({ name: 'SET_MODE', mode: 1 })], { id: 'hidden' }), proc([step.command({ name: 'CAPTURE' })], { id: 'pic' })]);
+    r.h.tel.fields.securityAlarm = false;
+    r.runner.start('sim', 'hidden', at('EPS', 'instructor')); r.runner.start('sim', 'pic', at('COMMS', 'instructor')); r.runner.control('sim', 'abort', at('COMMS', 'instructor'));
+    r.runner.start('sim', 'pic', at('PAYLOAD', 'instructor'));
+    expect(view(r, at('PAYLOAD')).steps[0].detail).toMatch(/^another position commands the craft/);
+  });
+  it('lets one run at a time change the craft, and never keeps SAFE or a PING back', () => {
+    const PICTURE = proc([step.command({ name: 'CAPTURE' }), step.command({ name: 'LIST_IMAGES' })], { id: 'pic' });
+    const r = rig([PICTURE, PING, proc([step.command({ name: 'SET_MODE', mode: 1 })], { id: 'nominal' }), proc([step.command({ name: 'SET_MODE', mode: 0 })], { id: 'safe' }),
+      proc([step.command({ name: 'SET_EQUIPMENT', item: 1, setting: 2 })], { id: 'heater' })]);
+    const names = () => r.h.sent.map((s) => (s.msg as { name: string }).name);
+    r.runner.start('sim', 'pic', at('PAYLOAD')); r.runner.start('sim', 'pic', FLIGHT);
+    expect(names()).toEqual(['CAPTURE']);
+    expect(view(r, FLIGHT).steps[0]).toMatchObject({ result: 'failed', detail: 'PAYLOAD commands the craft with another procedure: retry when that one has ended, or ask FLIGHT to abort it' });
+    r.runner.control('sim', 'abort', FLIGHT);
+    r.runner.start('sim', 'nominal', FLIGHT); expect(names()).toEqual(['CAPTURE']);
+    r.runner.start('sim', 'ping', at('COMMS')); r.runner.start('sim', 'heater', at('EPS')); expect(names()).toEqual(['CAPTURE', 'PING', 'SET_EQUIPMENT']);
+    r.fin(100); r.fin(103); expect(view(r, at('PAYLOAD')).state).toBe('completed');
+    expect(r.runner.control('sim', 'retry', FLIGHT)).toBeNull(); expect(names().at(-1)).toBe('SET_MODE');
+    r.runner.control('sim', 'abort', FLIGHT);
+    r.runner.start('sim', 'pic', at('PAYLOAD')); r.runner.start('sim', 'safe', FLIGHT); r.runner.control('sim', 'confirm', FLIGHT, 'SAFE');
+    expect(r.h.sent.at(-1)!.msg).toMatchObject({ name: 'SET_MODE', mode: 0 });
+  });
+  it('controls the own run without a run id, and refuses the run of another position to everybody else', () => {
+    const r = rig([proc([step.wait(5)])]);
+    r.runner.start('sim', 'p', FLIGHT); r.runner.start('sim', 'p', at('EPS'));
+    const flight = view(r, FLIGHT).runId, eps = view(r, at('EPS')).runId;
+    expect(r.runner.control('sim', 'pause', FLIGHT)).toBeNull();
+    expect(view(r, FLIGHT).state).toBe('paused'); expect(view(r, at('EPS')).state).toBe('running');
+    expect(r.runner.control('sim', 'pause', at('EPS'), undefined, eps)).toBeNull();
+    expect(r.runner.control('sim', 'abort', at('EPS'), undefined, flight)).toBe('only FLIGHT or the instructor may control this run');
+    expect(r.runner.control('sim', 'abort', at('COMMS'), undefined, eps)).toBe('only EPS, FLIGHT or the instructor may control this run');
+    expect(r.runner.control('sim', 'abort', at('COMMS'))).toBe('the COMMS position has no procedure run on this target');
+    expect(r.runner.control('sim', 'abort', FLIGHT, undefined, 'nope')).toBe('there is no such procedure run on this target');
+    expect(r.runner.control('phone', 'abort', FLIGHT, undefined, eps)).toBe('there is no such procedure run on this target');
+  });
+  it('does not name a hidden run in the answer to a control without a run id', () => {
+    const r = rig([SECURITY]);
+    r.runner.start('sim', 'sec', at('EPS', 'instructor'));
+    expect(r.runner.view('sim', at('EPS')).run).toBeNull();
+    expect(r.runner.control('sim', 'pause', at('EPS'))).toBe('the EPS position has no procedure run on this target');
+  });
+  it('hides a run with link security from positions that do not see it, and FLIGHT may abort it', () => {
+    const r = rig([CHECK, SECURITY]); r.h.tel.fields.securityAlarm = true;
+    r.runner.start('sim', 'sec', at('CYBER')); r.runner.start('sim', 'q', at('ANALYSIS', 'instructor'));
+    const id = view(r, at('CYBER')).runId;
+    for (const p of ['EPS', 'COMMS', 'PAYLOAD'] as const) {
+      expect(others(r, p).map((o) => o.position)).toEqual(['ANALYSIS']);
+      expect(r.runner.control('sim', 'abort', at(p), undefined, id)).toBe('there is no such procedure run on this target');
+    }
+    expect(others(r, 'EPS', 'instructor').map((o) => o.position)).toEqual(['CYBER', 'ANALYSIS']);
+    expect(others(r, 'FLIGHT').map((o) => o.position)).toEqual(['CYBER', 'ANALYSIS']);
+    expect(r.runner.control('sim', 'abort', FLIGHT, undefined, id)).toBeNull();
+    expect(view(r, at('CYBER')).state).toBe('aborted');
+    // started by the instructor at EPS: the operator there learns only that the place is taken
+    r.runner.start('sim', 'sec', at('EPS', 'instructor'));
+    expect(r.runner.view('sim', at('EPS')).run).toBeNull();
+    expect(r.runner.start('sim', 'q', at('EPS'))).toBe('the EPS position already has a procedure running on sim');
+  });
+  it('shows the wall the run of FLIGHT, else the newest one it may see, and the rest as others', () => {
+    const r = rig([CHECK, SECURITY]); r.h.tel.fields.securityAlarm = true;
+    const wall = () => { const v = r.runner.view('sim', at('WALL')); return [v.run?.startedBy.position ?? null, v.others.map((o) => o.position)]; };
+    r.runner.start('sim', 'sec', at('CYBER')); expect(wall()).toEqual([null, []]);
+    r.runner.start('sim', 'q', FLIGHT); r.runner.start('sim', 'q', at('EPS')); r.runner.start('sim', 'q', at('COMMS'));
+    expect(wall()).toEqual(['FLIGHT', ['EPS', 'COMMS']]);
+    r.runner.control('sim', 'abort', FLIGHT); expect(wall()).toEqual(['COMMS', ['EPS']]);
+    r.runner.control('sim', 'abort', at('COMMS')); expect(wall()).toEqual(['EPS', []]);
+    r.runner.control('sim', 'abort', at('EPS')); expect(wall()).toEqual(['COMMS', []]); // all ended: the newest stays on the wall
+  });
+  it('holds the contact while any run of a position with commands goes on', () => {
+    const r = rig([proc([step.wait(60)]), proc([step.check('mode', '==', 'SAFE')], { id: 'fails' })]);
+    r.runner.start('sim', 'fails', FLIGHT); expect(r.runner.holdsContact('sim')).toBe(false);
+    r.runner.start('sim', 'p', at('EPS')); r.runner.start('sim', 'p', at('COMMS'));
+    expect(r.runner.holdsContact('sim')).toBe(true); expect(r.runner.holdsContact('phone')).toBe(false);
+    r.runner.control('sim', 'abort', at('EPS')); expect(r.runner.holdsContact('sim')).toBe(true);
+    r.runner.control('sim', 'abort', at('COMMS')); expect(r.runner.holdsContact('sim')).toBe(false);
+  });
+  it('gives each run the result of its own command, with one command per run in flight', () => {
+    const r = rig([PING]);
+    r.runner.start('sim', 'ping', FLIGHT); r.runner.start('sim', 'ping', at('COMMS')); r.advance(1000);
+    expect(r.h.sent.map((s) => s.position)).toEqual(['FLIGHT', 'COMMS']);
+    const ids = (a: ReturnType<typeof at>) => view(r, a).steps.map((s) => s.commandIds);
+    expect([ids(FLIGHT), ids(at('COMMS'))]).toEqual([[[100], []], [[101], []]]);
+    r.fin(101);
+    expect(view(r, at('COMMS')).current).toBe(1); expect(view(r, FLIGHT).current).toBe(0);
+    r.fin(100, 'rejected');
+    expect(view(r, FLIGHT).state).toBe('failed'); expect(view(r, at('COMMS')).state).toBe('running');
+    r.fin(102);
+    expect(view(r, at('COMMS')).state).toBe('completed'); expect(view(r, FLIGHT).state).toBe('failed');
+    r.runner.control('sim', 'abort', FLIGHT);
+    expect(r.runner.view('sim', FLIGHT).reports.map((x) => [x.startedBy, x.outcome])).toEqual([[expect.stringContaining('FLIGHT'), 'aborted'], [expect.stringContaining('COMMS'), 'completed']]);
+  });
+  it('refuses a command outside the authority of its own position only', () => {
+    const r = rig([proc([step.command({ name: 'CAPTURE' })])]);
+    r.runner.start('sim', 'p', at('PAYLOAD')); r.runner.start('sim', 'p', at('EPS'));
+    expect(view(r, at('EPS')).state).toBe('failed'); expect(view(r, at('PAYLOAD')).state).toBe('running');
   });
 });

@@ -1,8 +1,9 @@
 /**
- * Procedure runner: executes a written procedure step by step against one target. One commanding run per target, and beside it one
- * run for each position without commands, whose procedures send nothing. A run acts with the role and
+ * Procedure runner: executes a written procedure step by step against one target. Every position has
+ * its own run on each target, beside those of the others; an instructor counts as the position where the console sits. The runs of
+ * positions without commands send nothing. A run acts with the role and
  * position of the console that started it, and its commands go through Ground.command, so position authority and the hazardous
- * confirmation apply exactly as for a console command. Time comes from the host, so tests can drive it with a fake clock and tick().
+ * confirmation apply exactly as for a console command. One run at a time changes the craft, see claimOf. Time comes from the host, so tests can drive it with a fake clock and tick().
  */
 import type { ClientMessage, CommandRecord, ConsolePosition, LimitState, Role } from '../api';
 import { onlyObserves } from '../positions';
@@ -10,7 +11,7 @@ import { seesSecurity } from '../security';
 import { conditionText, evalCondition, hazardOf, readsSecurity, showReading, stepLabel, validateProcedures } from './define';
 import type { Reading, ValidateContext } from './define';
 import { listReportSummaries, storedReportHasSecurity, summaryOf, writeReport } from './report';
-import type { ArgValue, Procedure, ProcedureCatalogEntry, ProcedureView, Prompt, Report, ReportStep, ReportSummary, RunAction, RunState, RunView, Step, StepCommand, StepResult, StepView } from './types';
+import type { ArgValue, Procedure, ProcedureCatalogEntry, ProcedureView, Prompt, Report, ReportStep, ReportSummary, OtherRun, RunAction, Holder, RunState, RunView, Step, StepCommand, StepResult, StepView } from './types';
 
 export interface Telemetry { fields: Record<string, Reading>; limits: Record<string, LimitState | null> }
 
@@ -30,8 +31,15 @@ interface StepState {
   result: StepResult; startedMs: number | null; endedMs: number | null; attempts: number; seen: string | null; detail: string | null; commandIds: number[]; sub: Sub;
 }
 interface Run {
-  runId: string; proc: Procedure; target: string; startedBy: { role: Role; position: ConsolePosition }; startedAtMs: number; endedAtMs: number | null;
+  /** Order of the starts. */
+  seq: number; runId: string; proc: Procedure; target: string; startedBy: { role: Role; position: ConsolePosition }; startedAtMs: number; endedAtMs: number | null;
   state: RunState; index: number; steps: StepState[]; single: boolean; prompt: Prompt | null; pausedAtMs: number | null; reportId: string | null;
+  /** Who stopped it from outside. Until it is let go on, its own position may only abort it. */
+  heldBy: Holder | null;
+  /** The hold stopped it while it was running, so the end of the hold lets it run. */
+  heldRunning: boolean;
+  /** What it has sent commands for, see claimOf. */
+  claims: Set<Claim>;
 }
 type Outcome = { t: 'pass'; detail?: string; seen?: string } | { t: 'fail'; reason: string; seen?: string } | { t: 'wait'; seen?: string } | { t: 'prompt'; prompt: Prompt };
 
@@ -39,8 +47,29 @@ const newSub = (): Sub => ({ t0: null, cmdId: null, hazardOk: false, confirmed: 
 const ACTIVE: RunState[] = ['running', 'paused', 'waiting-operator', 'failed'];
 const isActive = (r: Run) => ACTIVE.includes(r.state);
 interface Actor { role: Role; position: ConsolePosition }
-/** Where the runs that an actor starts are kept. The wall display starts none. */
-const slotOf = (target: string, a: Actor) => (a.position !== 'WALL' && onlyObserves(a.role, a.position) ? `${target} ${a.position}` : target);
+/** Where the run of a position is kept. The wall display starts none. */
+const slotOf = (target: string, position: ConsolePosition) => `${target} ${position}`;
+/** A run that reads the link security is not there for an actor who may not see that. */
+const maySee = (run: Run, a: Actor) => !readsSecurity(run.proc) || seesSecurity(a.role, a.position);
+/** Who may stop the run of another position, and let it go on. */
+const mayDirect = (a: Actor) => a.role === 'instructor' || a.position === 'FLIGHT';
+const DIRECT: RunAction[] = ['pause', 'resume', 'abort'];
+/** The commands of a run that the instructor started go out with the authority of the instructor, so an operator does not drive it. */
+const owns = (run: Run, a: Actor) => a.position === run.startedBy.position && (run.startedBy.role !== 'instructor' || a.role === 'instructor');
+
+/** A stop by FLIGHT, or by the instructor at any seat, binds the operator who runs the procedure. */
+const holds = (run: Run, a: Actor) => !owns(run, a) || (a.role === 'instructor' && (run.heldBy !== null || run.startedBy.role !== 'instructor'));
+/** The instructor ends every hold, FLIGHT only its own. */
+const mayRelease = (run: Run, a: Actor) => a.role === 'instructor' || (a.position === 'FLIGHT' && run.heldBy === 'FLIGHT');
+const HOLDER: Record<Holder, string> = { FLIGHT: 'FLIGHT', instructor: 'the instructor' };
+
+type Claim = 'craft' | 'equipment';
+/**
+ * What a command changes for every other run. From its first such command to its end a run keeps the others from sending one, because its next
+ * steps read what the craft reports: the newest picture, the mode. PING changes nothing, and SAFE is never kept back.
+ */
+const claimOf = (c: StepCommand): Claim | null =>
+  c.name === 'PING' || (c.name === 'SET_MODE' && c.mode === 0) ? null : c.name === 'SET_EQUIPMENT' ? 'equipment' : 'craft';
 
 export class ProcedureRunner {
   private procs = new Map<string, Procedure>();
@@ -69,20 +98,33 @@ export class ProcedureRunner {
       steps: p.steps.map((s, i) => ({ n: i + 1, kind: s.kind, label: stepLabel(s), condition: s.kind === 'waitFor' || s.kind === 'check' ? conditionText(s.when) : null })) }));
   }
 
-  /** The commanding run goes on and keeps the contact open. A failed one, and runs of positions without commands, do not. */
+  /** A run that goes on keeps the contact open. A failed one, and runs of positions without commands, do not. */
   holdsContact(target: string): boolean {
-    const r = this.runs.get(target);
-    return !!r && isActive(r) && r.state !== 'failed';
+    return this.runsOn(target).some((r) => isActive(r) && r.state !== 'failed' && !onlyObserves(r.startedBy.role, r.startedBy.position));
   }
-  /** The run that an actor sees and controls: its own one, or the commanding run. */
-  private runFor(target: string, actor: Actor): Run | undefined { return this.runs.get(slotOf(target, actor)) ?? this.runs.get(target); }
+  /** In the order of their starts. */
+  private runsOn(target: string): Run[] { return [...this.runs.values()].filter((r) => r.target === target).sort((a, b) => a.seq - b.seq); }
+  /** The run of the actor's position. The wall display has none and shows that of FLIGHT, else the newest one, active ones first. */
+  private runFor(target: string, actor: Actor): Run | undefined {
+    if (actor.position !== 'WALL') return this.runs.get(slotOf(target, actor.position));
+    return this.leading(this.runsOn(target).filter((r) => maySee(r, actor)));
+  }
+  private leading(runs: Run[]): Run | undefined {
+    const active = runs.filter(isActive);
+    return active.find((r) => r.startedBy.position === 'FLIGHT') ?? active.at(-1) ?? runs.at(-1);
+  }
 
   // ---------- control ----------
-  private canControl(run: Run, actor: { role: Role; position: ConsolePosition }): string | null {
-    if (actor.position === 'WALL') return 'the wall display is read-only';
-    if (actor.role === 'instructor' || actor.position === 'FLIGHT') return null;
-    if (actor.role === run.startedBy.role && actor.position === run.startedBy.position) return null;
-    return `only the console that started the run (${run.startedBy.position}), FLIGHT or the instructor may control it`;
+  private canControl(run: Run, action: RunAction, actor: Actor): string | null {
+    const from = run.startedBy, same = actor.position === from.position;
+    if (owns(run, actor)) {
+      if (!run.heldBy) return null;
+      const may: RunAction[] = actor.role === 'instructor' ? DIRECT : mayRelease(run, actor) ? ['resume', 'abort'] : ['abort'];
+      return may.includes(action) ? null : `${HOLDER[run.heldBy]} holds this run: you may only ${may.includes('resume') ? 'resume or ' : ''}abort it`;
+    }
+    if (!mayDirect(actor)) return same ? 'the instructor started this run: only FLIGHT or the instructor may control it'
+      : `only ${from.position === 'FLIGHT' ? '' : `${from.position}, `}FLIGHT or the instructor may control this run`;
+    return DIRECT.includes(action) ? null : `${same ? 'the instructor started this run' : `the run belongs to ${from.position}`}: you may only pause, resume or abort it`;
   }
 
   /** Returns an error text, or null on success. */
@@ -94,14 +136,14 @@ export class ProcedureRunner {
     if (onlyObserves(actor.role, actor.position) && !own) return `the ${actor.position} position may not start ${proc ? 'this' : 'a'} procedure`;
     if (!proc) return `unknown procedure "${procedureId}"`;
     if (!seesSecurity(actor.role, actor.position) && readsSecurity(proc)) return `the ${actor.position} position does not see the link security that this procedure reads`;
-    const slot = slotOf(target, actor), cur = this.runs.get(slot);
-    if (cur && isActive(cur)) return `a procedure is already running on ${target}: ${cur.proc.title}`;
+    const slot = slotOf(target, actor.position), cur = this.runs.get(slot);
+    if (cur && isActive(cur)) return `the ${actor.position} position already has a procedure running on ${target}${maySee(cur, actor) ? `: ${cur.proc.title}` : ''}`;
     const now = this.host.now();
     const d = new Date(now).toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
     const runId = `${proc.id}-${d.slice(0, 8)}-${d.slice(9, 15)}-${++this.counter}`;
     const run: Run = {
-      runId, proc, target, startedBy: { role: actor.role, position: actor.position }, startedAtMs: now, endedAtMs: null,
-      state: opts.singleStep ? 'paused' : 'running', index: 0, single: !!opts.singleStep, prompt: null, pausedAtMs: opts.singleStep ? now : null, reportId: null,
+      seq: this.counter, runId, proc, target, startedBy: { role: actor.role, position: actor.position }, startedAtMs: now, endedAtMs: null,
+      state: opts.singleStep ? 'paused' : 'running', index: 0, single: !!opts.singleStep, prompt: null, pausedAtMs: opts.singleStep ? now : null, reportId: null, heldBy: null, heldRunning: false, claims: new Set(),
       steps: proc.steps.map(() => ({ result: 'pending' as StepResult, startedMs: null, endedMs: null, attempts: 0, seen: null, detail: null, commandIds: [], sub: newSub() })),
     };
     this.runs.set(slot, run);
@@ -110,17 +152,33 @@ export class ProcedureRunner {
     return null;
   }
 
-  /** Control action from a console. text carries the typed word of a hazardous command. */
-  control(target: string, action: RunAction, actor: { role: Role; position: ConsolePosition }, text?: string): string | null {
-    const run = this.runFor(target, actor);
-    if (!run) return 'no procedure run on this target';
-    const denied = this.canControl(run, actor);
+  /** Control action from a console. text carries the typed word of a hazardous command. Without a runId it is for the run of the actor's position. */
+  control(target: string, action: RunAction, actor: Actor, text?: string, runId?: string): string | null {
+    if (actor.position === 'WALL') return 'the wall display is read-only';
+    const run = runId === undefined ? this.runFor(target, actor) : this.runsOn(target).find((r) => r.runId === runId);
+    // A run that the actor may not see is not named here either.
+    if (!run || !maySee(run, actor)) return runId === undefined ? `the ${actor.position} position has no procedure run on this target` : 'there is no such procedure run on this target';
+    const denied = this.canControl(run, action, actor);
     if (denied) return denied;
     const now = this.host.now();
-    if (action === 'dismiss') { if (isActive(run)) return 'the run is still active'; this.runs.delete(slotOf(target, run.startedBy)); return null; }
+    if (action === 'dismiss') { if (isActive(run)) return 'the run is still active'; this.runs.delete(slotOf(target, run.startedBy.position)); return null; }
     if (!isActive(run)) return `the run has ended (${run.state})`;
     const st = run.steps[run.index];
     const say = (kind: string) => this.host.event(kind, target, { runId: run.runId, step: run.index + 1, role: actor.role, position: actor.position });
+    if (action === 'pause' ? holds(run, actor) : action === 'resume' && (run.heldBy || !owns(run, actor))) {
+      // From outside: a hold over whatever the run does, and the end of that hold. A pause of its own position stays its own.
+      if (action === 'pause') {
+        if (run.heldBy === 'instructor' || (run.heldBy && actor.role !== 'instructor')) return `${HOLDER[run.heldBy]} holds this run already`;
+        run.heldBy = actor.role === 'instructor' ? 'instructor' : 'FLIGHT';
+        if (run.state === 'running') { run.state = 'paused'; run.pausedAtMs = now; run.heldRunning = true; }
+        say('procedure_pause'); return null;
+      }
+      if (!run.heldBy) return `${run.startedBy.position} paused this run or has not started its next step: only a hold from outside can be ended here`;
+      if (!mayRelease(run, actor)) return `${HOLDER[run.heldBy]} holds this run: only the instructor may let it go on`;
+      run.heldBy = null; say('procedure_resume');
+      if (run.heldRunning) { run.heldRunning = false; this.shiftTimers(run, now); run.state = 'running'; this.drive(run); }
+      return null;
+    }
     switch (action) {
       case 'abort': say('procedure_abort'); this.finish(run, 'aborted'); return null;
       case 'pause':
@@ -228,12 +286,15 @@ export class ProcedureRunner {
       }
       case 'command': {
         if (sub.cmdId === null) {
+          const claim = claimOf(def.command), other = claim && this.runsOn(run.target).find((r) => r !== run && isActive(r) && r.claims.has(claim));
+          if (other) return { t: 'fail', reason: `${readsSecurity(other.proc) ? 'another position' : other.startedBy.position} commands the craft with another procedure: retry when that one has ended, or ask FLIGHT to abort it` };
           const hz = hazardOf(def.command);
           if (hz && !sub.hazardOk) return { t: 'prompt', prompt: { kind: 'hazard', text: hz.text, word: hz.word } };
           const built = this.buildMessage(def.command, tel());
           if (typeof built === 'string') return { t: 'fail', reason: built };
           const rec = this.host.sendCommand(run.startedBy.role, run.startedBy.position, run.target, hz ? { ...built, confirmed: true } as ClientMessage : built, { id: run.proc.id, step: run.index + 1, runId: run.runId });
           if (!rec) return { t: 'fail', reason: 'the ground did not issue the command' };
+          if (claim && rec.stage !== 'refused') run.claims.add(claim);
           st.commandIds.push(rec.commandId); sub.cmdId = rec.commandId; sub.t0 = now; sub.deadlineMs = now + (def.timeoutS ?? 20) * 1000;
           if (rec.stage === 'refused') return { t: 'fail', reason: `${rec.name} refused: ${rec.reason}`, seen: 'refused' };
         }
@@ -270,7 +331,7 @@ export class ProcedureRunner {
   private finish(run: Run, outcome: 'completed' | 'aborted') {
     if (run.endedAtMs !== null) return;
     const now = this.host.now();
-    run.endedAtMs = now; run.state = outcome; run.prompt = null;
+    run.endedAtMs = now; run.state = outcome; run.prompt = null; run.heldBy = null;
     const cur = run.steps[run.index];
     if (outcome === 'aborted' && cur && (cur.result === 'running')) { cur.result = 'failed'; cur.detail = 'aborted by the operator'; cur.endedMs = now; }
     const report = this.buildReport(run, outcome);
@@ -299,10 +360,10 @@ export class ProcedureRunner {
   }
 
   // ---------- view ----------
-  /** Without an actor: the commanding run. A run that reads the link security is not there for an actor who may not see that. */
+  /** Without an actor: the run that the wall display would show if it saw the link security. */
   runView(target: string, actor?: Actor): RunView | null {
-    const run = actor ? this.runFor(target, actor) : this.runs.get(target);
-    if (!run || (actor && readsSecurity(run.proc) && !seesSecurity(actor.role, actor.position))) return null;
+    const run = actor ? this.runFor(target, actor) : this.leading(this.runsOn(target));
+    if (!run || (actor && !maySee(run, actor))) return null;
     const now = run.pausedAtMs ?? this.host.now();
     const steps: StepView[] = run.proc.steps.map((def, i) => {
       const st = run.steps[i];
@@ -316,11 +377,15 @@ export class ProcedureRunner {
     });
     return {
       runId: run.runId, procedureId: run.proc.id, title: run.proc.title, purpose: run.proc.purpose, target: run.target, state: run.state, startedBy: run.startedBy,
-      startedAtMs: run.startedAtMs, endedAtMs: run.endedAtMs, current: run.index, singleStep: run.single, prompt: run.prompt, steps, reportId: run.reportId,
+      startedAtMs: run.startedAtMs, endedAtMs: run.endedAtMs, current: run.index, singleStep: run.single, heldBy: run.heldBy, prompt: run.prompt, steps, reportId: run.reportId,
     };
   }
   view(target: string, actor: Actor): ProcedureView {
     const security = seesSecurity(actor.role, actor.position);
-    return { run: this.runView(target, actor), reports: this.reports.filter((r) => security || !r.security).slice(0, 10).map((r) => r.summary) };
+    const own = this.runFor(target, actor);
+    const others = this.runsOn(target).filter((r) => r !== own && isActive(r) && maySee(r, actor)).map((r): OtherRun => ({
+      runId: r.runId, title: r.proc.title, position: r.startedBy.position, state: r.state, step: r.index + 1, steps: r.steps.length, label: stepLabel(r.proc.steps[r.index]), heldBy: r.heldBy,
+    }));
+    return { run: this.runView(target, actor), others, reports: this.reports.filter((r) => security || !r.security).slice(0, 10).map((r) => r.summary) };
   }
 }
