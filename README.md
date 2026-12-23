@@ -50,6 +50,10 @@ The CYBER position or the instructor can stop commands to a spacecraft with a ho
 - FLIGHT or the instructor can send a single command through the hold and must give a reason. The hold stays in force.
 - Every try to send a command is logged with its console, position and result.
 
+## Security log
+
+The CYBER and FLIGHT positions and the instructor get a log of refused connections and requests, spacecraft connections, tries without authority, command holds and overrides, unreadable packets, and answers to commands this ground did not send. The same event within a minute raises the count of its row. The log holds network addresses but never a pairing token.
+
 ## KLSAT protocol
 
 The `klsat` repository owns the wire protocol. `missions/klsat/protocol` is a copy, and `SOURCE` in that folder names the commit it came from. Change the protocol in `klsat`, then run `npm run protocol:sync`.

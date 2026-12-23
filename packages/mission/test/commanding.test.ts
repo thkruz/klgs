@@ -257,3 +257,14 @@ describe('command hold', () => {
   });
   it('can not be placed on a recording', () => { expect(rig({ link: { disabled: 'a recording' } }).c.placeHold('operator', 'CYBER', 'x')).toBe('a recording'); });
 });
+
+describe('the rule behind a refusal', () => {
+  it('is named in the attempt', () => {
+    const { h, c } = rig(); const rule = (m: ClientMessage, position: 'EPS' | 'FLIGHT' = 'FLIGHT') => { c.issue('operator', m, { position }); return c.attempts.at(-1)!.rule; };
+    expect(rule({ type: 'command', name: 'SET_MODE', mode: 1 }, 'EPS')).toBe('authority'); expect(rule({ type: 'fault', fault: 1, active: true })).toBe('authority');
+    expect(rule({ type: 'command', name: 'SET_MODE' })).toBe('arguments'); expect(rule(SAFE)).toBe('confirmation');
+    h.link.inContact = false; expect(rule(PING)).toBe('target');
+    c.placeHold('operator', 'CYBER', 'x'); expect(rule(PING)).toBe('hold');
+    c.liftHold('operator', 'CYBER'); h.link.inContact = true; expect(rule(PING)).toBeUndefined();
+  });
+});

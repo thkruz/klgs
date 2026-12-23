@@ -7,7 +7,7 @@ import { startServer } from '../src/app';
 import type { RunningServer } from '../src/app';
 import type { ClientMessage, Snapshot } from '@klgs/mission/api';
 import { FakeFlight } from './fakeFlight';
-import { OPCODE } from '@klgs/mission-klsat/codec';
+import { OPCODE, encode } from '@klgs/mission-klsat/codec';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let srv: RunningServer;
@@ -545,5 +545,25 @@ describe('a spacecraft that connects again', () => {
     again.beacon(); await sleep(60);
     o.send({ type: 'command', name: 'PING' });
     await waitFor(() => again.received.some((c) => c.opcode === OPCODE.PING), 'ping after the new report');
+  });
+});
+
+describe('the security log', () => {
+  const log = async (pos: string) => (await (await fetch(`http://127.0.0.1:${srv.port}/api/state?role=operator&pos=${pos}`)).json() as Snapshot).security;
+  const kinds = async () => (await log('cyber'))!.map((e) => e.kind);
+  it('shows a wrong token, a second spacecraft on the link and an answer to a foreign command, and only to those who watch', async () => {
+    const bad = new FakeFlight({ port: srv.port, token: 'WRONG1', target: 'sim' }); flights.push(bad); await bad.connect().catch(() => undefined);
+    await waitFor(async () => (await kinds()).includes('link_refused'), 'refused link');
+    expect(JSON.stringify(await log('cyber'))).not.toContain('WRONG1');
+    await pair('sim'); const seen = (await log('cyber'))!.filter((e) => e.kind === 'link_replaced').reduce((n, e) => n + e.count, 0);
+    await pair('sim');
+    await waitFor(async () => (await log('cyber'))!.filter((e) => e.kind === 'link_replaced').reduce((n, e) => n + e.count, 0) === seen + 1, 'takeover');
+    srv.ground.flightBinary('sim', encode({ kind: 'verification', seq: 1, utcMs: Date.now(), commandId: 4242, stage: 2, reason: 0, payload: { type: 'none' } } as any));
+    expect((await log('flight'))!.find((e) => e.kind === 'unknown_command')!.text).toMatch(/command 4242/u);
+    for (const p of ['eps', 'analysis', 'wall']) expect(await log(p)).toBeUndefined();
+  });
+  it('shows an operator who tries an instructor action', async () => {
+    srv.ground.handleMessage('operator', { type: 'link_mode', mode: 'ENGINEERING' }, 'PAYLOAD');
+    expect((await log('cyber'))![0]).toMatchObject({ kind: 'authority_refused', source: 'operator at PAYLOAD' });
   });
 });

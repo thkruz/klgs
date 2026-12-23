@@ -18,6 +18,33 @@ export type ImageListStatus = 'current' | 'refreshing' | 'waiting for contact' |
 /** A stop on commands to one target, placed by CYBER or the instructor. SAFE and the instructor's simulator commands still go out. */
 export interface CommandHold { placedAtMs: number; role: Role; position: ConsolePosition; reason: string }
 
+export type SecurityKind =
+  /** A connection with a wrong or expired pairing token, or one that is no spacecraft we know. */
+  | 'link_refused'
+  /** A spacecraft connected; and one that took over the link of another connection still open. */
+  | 'link_opened' | 'link_replaced'
+  /** Something other than this computer asked for a console or its data. */
+  | 'access_refused'
+  | 'authority_refused' | 'hold_placed' | 'hold_lifted' | 'hold_override'
+  /** The spacecraft answered a command that is not in this ground's log. */
+  | 'unknown_command'
+  | 'invalid_packet'
+  | 'token_replaced';
+
+/** One row of the security log. The same thing again soon after joins the row and raises count. */
+export interface SecurityEvent {
+  id: number;
+  atMs: number;
+  lastAtMs: number;
+  count: number;
+  kind: SecurityKind;
+  level: 'info' | 'caution';
+  target: TargetId | null;
+  /** The console, or the network address, it came from. */
+  source: string;
+  text: string;
+}
+
 /** One try to send a command: sent or refused, first send or resend. */
 export interface CommandAttempt {
   atMs: number;
@@ -33,6 +60,8 @@ export interface CommandAttempt {
   auto?: boolean;
   procedure?: CommandRecord['procedure'];
   outcome: 'sent' | 'refused';
+  /** Which rule refused it. */
+  rule?: 'authority' | 'arguments' | 'confirmation' | 'hold' | 'target';
   /** Why it was refused; null when it was sent. */
   reason: string | null;
   /** Why FLIGHT or the instructor sent it through a command hold. */
@@ -403,6 +432,8 @@ export interface Snapshot {
   view: View | null;
   /** Set while a past session is open for replay (see replay.ts); the replay target is then selectable and shown as REPLAY. */
   replay: ReplayStatus | null;
+  /** The security log, newest first. Only for CYBER, FLIGHT and the instructor. */
+  security?: SecurityEvent[];
   /** True when this console views the replay target (it opened the replay or chose it); other consoles keep their live target. */
   replayViewing: boolean;
   instructor?: InstructorView;

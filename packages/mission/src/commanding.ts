@@ -83,6 +83,14 @@ export interface CommandingSnapshot<C extends CommandHeader> {
 /** Who tries to send, and how. */
 type Attempter = Pick<CommandAttempt, 'role' | 'position' | 'resend' | 'holdOverride'>;
 
+type Rule = NonNullable<CommandAttempt['rule']>;
+interface Refusal { rule: Rule; reason: string }
+/** The first rule that has a reason to refuse. */
+function first(rules: [Rule, string | null | undefined][]): Refusal | null {
+  for (const [rule, reason] of rules) if (reason) return { rule, reason };
+  return null;
+}
+
 /** What became of a resend: the logged command, and why it was not sent again (null when it went out). */
 export interface Resend { record: CommandRecord; refused: string | null }
 
@@ -196,14 +204,15 @@ export class Commanding<C extends CommandHeader> {
       sentBy: role, sentAt: position, stages: [{ stage: 'sent', t: now }], ...(o.procedure ? { procedure: o.procedure } : {}),
     };
     const hold = this.passHold(opcode, args, role, position, o.holdOverride);
-    const refuse = (o.auto ? null : req.authority(role, position))
-      ?? (req.badArguments ? 'bad arguments' : null)
-      ?? (req.unconfirmed && !o.auto ? 'hazardous command needs the typed confirmation' : null)
-      ?? hold.refused ?? this.refusal(opcode, role);
+    const refuse = first([
+      ['authority', o.auto ? null : req.authority(role, position)],
+      ['arguments', req.badArguments ? 'bad arguments' : null],
+      ['confirmation', req.unconfirmed && !o.auto ? 'hazardous command needs the typed confirmation' : null],
+      ['hold', hold.refused], this.targetRule(opcode, role)]);
     this.append(rec);
     const attempt = { role, position, resend: false, holdOverride: hold.override };
     if (refuse) {
-      rec.stage = 'refused'; rec.reason = refuse; rec.stages.push({ stage: 'refused', t: this.host.now(), reason: refuse });
+      rec.stage = 'refused'; rec.reason = refuse.reason; rec.stages.push({ stage: 'refused', t: this.host.now(), reason: refuse.reason });
       this.attempted(rec, attempt, refuse);
       return rec;
     }
@@ -221,8 +230,8 @@ export class Commanding<C extends CommandHeader> {
     if (!rec || !cmd) return null;
     const hold = this.passHold(rec.opcode, rec.args, role, position, holdOverride);
     const attempt = { role, position, resend: true, holdOverride: hold.override };
-    const refuse = this.set.resendAuthority(rec, role, position) ?? hold.refused ?? this.refusal(rec.opcode, role);
-    if (refuse) { this.attempted(rec, attempt, refuse); return { record: rec, refused: refuse }; }
+    const refuse = first([['authority', this.set.resendAuthority(rec, role, position)], ['hold', hold.refused], this.targetRule(rec.opcode, role)]);
+    if (refuse) { this.attempted(rec, attempt, refuse); return { record: rec, refused: refuse.reason }; }
     this.transmit({ ...cmd, seq: this.nextSeq() }, rec, attempt);
     return { record: rec, refused: null };
   }
@@ -253,15 +262,20 @@ export class Commanding<C extends CommandHeader> {
 
   private nextSeq(): number { const n = this.seq; this.seq = (n + 1) % this.set.sequenceCounts; return n; }
 
+  /** The refusal by the target as a rule. An instructor command for somebody else is a matter of authority. */
+  private targetRule(opcode: number, role: Role): [Rule, string | null] {
+    return [this.set.instructorOps.has(opcode) && role !== 'instructor' ? 'authority' : 'target', this.refusal(opcode, role)];
+  }
+
   /** Log one try, as a row and as an event. */
-  private attempted(rec: CommandRecord, by: Attempter, refused: string | null) {
+  private attempted(rec: CommandRecord, by: Attempter, refused: Refusal | null) {
     const { commandId, name } = rec; const args = { ...rec.args };
     const { role, position, resend, holdOverride } = by;
     const own = resend ? {} : { ...(rec.auto ? { auto: true } : {}), ...(rec.procedure ? { procedure: rec.procedure } : {}) };
     const why = holdOverride && !refused ? { holdOverride } : {};
-    this.tries.push({ atMs: this.host.now(), commandId, name, args, channel: rec.channel, resend, role, position, ...own, outcome: refused ? 'refused' : 'sent', reason: refused, ...why });
+    this.tries.push({ atMs: this.host.now(), commandId, name, args, channel: rec.channel, resend, role, position, ...own, outcome: refused ? 'refused' : 'sent', reason: refused?.reason ?? null, ...(refused ? { rule: refused.rule } : {}), ...why });
     if (this.tries.length > COMMAND_LOG_SIZE) this.tries.shift();
-    this.host.event(refused ? 'command_refused' : 'command_sent', { commandId, name, args, ...(refused ? { reason: refused } : { sends: rec.sends }), ...(resend ? { resend } : {}), ...own, role, position, ...why });
+    this.host.event(refused ? 'command_refused' : 'command_sent', { commandId, name, args, ...(refused ? { reason: refused.reason } : { sends: rec.sends }), ...(resend ? { resend } : {}), ...own, role, position, ...why });
   }
 
   private transmit(cmd: C, rec: CommandRecord, by: Attempter) {
