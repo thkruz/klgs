@@ -62,7 +62,7 @@ export interface Host {
   readonly machine: Machine;
   /** UTC in milliseconds, with microseconds as decimals. */
   readonly nowMs: number;
-  /** Survives a power cut, like a disk. */
+  /** Survives a power cut, like a disk. A `Uint8Array` inside it is saved too. */
   readonly state: Record<string, Json>;
   /** From 0 to below 1, from the seed of the network. */
   random(): number;
