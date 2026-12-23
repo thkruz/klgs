@@ -50,6 +50,8 @@ the clock's step count.
 
 `Antenna` takes a dish description (`DishConfig`) and applies it to carriers. `dish.ts` holds the same math as plain functions: gain, pattern, pointing loss, beamwidth, feed loss and polarization mismatch.
 
+- The gain comes from an `AntennaPattern`. The default is `dishPattern(config)`. `wirePattern` describes a Yagi, helix or patch by its gain, beamwidth and front-to-back ratio, and a host can write its own for a scanned array. A pattern that is a mask (flat sidelobe floor) must also give `groundNoiseGainDbi`.
+- `measureBeacon` is the tracking receiver: it measures the strongest carrier in its search band against the noise and the other carriers in its tracking bandwidth.
 - A receive carrier comes in with the power an isotropic antenna at the site would receive, so EIRP less path, gas and rain loss, and with the angle from boresight to its source. It leaves at the LNA input.
 - A transmit carrier comes in at the feed and leaves as EIRP on boresight. The host takes `pointingLossDb` off for each direction.
 - Path loss, gas and rain belong to the host. It passes gas and rain attenuation to the noise, G/T and C/N cost methods.

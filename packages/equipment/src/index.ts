@@ -3,6 +3,8 @@ export * from './agc';
 export * from './amplifier-models';
 export * from './antenna';
 export * from './antenna-config';
+export * from './antenna-pattern';
+export * from './beacon-receiver';
 export * from './buc';
 export * from './clock';
 export * from './context';

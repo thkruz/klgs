@@ -1,5 +1,6 @@
 import { eirpDbw, gOverTDbPerK } from 'rftk';
 import { type DishConfig, S_BAND_LEO_3M7 } from './antenna-config';
+import { type AntennaPattern, dishPattern } from './antenna-pattern';
 import type { EquipmentContext } from './context';
 import { dbToLinearPower, linearPowerToDb } from './db';
 import * as dish from './dish';
@@ -83,7 +84,7 @@ const defaultState = (): AntennaRfState => ({ iceAccumulationDb: 0, skyNoiseRise
 const defaultMemory = (): AntennaRfMemory => ({ isLive: false, polarizationDeg: 0, outOfRangeHz: null });
 
 /**
- * The RF side of a dish antenna. Pointing is not decided here: the host passes the angle to each source. Path loss, gas
+ * The RF side of an antenna. Pointing is not decided here: the host passes the angle to each source. Path loss, gas
  * and rain are the host's too. The reference plane for carrier power, noise and G/T is the LNA input, behind the feed.
  */
 export class Antenna {
@@ -104,6 +105,8 @@ export class Antenna {
     readonly config: Readonly<DishConfig> = S_BAND_LEO_3M7,
     state: Partial<AntennaRfState> = {},
     memory?: AntennaRfMemory,
+    /** Default: the pattern of the dish in `config`. */
+    readonly pattern: AntennaPattern = dishPattern(config),
   ) {
     this.state = { ...defaultState(), ...state };
     this.memory = { ...(memory ?? defaultMemory()) };
@@ -129,17 +132,17 @@ export class Antenna {
     this.txOutputs = input.isLive && !input.isLoopback ? input.txCarriers.map((c) => this.radiate(c, input.polarizationDeg)) : [];
   }
 
-  /** Pattern gain toward the source, less polarization mismatch, feed loss and ice. */
-  private receive({ carrier, offAxisDeg }: AntennaArrival, input: AntennaRfInput): RfCarrier {
+  /** One arrival at the LNA input: pattern gain toward the source, less polarization mismatch, feed loss and ice. */
+  receive({ carrier, offAxisDeg }: AntennaArrival, input: Pick<AntennaRfInput, 'polarizationDeg' | 'windDePointingDeg'>): RfCarrier {
     const theta = dish.effectiveOffAxisDeg(this.config, offAxisDeg, input.windDePointingDeg);
-    const gain = dish.patternGainDbi(this.config, theta, carrier.frequency);
+    const gain = this.pattern.gainDbi(theta, carrier.frequency);
     const power = carrier.power + gain - this.polarizationLossDb(carrier, input.polarizationDeg) - this.lossAheadOfLnaDb(carrier.frequency);
     return { ...carrier, power: power as dBm };
   }
 
-  /** A linear carrier leaves at the feed angle and is charged no polarization loss: the far end couples it. */
-  private radiate(carrier: RfCarrier, polarizationDeg: number): RfCarrier {
-    const power = carrier.power - this.polarizationLossDb(carrier, polarizationDeg) - this.lossAheadOfLnaDb(carrier.frequency) + dish.peakGainDbi(this.config, carrier.frequency);
+  /** One carrier from the feed as EIRP on boresight. A linear one leaves at the feed angle and is charged no polarization loss: the far end couples it. */
+  radiate(carrier: RfCarrier, polarizationDeg: number): RfCarrier {
+    const power = carrier.power - this.polarizationLossDb(carrier, polarizationDeg) - this.lossAheadOfLnaDb(carrier.frequency) + this.pattern.peakGainDbi(carrier.frequency);
     return {
       ...carrier,
       power: power as dBm,
@@ -160,13 +163,13 @@ export class Antenna {
   }
 
   pointingLossDb(offAxisDeg: number, frequencyHz = dish.dishReferenceHz(this.config), windDePointingDeg = 0): number {
-    return dish.pointingLossDb(this.config, offAxisDeg, frequencyHz, windDePointingDeg);
+    return this.pattern.peakGainDbi(frequencyHz) - this.pattern.gainDbi(dish.effectiveOffAxisDeg(this.config, offAxisDeg, windDePointingDeg), frequencyHz);
   }
 
   /** EIRP on boresight for `txPowerDbm` into the feed, dBW. */
   eirpDbw(txPowerDbm: number, frequencyHz: number): number {
     const txPowerDbw = txPowerDbm - 30;
-    const antennaGainDbi = dish.peakGainDbi(this.config, frequencyHz);
+    const antennaGainDbi = this.pattern.peakGainDbi(frequencyHz);
     const lossesDb = this.lossAheadOfLnaDb(frequencyHz);
     // rftk needs finite inputs; a dead transmitter keeps -Infinity
     return Number.isFinite(txPowerDbw) && Number.isFinite(antennaGainDbi) && lossesDb >= 0
@@ -204,7 +207,7 @@ export class Antenna {
   }
 
   /**
-   * Ground noise the dish picks up at an elevation above what it picks up at the zenith, K at the aperture. The part of
+   * Ground noise the antenna picks up at an elevation above what it picks up at the zenith, K at the aperture. The part of
    * the pattern that sees the ground does not see the sky.
    */
   private lowElevationGroundK(inputs: SystemNoiseInputs, elevationDeg: number | undefined): number {
@@ -212,7 +215,8 @@ export class Antenna {
     let ground = this.groundAt.get(inputs.frequencyHz);
     if (!ground) {
       if (this.groundAt.size >= MAX_RING_FREQUENCIES) this.groundAt.clear();
-      const rings = patternRings((offAxisDeg) => dish.patternGainDbi(this.config, offAxisDeg, inputs.frequencyHz));
+      const { pattern } = this;
+      const rings = patternRings((offAxisDeg) => pattern.groundNoiseGainDbi?.(offAxisDeg, inputs.frequencyHz) ?? pattern.gainDbi(offAxisDeg, inputs.frequencyHz));
       ground = { rings, zenith: groundFraction(rings, 90), elevationDeg: 90, aboveZenith: 0 };
       this.groundAt.set(inputs.frequencyHz, ground);
     }
@@ -229,7 +233,7 @@ export class Antenna {
   /** G/T at the LNA input under current conditions, dB/K. */
   gOverTDbPerK(input: AntennaNoiseInput): number {
     const frequencyHz = input.frequencyHz ?? dish.dishReferenceHz(this.config);
-    const gainDbi = dish.peakGainDbi(this.config, frequencyHz) - this.lossAheadOfLnaDb(frequencyHz);
+    const gainDbi = this.pattern.peakGainDbi(frequencyHz) - this.lossAheadOfLnaDb(frequencyHz);
     const systemTemperatureK = this.systemNoise(input).systemK;
     // rftk throws on a non-finite gain or a temperature that is not positive
     return Number.isFinite(gainDbi) && Number.isFinite(systemTemperatureK) && systemTemperatureK > 0
