@@ -562,6 +562,20 @@ describe('downlink frames without protection', () => {
     for (let n = 0; n < ahead + 3; n++) b.safe(n % 90); b.run(15);
     expect(b.ids().filter((n) => n !== 99).length).toBeGreaterThan(1); expect(strangers(b)).toHaveLength(1);
   });
+  const says = (b: Bench, spi: number, number: number) => (b.security as any).report(encodeFsr({ alarm: false, badSequence: false, badMac: false, badSa: false, lastSpi: spi, lastSequence: number }), false);
+  it('does not take an old number in the baseline for a new one on its way', () => {
+    const b = new Bench().up, spi = 4; b.security.connected();
+    (b.security as any).sent.set(spi, [0, 1]); // numbers 256 and 257, not reported yet
+    for (const number of [1, 0, 1]) says(b, spi, number);
+    expect(strangers(b)).toEqual([]);
+    says(b, spi, 2); expect(strangers(b)).toHaveLength(1);
+  });
+  it('knows its own frames after 300 numbers without a report', () => {
+    const b = new Bench().up, spi = 4; b.security.connected(); says(b, spi, 200);
+    for (let n = 0; n < 300; n++) (b.security as any).noteSent(new Uint8Array([0, spi, 0, 0, n >> 8, n & 0xff]));
+    says(b, spi, 10); says(b, spi, 50);
+    expect(strangers(b)).toEqual([]);
+  });
   it('takes a report about an association that it does not have', () => {
     const b = new Bench().up; b.security.connected(); b.safe(1); b.run(3);
     const ocf = encodeFsr({ alarm: false, badSequence: false, badMac: false, badSa: false, lastSpi: 999, lastSequence: 4 });

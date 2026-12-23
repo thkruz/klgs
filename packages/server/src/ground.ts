@@ -2153,8 +2153,9 @@ export class Ground implements ReplayHost {
       incompleteImageId: missing.length ? Math.max(...missing) : null,
       securityProblem: sec ? !!sec.view().problem : null,
       securityAlarm: report ? report.alarm : null,
-      securityBadMac: report ? report.badMac : null,
-      securityBadSequence: report ? report.badSequence : null,
+      // Association 0: the craft has taken no command frame since it started, so there is no last frame to judge.
+      securityBadMac: report?.lastSpi ? report.badMac : null,
+      securityBadSequence: report?.lastSpi ? report.badSequence : null,
       securityAssociationOk: sec ? sec.associationsOk : null,
       unknownSenders: report ? this.openUnknownSenders(id) : null,
     };

@@ -13,10 +13,10 @@ export default defineProcedure({
     step.check('securityProblem', '==', false, { label: 'The ground reports no link security problem', onFail: 'ask' }),
     step.check('securityAssociationOk', '==', true, { label: 'The associations for commands, SAFE and telemetry work on both sides', onFail: 'ask' }),
     step.check('securityAlarm', '==', false, { label: 'Security report from the craft: no alarm since the last alarm reset', onFail: 'ask' }),
-    step.check('securityBadMac', '==', false, { label: 'The last command frame passed its authenticity code (no bad MAC). This is about the last frame only', onFail: 'ask' }),
+    step.check('securityBadMac', '==', false, { label: 'The last command frame passed its authenticity code (no bad MAC). This is about the last frame only. No value: ask FLIGHT for a PING', onFail: 'ask' }),
     step.check('securityBadSequence', '==', false, { label: 'The last command frame had a good sequence number. This is about the last frame only', onFail: 'ask' }),
     step.check('unknownSenders', '==', 0, { label: 'The ground saw no command frame from an unknown sender. If it did, open an incident', onFail: 'ask' }),
-    step.confirm('Security page: compare the last report with the number of its association. The report has only the low 8 bits (the remainder after division by 256). Do they match? Behind: frames were lost or are on their way. Ahead: somebody else may have the key.'),
+    step.confirm('Security page: compare the last report with the number of its association. The report has only the low 8 bits (the remainder after division by 256). Do they match? If not, frames were lost or are on their way, or somebody else has the key: ask FLIGHT for a PING and compare again. After an answered PING they must match.'),
     step.confirm('Security log: no unexplained refused command or key change? If there is one, open an incident and consider a command hold.'),
   ],
 });

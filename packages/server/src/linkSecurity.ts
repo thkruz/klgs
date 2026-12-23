@@ -40,8 +40,8 @@ const HISTORY = 50;
 const REJECT_QUIET_MS = 10_000;
 const OCF_LENGTH = 4;
 const TM_HEADER_LENGTH = 6;
-/** Numbers per association that wait for a report. The report has 8 bits, so more would say nothing. */
-const SENT_KEPT = 256;
+/** Numbers per association that wait for a report: as many as the window of the craft takes, so that none that it can accept is missing. */
+const SENT_KEPT = 1024;
 
 export interface LinkSecuritySaved {
   version: 1;
@@ -278,7 +278,7 @@ export class LinkSecurity implements LinkProtection {
    * A new, started or renumbered association needs none: that changes no report before a frame uses it, and that frame is in `sent`.
    *
    * What it can not see: a foreign frame with low 8 bits that this ground also used and that wait for a report, for example one exactly 256 after
-   * such a number; one that is followed by another frame before the next report; and one before the baseline.
+   * such a number or after the last reported one; one that is followed by another frame before the next report; and one before the baseline.
    */
   private isForeign(value: FrameSecurityReport, isNew: boolean, accepted: boolean): boolean {
     // A ground that lost its own numbers can not judge those of the craft, and during a resynchronization both change.
@@ -288,7 +288,8 @@ export class LinkSecurity implements LinkProtection {
     this.baseline = true;
     if (!accepted) return false;
     const numbers = this.sent.get(value.lastSpi) ?? [], at = numbers.indexOf(value.lastSequence);
-    if (isNew && at >= 0) numbers.splice(0, at + 1);
+    // The baseline may be an old number that looks like a new one still on its way, so it settles nothing.
+    if (known && isNew && at >= 0) numbers.splice(0, at + 1);
     return known && isNew && at < 0;
   }
   /** The craft's report, or null when none came on this connection within this time. */
