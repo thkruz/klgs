@@ -16,7 +16,7 @@ export interface ProcHost {
   now(): number;
   /** Sends through the same path as a console command. Returns the command record, or null when nothing was issued. */
   sendCommand(role: Role, position: ConsolePosition, target: string, msg: ClientMessage, procedure: { id: string; step: number; runId: string }): CommandRecord | null;
-  commandRecord(target: string, commandId: number): { stage: string; reason: string | null; text: string; payloadText: string | null } | null;
+  commandRecord(target: string, commandId: number): { stage: string; reason: string | null; text: string; payloadText: string | null; /** when the newest part of a long answer arrived */ progressAtMs?: number | null } | null;
   telemetry(target: string): Telemetry;
   event(kind: string, target: string, detail: unknown): void;
   /** Folder for the reports of this session. */
@@ -224,6 +224,8 @@ export class ProcedureRunner {
         const stage = r?.stage ?? 'sent';
         if (stage === 'completed') return { t: 'pass', seen: 'completed', detail: r?.payloadText ?? undefined };
         if (stage === 'rejected' || stage === 'refused') return { t: 'fail', reason: `${def.command.name} ${stage}${r?.reason && r.reason !== 'NONE' ? ` (${r.reason})` : ''}`, seen: stage };
+        // The default wait runs from the last sign of life; a wait that the author set is the limit for the whole step.
+        if (def.timeoutS === undefined && r?.progressAtMs) sub.deadlineMs = Math.max(sub.deadlineMs!, r.progressAtMs + 20_000);
         if (now >= sub.deadlineMs!) return { t: 'fail', reason: `${def.command.name} not completed within ${def.timeoutS ?? 20} s (stage ${stage})`, seen: stage };
         return { t: 'wait', seen: stage };
       }

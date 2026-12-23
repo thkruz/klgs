@@ -15,7 +15,7 @@ export type OnFail = 'stop' | 'ask' | 'continue';
 interface StepBase { /** Short label shown in the step list; defaults to a text built from the step. */ label?: string; onFail?: OnFail }
 export type Step =
   | (StepBase & { kind: 'say'; text: string })
-  | (StepBase & { kind: 'command'; command: StepCommand; /** seconds to wait for COMPLETED (default 20) */ timeoutS?: number })
+  | (StepBase & { kind: 'command'; command: StepCommand; /** seconds to wait for COMPLETED (default 20 since the last part of the answer) */ timeoutS?: number })
   | (StepBase & { kind: 'waitFor'; when: Condition; /** seconds (default 30) */ timeoutS?: number })
   | (StepBase & { kind: 'check'; when: Condition })
   | (StepBase & { kind: 'checkLimits'; mnemonics: string[] })

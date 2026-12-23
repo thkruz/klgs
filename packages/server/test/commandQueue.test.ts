@@ -52,6 +52,33 @@ describe('the command queue in a ground session', () => {
     r.answer(r.queued()[1].commandId, 'REJECTED'); r.g.queueTick(); expect(r.queue().paused!.reason).toMatch(/^CAPTURE was rejected/u);
     expect(r.view().commandAudit.filter((a) => a.outcome === 'sent' && a.name !== 'LIST_IMAGES').map((a) => a.position)).toEqual(['PAYLOAD', 'COMMS']);
   });
+  it('keeps waiting for an accepted picture while another one arrives, but not for one that got no answer', () => {
+    for (const accepted of [true, false]) {
+      const r = rig(); r.connect(); r.hk(1); r.add({ type: 'command', name: 'GET_IMAGE', imageId: 2 }); r.g.queueTick();
+      const id = r.queued()[0].commandId; if (accepted) r.answer(id, 'ACCEPTED');
+      for (let i = 0; i < 3; i++) { r.step(10_000); r.hk(1); r.packet({ kind: 'imageChunk', seq: 100 + i, imageId: 1, chunkIndex: i, chunkCount: 9, totalLength: 9000, crc32: 1, dataHex: '00' }); r.g.queueTick(); }
+      expect(r.queue().paused === null, `accepted: ${accepted}`).toBe(accepted);
+      r.step(21_000); r.hk(1); r.g.queueTick(); expect(r.queue().paused!.reason).toMatch(/answer in 20 s/u);
+    }
+  });
+  it('stops waiting for a lost picture although others are asked for later', () => {
+    const get = (imageId: number): CommandMessage => ({ type: 'command', name: 'GET_IMAGE', imageId });
+    for (const arrives of [false, true]) {
+      const r = rig(); r.connect(); r.hk(1);
+      r.g.flightText('sim', JSON.stringify({ ...hello, capabilities: { ...hello.capabilities, imageRanges: true } })); r.hk(1);
+      const piece = (imageId: number, n: number) => r.packet({ kind: 'imageChunk', seq: 100 + n, imageId, chunkIndex: n % 9, chunkCount: 9, totalLength: 9000, crc32: 1, dataHex: '00' });
+      piece(1, 0); r.step(1000); r.hk(1);
+      r.add(get(2)); r.g.queueTick(); r.answer(r.queued()[0].commandId, 'ACCEPTED');
+      let stoppedAtS = 0;
+      for (let s = 5; s <= 60 && !stoppedAtS; s += 5) {
+        r.step(5000); r.hk(1);
+        // either a request that brings nothing, or new pictures whose pieces do arrive
+        expect(r.say(get(arrives ? 2 + s : 1))).toBeNull(); if (arrives) piece(2 + s, s);
+        r.g.queueTick(); if (r.queue().paused) stoppedAtS = s;
+      }
+      expect(stoppedAtS, `pieces arrive: ${arrives}`).toBe(25);
+    }
+  });
   it('needs housekeeping of the present connection, not of the one before', () => {
     const r = rig(); r.connect(); r.hk(1); r.connect(); r.add(PING); r.g.queueTick(); expect(r.queued()).toHaveLength(0);
     r.hk(1); r.g.queueTick(); expect(r.queued()).toHaveLength(1);

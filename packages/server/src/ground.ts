@@ -104,7 +104,7 @@ const IMAGE_SILENCE_MS = 5000;
 /** Contacts in the view, which goes to every console several times a second. The run file has more. */
 const CONTACTS_SHOWN = 10;
 
-interface Assembly { chunkCount: number; totalLength: number; crc: number; chunks: Map<number, Uint8Array>; status: ImageInfo['status']; computed: number | null; detail: string; lastChunkAt: number }
+interface Assembly { chunkCount: number; totalLength: number; crc: number; chunks: Map<number, Uint8Array>; status: ImageInfo['status']; computed: number | null; detail: string; lastChunkAt: number; /** when the missing chunks were asked for */ askedAt?: number }
 interface TargetState {
   id: TargetId;
   link: FlightLink | null;
@@ -774,11 +774,24 @@ export class Ground implements ReplayHost {
       },
     }, saved);
   }
+  /**
+   * When the last sign of life of a GET_IMAGE arrived: a picture takes longer than the answer to other commands. The craft sends
+   * accepted pictures one after the other, so pieces of a picture asked for earlier count for one that waits for its turn. Pieces of
+   * a picture asked for later do not: they show that this one is finished or lost.
+   */
+  private pictureProgressAt(s: TargetState, rec: CommandRecord): number | null {
+    if (rec.opcode !== OPCODE.GET_IMAGE) return null;
+    let at = s.assemblies.get(rec.args.imageId)?.lastChunkAt ?? 0;
+    if (rec.stage === 'accepted') for (const [imageId, a] of s.assemblies) {
+      const asked = this.commanding[s.id].records.findLast((r) => r.opcode === OPCODE.GET_IMAGE && r.args.imageId === imageId && r.stage !== 'refused' && r.stage !== 'rejected');
+      if (!asked || asked.commandId <= rec.commandId) at = Math.max(at, a.lastChunkAt);
+    }
+    return at || null;
+  }
   private queueFor(id: SentTarget, saved?: QueueSnapshot): CommandQueue<Command> {
     return new CommandQueue(KLSAT_COMMANDS, this.commanding[id], {
       now: () => this.now(), link: () => this.commandLink(id), fresh: () => this.t[id].tm.contact().fresh,
-      // a picture takes longer than the answer to other commands, so its pieces count as a sign of life
-      progressAt: (rec) => (rec.opcode === OPCODE.GET_IMAGE ? this.t[id].assemblies.get(rec.args.imageId)?.lastChunkAt ?? null : null),
+      progressAt: (rec) => this.pictureProgressAt(this.t[id], rec),
       event: (detail) => {
         this.event('command_queue', id, detail);
         const r = queueReport(detail, id); if (r) this.security(r);
@@ -797,7 +810,7 @@ export class Ground implements ReplayHost {
     const ranges = a && (a.status === 'incomplete' || a.status === 'receiving') && s.hello?.capabilities?.imageRanges === true ? missingRanges(a.chunks, a.chunkCount) : null;
     if (a && ranges) {
       cmd.imageRanges = ranges; rec.args.chunks = ranges.reduce((n, r) => n + r[1], 0);
-      a.status = 'receiving'; a.detail = ''; a.lastChunkAt = cmd.utcMs;
+      a.status = 'receiving'; a.detail = ''; a.askedAt = cmd.utcMs;
     } else s.assemblies.delete(imageId);
   }
 
@@ -1342,7 +1355,7 @@ export class Ground implements ReplayHost {
     }
     const history: HistoryPoint[] = s.tm.trend.map((h) => ({ t: h.t, v: h.effective, playback: h.playback }));
     // The message that ends a transfer can be lost like any other: silence ends it too.
-    for (const a of s.assemblies.values()) if (a.status === 'receiving' && this.now() - a.lastChunkAt > IMAGE_SILENCE_MS) { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
+    for (const a of s.assemblies.values()) if (a.status === 'receiving' && this.now() - Math.max(a.lastChunkAt, a.askedAt ?? 0) > IMAGE_SILENCE_MS) { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
     const images: ImageInfo[] = [...s.assemblies].map(([imageId, a]) => ({
       imageId, status: a.status, chunksHave: a.chunks.size, chunksTotal: a.chunkCount, length: a.totalLength, crc32Hex: hex32(a.crc),
       computedCrc32Hex: a.computed === null ? null : hex32(a.computed), capturedUtcMs: s.imageList.get(imageId)?.capturedUtcMs ?? null,
@@ -1439,7 +1452,7 @@ export class Ground implements ReplayHost {
     const r = new ProcedureRunner({
       now: () => this.now(),
       sendCommand: (role, position, target, msg, procedure) => this.command(role, msg, { position, target: target as TargetId, procedure }),
-      commandRecord: (target, id) => { const c = this.commanding[target as TargetId].find(id); return c ? { stage: c.stage, reason: c.reason, text: commandText(c), payloadText: c.payloadText } : null; },
+      commandRecord: (target, id) => { const c = this.commanding[target as TargetId].find(id); return c ? { stage: c.stage, reason: c.reason, text: commandText(c), payloadText: c.payloadText, progressAtMs: this.pictureProgressAt(this.t[target as TargetId], c) } : null; },
       telemetry: (target) => this.procTelemetry(target as TargetId),
       event: (kind, target, detail) => this.event(kind, target as TargetId, detail),
       reportDir: join(this.missionDir, 'procedures'),
