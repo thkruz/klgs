@@ -529,3 +529,21 @@ describe('a console that asks for a position', () => {
     await waitFor(() => seen.some((m) => m.position === 'CYBER'), 'cyber on the same socket');
   });
 });
+
+describe('a spacecraft that connects again', () => {
+  it('gets no command until it reports contact on the new connection', async () => {
+    const pings = async () => (await state()).view!.commands.filter((c) => c.name === 'PING').map((c) => c.stage);
+    const o = consoleWs('operator'); await o.opened; o.send({ type: 'select', target: 'sim' });
+    const old = await pair('sim'); old.beacon();
+    await waitFor(async () => (await state()).view!.canCommand, 'contact on the first connection');
+    const before = (await pings()).length;
+    old.beacon(); const again = await pair('sim'); // well inside the time a frame stays fresh
+    o.send({ type: 'command', name: 'PING' });
+    await waitFor(async () => (await pings()).length === before + 1, 'first ping recorded');
+    expect((await state()).view!.commands.find((c) => c.name === 'PING')).toMatchObject({ stage: 'refused', reason: expect.stringMatching(/no contact/) });
+    expect(again.received).toEqual([]);
+    again.beacon(); await sleep(60);
+    o.send({ type: 'command', name: 'PING' });
+    await waitFor(() => again.received.some((c) => c.opcode === OPCODE.PING), 'ping after the new report');
+  });
+});

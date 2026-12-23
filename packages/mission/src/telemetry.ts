@@ -39,7 +39,7 @@ export interface TelemetryHost {
   everyKindIsFrame?: boolean;
 }
 
-/** The contact state for the console. Not fresh means that no state came in lately, and then there is no contact. */
+/** The contact state for the console. Not fresh means that no state came in lately on this connection, and then there is no contact. */
 export interface ContactState { text: string; fresh: boolean; yes: boolean }
 
 export interface ChannelValue { v: number; at: number }
@@ -48,6 +48,7 @@ export interface ChannelPoint { id: string; v: number; pb: boolean }
 
 export interface TelemetrySnapshot<P extends TelemetryPacket> {
   last: { packet: P; at: number }[];
+  stateOnThisConnection: boolean;
   values: [string, ChannelValue][];
   lastFrameAt: number | null;
   sequence: [number, number][];
@@ -66,6 +67,7 @@ const PLAYBACK_PAUSE_MS = 5000;
 
 export class TargetTelemetry<P extends TelemetryPacket, K extends P['kind'], S extends K> {
   private readonly latest: Map<string, { packet: P; at: number }>;
+  private stateIsCurrent: boolean;
   private readonly values: Map<string, ChannelValue>;
   private frameAt: number | null;
   private readonly sequence: Map<number, number>;
@@ -78,16 +80,19 @@ export class TargetTelemetry<P extends TelemetryPacket, K extends P['kind'], S e
   constructor(private readonly set: TelemetrySet<P, K, S>, private readonly host: TelemetryHost, saved?: TelemetrySnapshot<P>) {
     const s = structuredClone(saved);
     this.latest = new Map(s?.last.map((l) => [l.packet.kind, l])); this.values = new Map(s?.values);
-    this.frameAt = s?.lastFrameAt ?? null; this.sequence = new Map(s?.sequence); this.gaps = s?.sequenceGaps ?? 0;
+    this.stateIsCurrent = s?.stateOnThisConnection ?? false; this.frameAt = s?.lastFrameAt ?? null; this.sequence = new Map(s?.sequence); this.gaps = s?.sequenceGaps ?? 0;
     this.recordedFrames = (s?.recorded ?? []) as PacketOf<P, S>[]; this.recordedAt = s?.recordedAt ?? null; this.freshAfter = s?.freshAfterRecorded ?? 0;
     this.trendPoints = s?.trend ?? [];
   }
   snapshot(): TelemetrySnapshot<P> {
     return structuredClone({
-      last: [...this.latest.values()], values: [...this.values], lastFrameAt: this.frameAt, sequence: [...this.sequence], sequenceGaps: this.gaps,
+      last: [...this.latest.values()], stateOnThisConnection: this.stateIsCurrent, values: [...this.values], lastFrameAt: this.frameAt, sequence: [...this.sequence], sequenceGaps: this.gaps,
       recorded: this.recordedFrames, recordedAt: this.recordedAt, freshAfterRecorded: this.freshAfter, trend: this.trendPoints,
     });
   }
+
+  /** The target connected again: what it reported before says nothing about contact on this connection. The values stay for display. */
+  connected() { this.stateIsCurrent = false; }
 
   /**
    * Take in a decoded packet of any kind: a kind that is not telemetry only counts in its sequence. `at` is the time the host received
@@ -103,7 +108,7 @@ export class TargetTelemetry<P extends TelemetryPacket, K extends P['kind'], S e
     for (const n of this.set.notices(p, this.last(p.kind as K))) this.host.event(n.kind, n.detail);
     this.latest.set(p.kind, { packet: p, at });
     if (this.host.everyKindIsFrame || this.set.kinds[p.kind as K] === 'frame') this.frameAt = at;
-    if (this.isState(p)) { if (this.recordedAt !== null) this.freshAfter++; this.addTrend(p); }
+    if (this.isState(p)) { this.stateIsCurrent = true; if (this.recordedAt !== null) this.freshAfter++; this.addTrend(p); }
   }
 
   /** The last live packet of a kind, or null. */
@@ -121,7 +126,7 @@ export class TargetTelemetry<P extends TelemetryPacket, K extends P['kind'], S e
   linkMode(): LinkMode { const state = this.last(this.set.stateKind); return state ? this.set.linkMode(state) : this.host.configuredLinkMode(); }
   contact(): ContactState {
     const state = this.last(this.set.stateKind);
-    return !state || this.stale() ? { text: 'NO SIGNAL', fresh: false, yes: false } : { ...this.set.contact(state), fresh: true };
+    return !state || !this.stateIsCurrent || this.stale() ? { text: 'NO SIGNAL', fresh: false, yes: false } : { ...this.set.contact(state), fresh: true };
   }
 
   /** How often a sequence count jumped. One jump may be more than one lost packet. */
