@@ -19,6 +19,8 @@ export interface Schedule {
   initial: { contact: boolean; sun: 0 | 1 | 2 };
   events: ScheduleEvent[];
   power: PowerConfig;
+  /** Only the time changes: a craft that models its hardware keeps its charge, heat and pointing. */
+  keepState?: boolean;
   /** Simulated ground track, sample i at mission time i * stepS: [latDeg, lonDeg, altKm, speedKmS]. */
   track?: GroundTrack;
 }
@@ -224,6 +226,10 @@ export interface EnduranceOptions {
   station?: Station;
   linkMode?: 'MISSION' | 'ENGINEERING';
   power?: PowerConfig;
+  /** simulated seconds per real second; default 1 */
+  rate?: number;
+  /** what this schedule is for; default: an endurance test */
+  label?: string;
   /** the whole serialized schedule must stay under this many bytes */
   maxBytes?: number;
 }
@@ -245,8 +251,8 @@ function interpLatLon(a: number[], b: number[], f: number): [number, number] {
 }
 
 /**
- * A real-time (rate 1) schedule of `hours` hours starting at `startMs`: the genuine passes over the station at its mask
- * elevation, umbra and penumbra events, and the simulated ground track, as the demo schedule has but unaccelerated. No CAPTURE
+ * A schedule of `hours` mission hours starting exactly at `startMs`, in real time unless `rate` says otherwise: the genuine
+ * passes over the station at its mask elevation, umbra and penumbra events, and the simulated ground track, as the demo schedule has but unaccelerated. No CAPTURE
  * events (an endurance test should not add scheduled load). The track is thinned until the whole message fits `maxBytes`
  * (a 40 h track at 10 s would be about 570 KB); the interpolation error this causes is measured at every interval midpoint
  * and returned in `meta.endurance`.
@@ -256,6 +262,8 @@ export function buildEnduranceSchedule(opts: EnduranceOptions): DemoResult {
   const station = opts.station ?? DEFAULT_STATION;
   const hours = opts.hours ?? 40;
   if (!(hours > 0 && hours <= 72)) throw new Error('hours must be between 0 and 72');
+  const rate = opts.rate ?? 1;
+  if (!(rate >= 1 && rate <= 1000)) throw new Error('rate must be between 1 and 1000');
   const maxBytes = opts.maxBytes ?? SCHEDULE_MAX_BYTES;
   const model = new OrbitModel(tle, station);
   const startMs = Math.floor((opts.startMs ?? Date.now()) / 1000) * 1000;
@@ -280,7 +288,7 @@ export function buildEnduranceSchedule(opts: EnduranceOptions): DemoResult {
   events.sort((x, y) => x.tS - y.tS);
   const validForS = windowS + 600;
   const schedule: Schedule = {
-    type: 'schedule', missionId: opts.missionId, linkMode: opts.linkMode ?? 'MISSION', tle, startUtcMs: startMs, rate: 1,
+    type: 'schedule', missionId: opts.missionId, linkMode: opts.linkMode ?? 'MISSION', tle, startUtcMs: startMs, rate,
     validForS, initial: { contact: model.look(startMs).contact, sun: SUN_CODE[initialSun] },
     events, power: opts.power ?? DEFAULT_POWER,
   };
@@ -320,11 +328,11 @@ export function buildEnduranceSchedule(opts: EnduranceOptions): DemoResult {
   }
   if (open !== null) eclipses.push({ enterS: open, exitS: null });
   const meta: ScheduleMeta = {
-    generator: 'ootk-live', label: `KLSAT-1 endurance: ${hours} h real time (rate 1), genuine passes, eclipses and ground track`,
-    station, windowSimS: windowS, realDurationS: windowS, startIso: new Date(startMs).toISOString(),
+    generator: 'ootk-live', label: opts.label ?? `KLSAT-1 endurance: ${hours} h ${rate === 1 ? 'real time (rate 1)' : `at rate ${rate}`}, genuine passes, eclipses and ground track`,
+    station, windowSimS: windowS, realDurationS: Math.round(windowS / rate), startIso: new Date(startMs).toISOString(),
     passes: metaPasses, eclipses, captureTS: -1,
     notes: [
-      `rate 1: ${windowS} s of mission time last ${windowS} real seconds; the schedule stays valid ${validForS - windowS} s longer.`,
+      `rate ${rate}: ${windowS} s of mission time last ${Math.round(windowS / rate)} real seconds; the schedule stays valid ${validForS - windowS} s longer.`,
       `Track thinned to one sample every ${stepS} s to fit the ${maxBytes} byte limit; worst interpolation error ${maxErrKm.toFixed(1)} km.`,
       'Penumbra counts as sunlit. No CAPTURE events are scheduled.',
     ],

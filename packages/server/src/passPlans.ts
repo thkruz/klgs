@@ -86,17 +86,32 @@ export class PassPlans<C extends CommandHeader> {
     return 'reason' in found ? { ...of, reason: found.reason } : { ...of, id: found.planned.id };
   }
 
-  /** A schedule went up, and mission time starts again with it. Returns the plans whose pass is no longer in it: they are gone from here. */
-  scheduleSent(): CommandPlan[] {
+  /**
+   * A schedule went up, and mission time starts again with it. Returns the plans whose pass is no longer in it: they are gone from here.
+   * [timeMoved]: the schedule only moves the clock, and every plan stays.
+   */
+  scheduleSent(timeMoved = false): CommandPlan[] {
     const passes = this.passes(), gone: CommandPlan[] = [];
     for (const passId of this.plans.passIds()) {
       const pass = passes.find((p) => p.id === passId);
+      if (timeMoved) { this.moved(passId, pass); continue; }
       if (pass) { this.known.set(passId, { window: { startMs: pass.startMs, endMs: pass.endMs }, sent: [] }); continue; }
       const plan = this.plans.archive(passId);
       if (plan) gone.push(plan);
       this.known.delete(passId);
     }
     return gone;
+  }
+
+  /**
+   * Only the time moved, on the same orbit: a pass that is not in the new schedule can come back with the next move, so its plan stays.
+   * What went out in a pass counts again as not sent only when the clock is back before that pass.
+   */
+  private moved(passId: string, pass: Pass | undefined): void {
+    const known = this.known.get(passId); if (!known) return;
+    // The schedule can start inside a pass and then holds only the rest of it.
+    if (pass) known.window = { startMs: Math.min(pass.startMs, known.window.startMs), endMs: Math.max(pass.endMs, known.window.endMs) };
+    if (this.host.now() < known.window.startMs) known.sent = [];
   }
 
   /** A plan with its whole record, and the planned commands that went out. */

@@ -682,6 +682,11 @@ export type ClientMessage =
   | { type: 'station_rain'; action: 'start' | 'stop'; peakMmH?: number; durationS?: number; target?: 'sim' | 'phone' }
   | { type: 'schedule_load_bundled' }
   | { type: 'schedule_send' }
+  /**
+   * Move the craft to another moment: a schedule that starts exactly at utcMs is made and sent at once (instructor). Position, light and
+   * passes follow. The link mode and the battery stay as the craft last reported them. rate is simulated seconds per real second.
+   */
+  | { type: 'time_set'; utcMs: number; rate?: number }
   | { type: 'export_evidence' }
   | { type: 'iface_disconnect'; target: TargetId }
   | { type: 'iface_reset'; target: TargetId }
