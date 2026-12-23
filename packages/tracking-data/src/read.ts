@@ -20,6 +20,13 @@ interface Line {
 
 const HEADER = ['CCSDS_TDM_VERS', 'CREATION_DATE', 'ORIGINATOR', 'MESSAGE_ID'];
 
+/** The indexed rows of table 3-3: their keywords come in any order among themselves (3.3.1.10). */
+const INDEXED = /^(PARTICIPANT|PATH|EPHEMERIS_NAME|TRANSMIT_DELAY|RECEIVE_DELAY)_[1-5]$/;
+const rowOf = (key: MetadataKeyword) => {
+  const stem = INDEXED.exec(key)?.[1];
+  return METADATA_ORDER.findIndex((k) => (stem ? INDEXED.exec(k)?.[1] === stem : k === key));
+};
+
 function split(text: string): Line[] {
   const out: Line[] = [];
   // 4.2.11: CR, LF, CR LF or LF CR ends a line.
@@ -27,8 +34,9 @@ function split(text: string): Line[] {
     const n = i + 1;
     if (raw.length > MAX_LINE) fail('line', `longer than ${MAX_LINE} characters`, n);
     if (/[^\x20-\x7e]/.test(raw)) fail('line', 'only printable ASCII and blanks are allowed, and no tabs', n);
-    const comment = /^ *COMMENT (.*)$/.exec(raw);
-    if (comment) { out.push({ n, key: 'COMMENT', value: comment[1]!.trimEnd() }); return; }
+    // 4.2.9: trailing blanks do not count, so COMMENT alone is an empty comment.
+    const comment = /^ *COMMENT(?: (.*))?$/.exec(raw);
+    if (comment) { out.push({ n, key: 'COMMENT', value: (comment[1] ?? '').trimEnd() }); return; }
     const line = raw.trim();
     if (!line) return;
     const m = /^([A-Z][A-Z0-9_]*)(?: *= *(.*))?$/.exec(line) ?? fail('syntax', `"${line.slice(0, 40)}" is not KEYWORD = value`, n);
@@ -66,7 +74,8 @@ export function readTdm(text: string, options: ReadOptions = {}): TdmMessage {
   if (version !== '1.0' && version !== '2.0') fail('value', `version ${version} is not supported`, lines[at - 1]!.n);
   const headerComments = comments();
   const created = assignment(HEADER[1]!);
-  const creationDate = parseTime(created, true, lines[at - 1]!.n).ms;
+  // `creationDate` is a number, which cannot keep second 60, so that second is refused here.
+  const creationDate = parseTime(created, false, lines[at - 1]!.n).ms;
   const originator = assignment(HEADER[2]!);
   const message: TdmMessage = { version, comments: headerComments, creationDate, originator, segments: [] };
   if (lines[at]?.key === 'MESSAGE_ID') message.messageId = assignment(HEADER[3]!);
@@ -80,12 +89,12 @@ export function readTdm(text: string, options: ReadOptions = {}): TdmMessage {
     let stop = next('META_STOP');
     for (; stop.key !== 'META_STOP'; stop = next('META_STOP')) {
       const key = stop.key as MetadataKeyword;
-      const index = METADATA_ORDER.indexOf(key);
+      const row = rowOf(key);
       if (stop.key === 'COMMENT') fail('structure', 'a comment is allowed only right after META_START', stop.n);
       if (stop.value === undefined) fail('structure', `${stop.key} is not expected here`, stop.n);
-      if (index < 0) fail('keyword', `${stop.key} is not a metadata keyword`, stop.n);
-      if (index <= position) fail('order', `${key} is repeated or out of the order of table 3-3`, stop.n);
-      position = index;
+      if (row < 0) fail('keyword', `${stop.key} is not a metadata keyword`, stop.n);
+      if (row < position || Object.hasOwn(metadata, key)) fail('order', `${key} is repeated or out of the order of table 3-3`, stop.n);
+      position = row;
       metadata[key] = stop.value;
       where.set(key, stop.n);
     }
@@ -108,7 +117,9 @@ export function readTdm(text: string, options: ReadOptions = {}): TdmMessage {
       if (parts.length !== 2) fail('syntax', `${key} takes a time tag and one value`, n);
       const tag = parseTime(parts[0]!, utc, n);
       const number = checkRecord(metadata, key, parts[1]!, tag, last, n);
-      const observation: Observation = { time: tag.ms, keyword: key, value: isNumberKeyword(key) ? number + (isReceiveFreq(key) ? offset : 0) : parts[1]! };
+      const sum = number + (isReceiveFreq(key) ? offset : 0);
+      if (isNumberKeyword(key) && !Number.isFinite(sum)) fail('value', `${key}: ${parts[1]} plus FREQ_OFFSET is not finite`, n);
+      const observation: Observation = { time: tag.ms, keyword: key, value: isNumberKeyword(key) ? sum : parts[1]! };
       if (tag.leapSecond) observation.leapSecond = true;
       segment.observations.push(observation);
     }

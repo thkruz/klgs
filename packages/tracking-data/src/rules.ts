@@ -28,6 +28,9 @@ const DATA_KEYWORDS = new Set<string>([
   'TROPO_DRY', 'TROPO_WET', 'VLBI_DELAY',
 ]);
 
+/** Keywords new in version 2 of the book (1.2.6.6): phase, magnitude, cross section, Doppler counts and their metadata. */
+export const isVersion2Keyword = (k: string) => /^((RECEIVE|TRANSMIT)_PHASE_CT_[1-5]|MAG|RCS|DOPPLER_COUNT(_BIAS|_SCALE|_ROLLOVER)?|CORRECTION_(MAG|RCS))$/.test(k);
+
 export const isNumberKeyword = (k: string) => NUMBER_KEYWORDS.has(k);
 export const isDataKeyword = (k: string): k is DataKeyword => DATA_KEYWORDS.has(k);
 export const isReceiveFreq = (k: string) => /^RECEIVE_FREQ(_[1-5])?$/.test(k);
@@ -46,6 +49,12 @@ export function parseNumber(text: string, what: string, line?: number): number {
   const value = Number(text);
   if (!(float || (fixed && fixed[1]!.length + (fixed[2]?.length ?? 0) <= 16)) || !Number.isFinite(value)) fail('value', `${what}: "${text}" is not a number the book allows`, line);
   return value;
+}
+
+/** 4.3.11: a phase is a real number of any number of digits, with no exponent. The text is what is kept. */
+function parsePhase(text: string, what: string, line?: number): number {
+  if (!/^[+-]?\d+(\.\d+)?$/.test(text)) fail('value', `${what}: "${text}" is not a phase the book allows`, line);
+  return Number(text);
 }
 
 /** 4.3.7 and 4.3.8: case does not matter, and an underscore is a blank. */
@@ -104,7 +113,7 @@ export function checkMetadata(metadata: Metadata, lineOf: (keyword?: MetadataKey
  * keyword in this data section: per keyword the times only go forward, and none repeats (3.4.10, 3.4.11).
  */
 export function checkRecord(metadata: Metadata, keyword: DataKeyword, text: string, tag: TimeTag, last: Map<string, string>, line?: number): number {
-  const value = parseNumber(text, keyword, line);
+  const value = /_PHASE_CT_/.test(keyword) ? parsePhase(text, keyword, line) : parseNumber(text, keyword, line);
   if (keyword === 'ANGLE_1' || keyword === 'ANGLE_2') {
     if (!metadata.ANGLE_TYPE) fail('metadata', `${keyword} needs ANGLE_TYPE`, line);
     if (!(value >= -180 && value < 360)) fail('value', `${keyword}: ${text} is not from -180 up to 360 degrees`, line);

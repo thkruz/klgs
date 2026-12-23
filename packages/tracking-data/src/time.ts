@@ -26,7 +26,8 @@ export function parseTime(text: string, leapAllowed: boolean, line?: number): Ti
   if (leapSecond && !(leapAllowed && h === 23 && min === 59 && endsMonth(whole))) fail('time', `"${text}": no leap second can be there`, line);
   const millis = Number(fraction.slice(0, 3).padEnd(3, '0')) + (fraction.length > 3 ? Number(`0.${fraction.slice(3)}`) : 0);
   const key = `${date.toISOString().slice(0, 10)}T${hh}:${mm}:${ss}${fraction.replace(/0+$/, '')}`;
-  return { ms: whole + millis, leapSecond, key };
+  // Digits past a microsecond must not round the time into the next second, which a second 60 cannot be written from.
+  return { ms: whole + Math.min(millis, 999.999), leapSecond, key };
 }
 
 /** Calendar form with milliseconds, or microseconds when `ms` has a fraction. */
