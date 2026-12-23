@@ -7,7 +7,7 @@ import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from 
 import { ContactRecorder, GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
 import type { GroundStationOutput, GroundStationSnapshot } from '@klgs/station';
 import type { LinkTruthView, RadioView } from '@klgs/mission/api';
-import type { PredictedPass, ReceiveChainView } from '@klgs/station/types';
+import type { PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
 import { wattsToDbw } from 'rftk';
 
 /** The link changes slowly, so one budget serves a burst of frames. */
@@ -112,6 +112,24 @@ export class RadioLink {
   receiveChain(): ReceiveChainView {
     this.current();
     return this.station.receiveView();
+  }
+
+  equipment(): StationEquipmentView {
+    this.current();
+    return this.station.equipmentView();
+  }
+
+  stationTruth(): StationTruthView {
+    this.current();
+    return this.station.truthView();
+  }
+
+  /** Changes something at the station now, so the next frame meets the station as it is after the change. */
+  operate<T>(change: (station: GroundStation) => T): T {
+    this.current();
+    const result = change(this.station);
+    this.cached = null;
+    return result;
   }
 
   /** Whether a frame sent now in this direction arrives. Every call is one frame. */

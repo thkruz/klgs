@@ -117,7 +117,7 @@ export class Weather {
   update(overrideMmH?: number): number {
     const now = this.ctx.clock.runMs();
     this.cells = this.cells.filter((c) => now < c.fallStartMs + c.fallMs);
-    const rate = overrideMmH ?? this.cells.reduce((sum, c) => sum + rateOf(c, now), 0);
+    const rate = overrideMmH ?? Math.min(MAX_RAIN_MM_H, this.cells.reduce((sum, c) => sum + rateOf(c, now), 0));
     this.collect((rate + this.rateMmH) / 2, now);
     this.rateMmH = rate;
     this.lastRunMs = now;

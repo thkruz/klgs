@@ -61,6 +61,44 @@ export interface ReceiveChainView {
   conditions: string[];
 }
 
+/** The parts of the station an instructor can break and repair. */
+export const STATION_FAULTS = ['mains', 'generator', 'buc', 'hpa', 'lnb', 'pedestal'] as const;
+export type StationFault = (typeof STATION_FAULTS)[number];
+/** The switches of the transmit chain. `mute` is on when the converter sends nothing. */
+export const STATION_SWITCHES = ['buc', 'hpa', 'mute'] as const;
+export type StationSwitch = (typeof STATION_SWITCHES)[number];
+
+/** What the panels of the station show, apart from the receive chain. A dead device shows no reason. */
+export interface StationEquipmentView {
+  transmit: {
+    /** The frequency converter in front of the amplifier. `switchedOn` without `powered`: it has no supply or is broken. */
+    converter: { switchedOn: boolean; powered: boolean; referenceLocked: boolean; muted: boolean };
+    /** `outputDbm` is null while nothing is sent. */
+    amplifier: { switchedOn: boolean; powered: boolean; outputEnabled: boolean; outputDbm: number | null };
+    /** Condition codes of the two devices, such as `hpa.overdrive`. */
+    conditions: string[];
+  };
+  power: {
+    source: 'mains' | 'generator' | 'battery' | 'none';
+    mainsAvailable: boolean;
+    generator: 'stopped' | 'starting' | 'running';
+    batteryPercent: number;
+    equipmentPowered: boolean;
+  };
+  /** Where the encoders say the dish points. `other`: a mode that no operator message sets. */
+  dish: { mode: 'track' | 'stow' | 'other'; azDeg: number; elDeg: number; moving: boolean; conditions: string[] };
+  /** What the rain gauge reports. It follows the real rain late. */
+  rain: { rateMmH: number; totalMm: number };
+}
+
+/** The truth about the station's equipment and weather, for the instructor only. */
+export interface StationTruthView {
+  faults: StationFault[];
+  rainRateMmH: number;
+  /** A shower is over the station or on its way. */
+  rainPending: boolean;
+}
+
 /** One pass as the station's ephemeris and mask give it. */
 export interface PredictedPass {
   aosMs: number;

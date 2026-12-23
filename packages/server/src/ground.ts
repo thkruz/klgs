@@ -13,7 +13,8 @@ import type {
   DeviceView, GpsView, Snapshot, TargetId, View, ConsolePosition, PositionId, GoStatus,
   CraftIdentity,
 } from '@klgs/mission/api';
-import { GoBoard, POSITIONS, onlyObserves } from '@klgs/mission/positions';
+import { GoBoard, POSITIONS, mayOperateStation, onlyObserves } from '@klgs/mission/positions';
+import { STATION_FAULTS, STATION_SWITCHES } from '@klgs/station/types';
 import { CommandIds, Commanding, operatorAudit } from '@klgs/mission/commanding';
 import { SecurityLog, attemptReport, seesSecurity } from '@klgs/mission/security';
 import type { SecurityReport } from '@klgs/mission/security';
@@ -42,7 +43,7 @@ import { missingRanges } from './imageRanges';
 import { PlaybackAck } from './playbackAck';
 import { RadioLink } from './radioLink';
 import type { RadioSaved } from './radioLink';
-import { ContactRecorder } from '@klgs/station';
+import { ContactRecorder, DEFAULT_SHOWER } from '@klgs/station';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
@@ -64,6 +65,8 @@ import { PROCEDURE_ENUMS } from '@klgs/mission-klsat/procedures';
 const dict = dictionary as any;
 const hex32 = (v: number) => v.toString(16).padStart(8, '0');
 const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
+/** The messages that act on the modeled ground station. */
+type StationMessage = Extract<ClientMessage, { type: 'station_switch' | 'station_dish' | 'station_fault' | 'station_rain' }>;
 const byTarget = <T>(create: (id: TargetId) => T): Record<TargetId, T> => ({
   sim: create('sim'), phone: create('phone'), replay: create('replay'), bench: create('bench'), hackrf: create('hackrf'),
 });
@@ -819,6 +822,51 @@ export class Ground implements ReplayHost {
     return true;
   }
 
+  // ---------- equipment of the modeled ground station ----------
+  private isStationMessage(m: ClientMessage): m is StationMessage {
+    return m.type === 'station_switch' || m.type === 'station_dish' || m.type === 'station_fault' || m.type === 'station_rain';
+  }
+  private handleStation(role: Role, position: ConsolePosition, m: StationMessage, isReplay: boolean): string | null {
+    const isInstructorOnly = m.type === 'station_fault' || m.type === 'station_rain';
+    if (position === 'WALL' || (isInstructorOnly ? role !== 'instructor' : !mayOperateStation(role, position))) {
+      this.security({ kind: 'authority_refused', level: 'caution', target: null, source: `${role} at ${position}`, text: isInstructorOnly ? 'Tried an instructor action without the authority' : 'Tried to operate the ground station without the authority' });
+      if (position === 'WALL') return 'the wall display is read-only';
+      return isInstructorOnly ? 'instructor only' : 'the ground station belongs to COMMS, FLIGHT or the instructor';
+    }
+    if (isReplay) return 'a replay has no ground station to operate';
+    const id = m.target ?? this.selected;
+    const radio = id === 'sim' || id === 'phone' ? this.t[id].radio : null;
+    if (!radio || !id) return 'no modeled ground station for this target';
+    const refusal = this.applyStation(radio, m);
+    if (refusal) return refusal;
+    this.event(m.type, id, { ...m, role, position });
+    this.saveRun();
+    return null;
+  }
+  private applyStation(radio: RadioLink, m: StationMessage): string | null {
+    const bad = 'bad arguments';
+    switch (m.type) {
+      case 'station_switch':
+        if (!STATION_SWITCHES.includes(m.device) || typeof m.on !== 'boolean') return bad;
+        return radio.operate((s) => s.setSwitch(m.device, m.on)) ? null : 'the power amplifier does not start without the frequency converter';
+      case 'station_dish':
+        if (m.mode !== 'stow' && m.mode !== 'track') return bad;
+        return radio.operate((s) => s.setDishMode(m.mode)) ? null : 'the dish control does not answer';
+      case 'station_fault':
+        if (!STATION_FAULTS.includes(m.fault) || typeof m.active !== 'boolean') return bad;
+        radio.operate((s) => s.setFault(m.fault, m.active));
+        return null;
+      case 'station_rain': {
+        if (m.action === 'stop') { radio.operate((s) => s.weather.stop()); return null; }
+        if (m.action !== 'start' || [m.durationS, m.peakMmH].some((v) => v !== undefined && !Number.isFinite(v))) return bad;
+        const durationMs = (m.durationS ?? DEFAULT_SHOWER.durationMs / 1000) * 1000;
+        const scale = durationMs / DEFAULT_SHOWER.durationMs;
+        const shower = { durationMs, peakMmH: m.peakMmH ?? DEFAULT_SHOWER.peakMmH, riseMs: DEFAULT_SHOWER.riseMs * scale, fallMs: DEFAULT_SHOWER.fallMs * scale };
+        try { radio.operate((s) => s.weather.start(shower)); return null; } catch (e) { if (e instanceof RangeError) return bad; throw e; }
+      }
+    }
+  }
+
   handleInstructor(m: ClientMessage): string | null {
     switch (m.type) {
       case 'link_mode':
@@ -906,6 +954,7 @@ export class Ground implements ReplayHost {
     // The wall display is read-only: it can not select, acknowledge, command or poll.
     // A console that views the replay acts on the replay target (which refuses commands); every other console acts on the live target.
     const eff: TargetId | undefined = key && this.replayViewers.has(key) && this.replay.open ? 'replay' : undefined;
+    if (this.isStationMessage(m)) return this.handleStation(role, position, m, eff === 'replay');
     if (position === 'WALL') {
       // the try is still logged: a wall display that sends commands is something security must see
       if (role === 'operator' && this.selected) {
@@ -1257,7 +1306,7 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
-      sensorSources: sensorSources(s.tm.last('sensors')?.fieldSources), autonomy: autonomyOf(craftStatus?.control, craftStatus?.pointing), thermal: thermalOf(craftStatus?.thermal), radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio || s.radioSaved ? { contacts: s.contacts.records(CONTACTS_SHOWN) } : {}),
+      sensorSources: sensorSources(s.tm.last('sensors')?.fieldSources), autonomy: autonomyOf(craftStatus?.control, craftStatus?.pointing), thermal: thermalOf(craftStatus?.thermal), radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio ? { stationEquipment: s.radio.equipment() } : {}), ...(s.radio || s.radioSaved ? { contacts: s.contacts.records(CONTACTS_SHOWN) } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
@@ -1303,7 +1352,7 @@ export class Ground implements ReplayHost {
         packets: this.packets.filter((p) => !id || p.target === id).slice(-120).reverse(),
         events: this.events.slice(-80).reverse(),
         faults: s ? [...s.faults].sort((a, b) => a - b) : [],
-        link: s?.radio?.truthView() ?? null,
+        link: s?.radio?.truthView() ?? null, ...(s?.radio ? { stationTruth: s.radio.stationTruth() } : {}),
         schedule: {
           current: this.schedule, currentMeta: this.scheduleMeta, currentSource: this.scheduleSource,
           pending: this.pending?.schedule ?? null, pendingMeta: this.pending?.meta ?? null, linkModeConfigured: this.linkModeConfigured,

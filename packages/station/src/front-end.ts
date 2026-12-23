@@ -2,13 +2,17 @@ import { LNB_FRONT_END_GAIN_DB, RfFrontEnd, SignalOrigin, SimulationClock, TapPo
 import type { EquipmentContext, HpaState, IfCarrier, Polarization, RfCarrier, RfFrontEndInput, RfFrontEndSnapshot } from '@klgs/equipment';
 import { cascadeNoise, noiseFigureDbToTemperatureK } from 'rftk';
 import { linkCarrier } from './link';
-import type { ReceiveChainView } from './types';
+import type { ReceiveChainView, StationEquipmentView } from './types';
 
 const STEPS_PER_SECOND = 60;
 /** Most steps run for one gap. Older time only moves the clock, so warm-up and lock timers still see it. */
 export const MAX_CATCH_UP_STEPS = 300;
 /** Devices whose conditions concern receive. */
 const RECEIVE_MODULES = new Set(['lnb', 'filter', 'notchFilter', 'agc', 'gpsdo']);
+/** Devices whose conditions concern transmit. */
+const TRANSMIT_MODULES = new Set(['buc', 'hpa']);
+/** The amplifier model gives this level or less when nothing comes out, dBm. */
+const NO_OUTPUT_DBM = -90;
 
 export interface ReceiveSettings {
   /** Puts the downlink inside the LNB's IF passband. */
@@ -38,13 +42,17 @@ export interface FrontEndArrival {
   isPlantPowered: boolean;
 }
 
-/** The power switches as they were when the plant went out. */
-interface Switches { buc: boolean; hpa: boolean; gpsdo: boolean }
+/** The power switches of the devices that have no supply now, as the operator left them. */
+interface Switches { buc?: boolean; hpa?: boolean; gpsdo?: boolean }
+/** Devices that can break: a broken one is dead until it is repaired. */
+export type FrontEndDevice = 'buc' | 'hpa' | 'lnb';
 
 export interface FrontEndSnapshot {
   steps: number;
   isStarted: boolean;
   switches: Switches | null;
+  /** The broken devices. Not in a file from before devices could break. */
+  faults?: FrontEndDevice[];
   arrival: FrontEndArrival | null;
   equipment: RfFrontEndSnapshot;
 }
@@ -56,7 +64,8 @@ export class StationFrontEnd {
   private steps = 0;
   private arrival: FrontEndArrival | null = null;
   private isStarted = false;
-  private switches: Switches | null = null;
+  private switches: Switches = {};
+  private readonly faults = new Set<FrontEndDevice>();
 
   constructor(private readonly ctx: EquipmentContext, receive: ReceiveSettings, private readonly transmit: TransmitSettings) {
     this.equipment = new RfFrontEnd({ clock: { runMs: () => this.clock.runMs(), nowMs: () => ctx.clock.nowMs() }, random: ctx.random });
@@ -111,20 +120,70 @@ export class StationFrontEnd {
     }
   }
 
-  /** The devices lose power with the plant. When it returns, their switches are where they were. */
-  private supply(isPowered: boolean): void {
-    const { buc, hpa, gpsdo } = this.equipment;
-    if (!isPowered) {
-      this.switches ??= { buc: buc.state.isPowered, hpa: hpa.state.isPowered, gpsdo: gpsdo.state.isPowered };
-      buc.state.isPowered = false;
-      hpa.state.isPowered = false;
-      if (gpsdo.state.isPowered) gpsdo.setPower(false);
-    } else if (this.switches) {
-      buc.state.isPowered = this.switches.buc;
-      hpa.state.isPowered = this.switches.hpa;
-      if (this.switches.gpsdo) gpsdo.setPower(true);
-      this.switches = null;
+  /**
+   * The devices lose power with the plant, and a broken one by itself. When it returns, their switches are where they
+   * were. An amplifier that ran while only the converter broke has switched itself off, and stays off.
+   */
+  private supply(isPlantPowered: boolean): void {
+    const { switches } = this;
+    const { gpsdo } = this.equipment;
+    for (const device of ['buc', 'hpa'] as const) {
+      const { state } = this.equipment[device];
+      if (!isPlantPowered || this.faults.has(device)) {
+        switches[device] ??= state.isPowered;
+        state.isPowered = false;
+      } else if (switches[device] !== undefined) {
+        state.isPowered = switches[device];
+        delete switches[device];
+      }
     }
+    if (!isPlantPowered) {
+      switches.gpsdo ??= gpsdo.state.isPowered;
+      if (gpsdo.state.isPowered) gpsdo.setPower(false);
+    } else if (switches.gpsdo !== undefined) {
+      if (switches.gpsdo) gpsdo.setPower(true);
+      delete switches.gpsdo;
+    }
+  }
+
+  /** Breaks or repairs a device as of the next step. */
+  setFault(device: FrontEndDevice, isFaulted: boolean): void {
+    if (isFaulted) this.faults.add(device);
+    else this.faults.delete(device);
+  }
+
+  hasFault(device: FrontEndDevice): boolean {
+    return this.faults.has(device);
+  }
+
+  private isSwitchedOn(device: 'buc' | 'hpa'): boolean {
+    return this.switches[device] ?? this.equipment[device].state.isPowered;
+  }
+
+  /** The operator's power switch. False: refused, because the amplifier does not start without a powered converter. */
+  setSwitch(device: 'buc' | 'hpa', isOn: boolean): boolean {
+    const { buc } = this.equipment;
+    if (this.switches[device] !== undefined) this.switches[device] = isOn;
+    else if (device === 'hpa' && isOn && !buc.state.isPowered) return false;
+    else this.equipment[device].state.isPowered = isOn;
+    return true;
+  }
+
+  setMuted(isMuted: boolean): void {
+    this.equipment.buc.state.isMuted = isMuted;
+  }
+
+  transmitView(): StationEquipmentView['transmit'] {
+    const { buc, hpa } = this.equipment;
+    const { isPowered, isHpaEnabled, outputPower } = hpa.state;
+    return {
+      converter: { switchedOn: this.isSwitchedOn('buc'), powered: buc.state.isPowered, referenceLocked: buc.state.isPowered && buc.state.isExtRefLocked, muted: buc.state.isMuted },
+      amplifier: {
+        switchedOn: this.isSwitchedOn('hpa'), powered: isPowered, outputEnabled: isHpaEnabled,
+        outputDbm: this.transmitted.length > 0 && outputPower > NO_OUTPUT_DBM ? outputPower : null,
+      },
+      conditions: this.equipment.conditions().filter((c) => TRANSMIT_MODULES.has(c.module)).map((c) => c.code),
+    };
   }
 
   /** The modem sends only through an up-converter that is locked to its reference and not muted. */
@@ -175,14 +234,16 @@ export class StationFrontEnd {
   }
 
   snapshot(): FrontEndSnapshot {
-    return structuredClone({ steps: this.steps, isStarted: this.isStarted, switches: this.switches, arrival: this.arrival, equipment: this.equipment.snapshot() });
+    return structuredClone({ steps: this.steps, isStarted: this.isStarted, switches: this.switches, faults: [...this.faults], arrival: this.arrival, equipment: this.equipment.snapshot() });
   }
 
   restore(saved: FrontEndSnapshot): void {
     if (saved.steps < this.steps) throw new Error('a front end restores a snapshot from its own past only into a new station');
     this.skip(saved.steps - this.steps);
     this.isStarted = saved.isStarted;
-    this.switches = structuredClone(saved.switches);
+    this.switches = { ...saved.switches };
+    this.faults.clear();
+    for (const device of saved.faults ?? []) this.faults.add(device);
     this.arrival = structuredClone(saved.arrival);
     this.equipment.restore(saved.equipment);
   }
@@ -197,7 +258,7 @@ export class StationFrontEnd {
       },
       transmit: { carriers: isPlantPowered && this.canSend ? [uplink] : [], loopbackCarriers: [] },
       gnss: { isSignalAvailable: true, disturbance: null },
-      plant: { isLnbSupplyPowered: isPlantPowered, preLnaLossDb: 0, postLnaLossDb: 0 },
+      plant: { isLnbSupplyPowered: isPlantPowered && !this.faults.has('lnb'), preLnaLossDb: 0, postLnaLossDb: 0 },
     };
   }
 }

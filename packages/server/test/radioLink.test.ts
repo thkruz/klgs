@@ -240,3 +240,69 @@ describe('the contact record in a ground session', () => {
     expect(make(false).snap().view!.contacts).toBeUndefined();
   });
 });
+
+describe('the ground station under control', () => {
+  type Message = Parameters<Ground['handleMessage']>[1];
+  const tracking = () => { const r = make(); r.step(r.pass().mid - r.now()); r.state(r.now()); return r; };
+  const fly = (r: ReturnType<typeof make>, seconds: number) => { for (let i = 0; i < seconds; i++) { r.step(1000); r.state(r.now()); r.g.radioTick(); } };
+  const refusals = (r: ReturnType<typeof make>) => (r.g.snapshot('instructor', 0, 'FLIGHT').security ?? []).filter((e) => e.kind === 'authority_refused').map((e) => e.source);
+
+  it('lets COMMS and FLIGHT operate the equipment, and nobody else without the instructor role', () => {
+    const r = tracking(); const mute: Message = { type: 'station_switch', device: 'mute', on: true };
+    for (const position of ['COMMS', 'FLIGHT'] as const) expect(r.g.handleMessage('operator', mute, position)).toBeNull();
+    expect(refusals(r)).toEqual([]);
+    expect(r.g.handleMessage('operator', mute, 'CYBER')).toContain('belongs to COMMS');
+    expect(r.g.handleMessage('operator', { type: 'station_dish', mode: 'stow' }, 'WALL')).toBe('the wall display is read-only');
+    expect(refusals(r).sort()).toEqual(['operator at CYBER', 'operator at WALL']);
+    expect(r.snap('operator').view!.stationEquipment!.dish.mode).toBe('track');
+    expect(r.g.handleMessage('instructor', { ...mute, on: false }, 'CYBER')).toBeNull();
+  });
+
+  it('keeps faults and rain for the instructor, and the truth out of the operator\'s view', () => {
+    const r = tracking(); const fault: Message = { type: 'station_fault', fault: 'hpa', active: true };
+    expect(r.g.handleMessage('operator', fault, 'FLIGHT')).toBe('instructor only');
+    expect(r.g.handleMessage('operator', { type: 'station_rain', action: 'start' }, 'COMMS')).toBe('instructor only');
+    expect(refusals(r)).toHaveLength(2);
+    expect(r.g.handleMessage('instructor', fault)).toBeNull();
+    expect(r.g.handleMessage('instructor', { type: 'station_rain', action: 'start', peakMmH: 80, durationS: 600 })).toBeNull();
+    fly(r, 120);
+    const truth = r.snap().instructor!.stationTruth!;
+    expect(truth).toMatchObject({ faults: ['hpa'], rainPending: true }); expect(truth.rainRateMmH).toBeGreaterThan(60);
+    const seen = r.snap('operator');
+    expect(seen.instructor).toBeUndefined(); expect(JSON.stringify(seen.view)).not.toContain('rainPending');
+    expect(seen.view!.stationEquipment!.transmit.amplifier).toMatchObject({ switchedOn: true, powered: false, outputDbm: null });
+    expect(r.snap().instructor!.link!.now!.upMarginDb).toBeNull();
+    expect(r.g.handleMessage('instructor', { type: 'station_rain', action: 'stop' })).toBeNull();
+    fly(r, 160); expect(r.snap().instructor!.stationTruth!.rainRateMmH).toBe(0);
+  });
+
+  it('refuses what makes no sense', () => {
+    const r = tracking();
+    for (const m of [
+      { type: 'station_switch', device: 'lnb', on: false }, { type: 'station_switch', device: 'buc', on: 'no' }, { type: 'station_dish', mode: 'up' },
+      { type: 'station_fault', fault: 'roof', active: true }, { type: 'station_rain', action: 'start', peakMmH: -1 }, { type: 'station_rain', action: 'start', durationS: 0 },
+      { type: 'station_rain', action: 'start', peakMmH: '50' },
+    ]) expect(r.g.handleMessage('instructor', m as unknown as Message), JSON.stringify(m)).toBe('bad arguments');
+    expect(r.g.handleMessage('instructor', { type: 'station_dish', mode: 'stow', target: 'phone' })).toBe('no modeled ground station for this target');
+    const cable = make(false);
+    expect(cable.g.handleMessage('instructor', { type: 'station_dish', mode: 'stow' })).toBe('no modeled ground station for this target');
+    expect(cable.snap().view!.stationEquipment).toBeUndefined(); expect(cable.snap().instructor!.stationTruth).toBeUndefined();
+  });
+
+  it('stows the dish out of the pass and brings it back', () => {
+    const r = tracking(); fly(r, 3); expect(r.snap().view!.radio!.state).toBe('locked');
+    expect(r.g.handleMessage('operator', { type: 'station_dish', mode: 'stow' }, 'COMMS')).toBeNull();
+    fly(r, 40); expect(r.snap().view!.radio!.dish!.elDeg).toBeCloseTo(90, 0);
+    expect(r.g.handleMessage('operator', { type: 'station_dish', mode: 'track' }, 'COMMS')).toBeNull();
+    fly(r, 60); expect(r.snap().view!.radio!.state).toBe('locked');
+  });
+
+  it('keeps a fault and a mute over a restart', () => {
+    const first = tracking(); first.g.handleMessage('instructor', { type: 'schedule_send' });
+    first.g.handleMessage('instructor', { type: 'station_fault', fault: 'mains', active: true });
+    first.g.handleMessage('operator', { type: 'station_switch', device: 'mute', on: true }, 'COMMS'); first.g.close();
+    const second = make(true, { dir: first.dir, utcMs: first.now() }); second.state(second.now());
+    expect(second.snap().instructor!.stationTruth!.faults).toEqual(['mains']);
+    expect(second.snap().view!.stationEquipment).toMatchObject({ transmit: { converter: { muted: true } }, power: { mainsAvailable: false, generator: 'starting' } });
+  });
+});

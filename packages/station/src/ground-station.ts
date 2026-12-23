@@ -10,7 +10,8 @@ import { downlinkReading, linkCarrier } from './link';
 import type { Channel, DownlinkReading } from './link';
 import { SitePower } from './site-power';
 import type { SitePowerConfig, SitePowerSnapshot } from './site-power';
-import type { ReceiveChainView } from './types';
+import { STATION_FAULTS } from './types';
+import type { ReceiveChainView, StationEquipmentView, StationFault, StationSwitch, StationTruthView } from './types';
 import { Weather } from './weather';
 import type { WeatherConfig, WeatherSnapshot } from './weather';
 
@@ -124,6 +125,50 @@ export class GroundStation {
 
   receiveView(): ReceiveChainView {
     return this.front.receiveView();
+  }
+
+  /** What the station's own panels show, apart from the receive chain. */
+  equipmentView(): StationEquipmentView {
+    const { power } = this;
+    return {
+      transmit: this.front.transmitView(),
+      power: {
+        source: power.source, mainsAvailable: !power.hasFault('mains'), generator: power.generator,
+        batteryPercent: Math.round(power.batteryCharge * 100), equipmentPowered: power.isPlantPowered,
+      },
+      dish: this.mount.view(),
+      rain: this.weather.gaugeReading(),
+    };
+  }
+
+  /** What is really broken and how hard it really rains: for an instructor, never for an operator. */
+  truthView(): StationTruthView {
+    const { rainRateMmH, isRainPending } = this.weather;
+    return { faults: STATION_FAULTS.filter((f) => this.hasFault(f)), rainRateMmH, rainPending: isRainPending };
+  }
+
+  /** An operator's switch. `mute` is on when the converter is muted. False: refused. */
+  setSwitch(device: StationSwitch, isOn: boolean): boolean {
+    if (device !== 'mute') return this.front.setSwitch(device, isOn);
+    this.front.setMuted(isOn);
+    return true;
+  }
+
+  /** False: refused, because the dish has no power or its control unit is broken or still starts up. */
+  setDishMode(mode: 'stow' | 'track'): boolean {
+    return mode === 'stow' ? this.mount.stow() : this.mount.track();
+  }
+
+  hasFault(fault: StationFault): boolean {
+    if (fault === 'mains' || fault === 'generator') return this.power.hasFault(fault);
+    return fault === 'pedestal' ? this.mount.isFaulted : this.front.hasFault(fault);
+  }
+
+  /** Breaks or repairs a part of the station. */
+  setFault(fault: StationFault, isFaulted: boolean): void {
+    if (fault === 'mains' || fault === 'generator') this.power.setFault(fault, isFaulted);
+    else if (fault === 'pedestal') this.mount.isFaulted = isFaulted;
+    else this.front.setFault(fault, isFaulted);
   }
 
   update(input: GroundStationInput): GroundStationOutput {

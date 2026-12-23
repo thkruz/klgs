@@ -69,6 +69,22 @@ The flight simulator that connects to it is in the `klsat` repository. Set `KLSA
 - With an empty battery and no generator, the equipment and the dish lose their power. When the power returns, the switches are where they were, the converter locks again and the dish drives start up.
 - The run file carries the charge, the faults and a generator that is starting.
 
+### Operating the station
+
+FLIGHT, COMMS and the instructor can operate the station. The server checks every message, and the security log has every refusal for a missing authority. No message acts on a replay.
+
+| Message | Who | What it does |
+| --- | --- | --- |
+| `station_switch` | FLIGHT, COMMS, instructor | Switches the power of the frequency converter (`buc`) or the amplifier (`hpa`), or mutes the converter (`mute`) |
+| `station_dish` | FLIGHT, COMMS, instructor | Sends the dish to its stow position at the zenith, or back to the track |
+| `station_fault` | instructor | Breaks or repairs `mains`, `generator`, `buc`, `hpa`, `lnb` or `pedestal` |
+| `station_rain` | instructor | Starts a shower with an optional `peakMmH` and `durationS`, or stops it |
+
+- The amplifier does not start without a powered converter. When the converter loses its power alone, the amplifier switches off and stays off until somebody switches it on.
+- A broken device is dead. After the repair its switch is where it was. A pedestal with a broken control unit goes to its last commanded position, stays there and takes no command.
+- The dish moves only while the link runs in MISSION mode with a spacecraft. In ENGINEERING mode it takes the command and moves later.
+- The view field `stationEquipment` shows the transmit chain, the site power, the dish and the rain gauge. It shows a dead device but not the reason. The faults and the real rain rate are in `instructor.stationTruth` only.
+
 ## Contact record
 
 `ContactRecorder` in `packages/station` writes down each contact. The run file keeps the last 50. The view field `contacts` has the last 10, newest first. A record that still runs has `open: true`.

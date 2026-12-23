@@ -36,6 +36,8 @@ export function onlyObserves(role: Role, position: PositionId | 'WALL'): boolean
 
 /** Who may stop commands with a hold, and allow them again. */
 export const mayHoldCommands = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'CYBER');
+/** Who may switch the ground station's transmit chain and move its dish. */
+export const mayOperateStation = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'FLIGHT' || position === 'COMMS');
 /** Who may send a single command through a hold. */
 export const mayOverrideHold = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'FLIGHT');
 

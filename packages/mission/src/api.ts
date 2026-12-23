@@ -1,6 +1,6 @@
 /** Types shared between the server and the console (browser). JSON only. */
-import type { ContactRecord, ReceiveChainView, StationView } from '@klgs/station/types';
-export type { ContactRecord, ReceiveChainView } from '@klgs/station/types';
+import type { ContactRecord, ReceiveChainView, StationEquipmentView, StationFault, StationSwitch, StationTruthView, StationView } from '@klgs/station/types';
+export type { ContactRecord, ReceiveChainView, StationEquipmentView, StationFault, StationSwitch, StationTruthView } from '@klgs/station/types';
 import type { ProcedureView, RunAction } from './procedures/types';
 export type TargetId = 'sim' | 'phone' | 'bench' | 'hackrf' | 'replay';
 export type Role = 'operator' | 'instructor';
@@ -302,6 +302,8 @@ export interface View {
   radio: RadioView | null;
   /** Null while the craft declares no radio. */
   receiveChain: ReceiveChainView | null;
+  /** Transmit chain, site power, dish and rain gauge. Absent while no radio is modeled. */
+  stationEquipment?: StationEquipmentView;
   /** The last 50 contacts, newest first. Absent while no radio is modeled. */
   contacts?: ContactRecord[];
   /** Null while the craft sends no thermal block (KLSAT-1 never does). */
@@ -391,6 +393,8 @@ export interface InstructorView {
   faults: number[];
   /** Null while the craft declares no radio. */
   link: LinkTruthView | null;
+  /** What is broken at the ground station, and the real rain. Absent while no radio is modeled. */
+  stationTruth?: StationTruthView;
   schedule: ScheduleInfo;
   lastExport: string | null;
   capabilities: unknown;
@@ -454,6 +458,12 @@ export type ClientMessage =
   | { type: 'fault'; fault: number; active: boolean }
   | { type: 'link_mode'; mode: 'MISSION' | 'ENGINEERING' }
   | { type: 'schedule_generate'; options?: { rate?: number; fromIso?: string; linkMode?: 'MISSION' | 'ENGINEERING'; fixture?: 'timer'; latDeg?: number; lonDeg?: number; altM?: number; maskDeg?: number } }
+  /** The ground station's equipment (FLIGHT, COMMS or the instructor). `mute` is on when the converter sends nothing. */
+  | { type: 'station_switch'; device: StationSwitch; on: boolean; target?: 'sim' | 'phone' }
+  | { type: 'station_dish'; mode: 'stow' | 'track'; target?: 'sim' | 'phone' }
+  /** Break or repair a part of the ground station, and start or stop a shower over it (instructor). */
+  | { type: 'station_fault'; fault: StationFault; active: boolean; target?: 'sim' | 'phone' }
+  | { type: 'station_rain'; action: 'start' | 'stop'; peakMmH?: number; durationS?: number; target?: 'sim' | 'phone' }
   | { type: 'schedule_load_bundled' }
   | { type: 'schedule_send' }
   | { type: 'export_evidence' }
