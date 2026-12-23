@@ -71,7 +71,7 @@ export interface LinkSecurityOptions {
   file: KeyFile;
   uplink: { refusal(): string | null; send(unit: UplinkUnit): string | null };
   /** For the security log. */
-  report(kind: 'frame_rejected' | 'link_security', level: 'info' | 'caution', text: string): void;
+  report(kind: 'frame_rejected' | 'unknown_sender' | 'link_security', level: 'info' | 'caution', text: string): void;
   save(): boolean;
   /** A resynchronization ended. Null: both sides have the new keys. Otherwise why not, and the ground goes on with what it had. */
   resetEnded(problem: string | null, reason: string): void;
@@ -245,14 +245,23 @@ export class LinkSecurity implements LinkProtection {
     // Without the numbers of the frame, so that repeats join one row of the log. The view has them.
     if (why && isNew) this.reject(`up ${why}`, `The spacecraft rejected a command frame: ${why}`);
     else if (value.alarm && !last?.alarm) this.reject('alarm', 'The spacecraft reports a security alarm: it rejected one or more command frames');
+    if (!why && isNew && this.isAhead(value)) this.reject(`ahead ${value.lastSpi}`,
+      `The spacecraft accepted a command frame that this ground did not send: its number for association ${value.lastSpi} is higher than the last one used here. Somebody else may have the key`, 'unknown_sender');
     this.fsr = { at: this.o.clock(), value };
     return true;
   }
-  private reject(key: string, text: string) {
+  /** The report has the low 8 bits of the number only. A spacecraft that is behind the ground shows as more than half of that range. */
+  private isAhead(value: FrameSecurityReport): boolean {
+    // A ground that lost its own numbers can not judge those of the craft.
+    if (this.lost || this.pending || this.home(value.lastSpi)?.link !== 'tc') return false;
+    const ahead = (value.lastSequence - Number(this.sas.counter(value.lastSpi) & 0xffn)) & 0xff;
+    return ahead > 0 && ahead < 128;
+  }
+  private reject(key: string, text: string, kind: 'frame_rejected' | 'unknown_sender' = 'frame_rejected') {
     const now = this.o.clock(), before = this.rejected.get(key);
     if (before !== undefined && now - before < REJECT_QUIET_MS) return;
     this.rejected.set(key, now);
-    this.o.report('frame_rejected', 'caution', text);
+    this.o.report(kind, 'caution', text);
   }
 
   // ---------- procedures ----------

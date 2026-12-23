@@ -506,6 +506,21 @@ describe('downlink frames without protection', () => {
     b.link.airForeign(b.onAir.at(-1)!, 0); b.run(3);
     expect(b.reports).toEqual(['The spacecraft rejected a command frame: a sequence number that is old or too far ahead']);
   });
+  it('says when the craft accepts a command frame of somebody else who has the key', () => {
+    const craft = new LinkCraft(SCID), b = new Bench(craft).up;
+    b.command(1); b.safe(2); b.run(3);
+    const accepted = () => b.reports.filter((t) => /accepted a command frame that this ground did not send/.test(t));
+    const other = new Bench(craft); other.boot(b.saved!); other.connect(); other.run(2);
+    expect(other.safe(9)).toBeNull(); other.run(2); expect(b.ids()).toContain(9);
+    expect(accepted()).toEqual([]);
+    b.connect(); b.run(3);
+    expect(accepted()).toHaveLength(1);
+    // the frames of this ground catch up, and are no strangers
+    const quiet = new Bench().up;
+    for (let n = 1; n <= 300; n++) { quiet.command(n & 0xff); quiet.run(1); }
+    quiet.crash(); quiet.connect(); quiet.run(3); quiet.command(5); quiet.run(3); quiet.start('change-key', { spi: 1 }); quiet.run(40); quiet.command(6); quiet.run(3);
+    expect(quiet.reports.filter((t) => /did not send/.test(t))).toEqual([]);
+  });
   it('shows one unverified text for such reports when no frame passes with the keys', () => {
     const b = new Bench(new LinkCraft(SCID), false); b.resync();
     b.craft = new LinkCraft(SCID); b.connect(); b.security.connected(); b.run(3);

@@ -70,6 +70,8 @@ export type SecurityKind =
   | 'invalid_packet'
   /** Frame security refused a frame, here or on the spacecraft. */
   | 'frame_rejected'
+  /** The spacecraft accepted a command frame with a number that this ground has not used. */
+  | 'unknown_sender'
   /** A key or a security association changed, or a try to do that failed. */
   | 'link_security'
   | 'token_replaced';
