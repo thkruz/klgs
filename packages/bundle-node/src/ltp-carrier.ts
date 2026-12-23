@@ -12,14 +12,27 @@ const SEGMENT = 1400;
 const MAX_TRIES = 5;
 /** A session with more reports than this does not get better. */
 const MAX_REPORTS = 50;
-/** A receiver stays this long after its last segment, to answer a repeated checkpoint. */
+/**
+ * A receiver stays this long after its last segment, to answer a repeated checkpoint. A sender must give up before that:
+ * it counts what earlier reports claimed, and a receiver that forgot the session does not have that data.
+ */
 const RECEIVER_MS = 120_000;
+export const MAX_LTP_TIMEOUT_MS = RECEIVER_MS / (MAX_TRIES + 1);
+/** Limits for the unfinished sessions of one address. */
+const MAX_OPEN = 32;
+const MAX_OPEN_BYTES = 4 * MAX_BUNDLE;
+/** Limits for all finished sessions. The oldest go first, which is safe: everything they claimed was received. */
+const MAX_DONE = 200;
+const MAX_DONE_BYTES = 4 * MAX_BUNDLE;
 
 export class LtpCarrier {
   /** Receivers that were rebuilt from their segments. Never the only copy. */
   private readonly live = new WeakMap<LtpReceiver, BlockReceiver>();
 
   constructor(private readonly node: number, private readonly timeoutMs: number, private readonly machineOf: (next: number) => string, private readonly up: Carrier) {}
+
+  /** After a power cut the receivers are still there, but their timers are not. */
+  start(h: Host): void { for (const key of Object.keys(stateOf(h).ltpReceive)) later(h, 0, 'ltp-receive', key); }
 
   send(h: Host, next: number, key: string, block: Uint8Array): void {
     const state = stateOf(h), number = state.ltpNumber++, checkpoint = 1 + Math.floor(h.random() * 16_383);
@@ -38,7 +51,8 @@ export class LtpCarrier {
     if (segment.kind === 'cancel') reply({ kind: 'cancel-ack', session: segment.session, by: 'receiver' });
     if (BigInt(segment.session.engine) !== BigInt(this.node)) return;
     const number = Number(segment.session.number), s = stateOf(h).ltpSend[number];
-    if (!s) return;
+    // Only the neighbor that gets the block can say something about it.
+    if (!s || from.ip !== h.address(this.machineOf(s.next))) return;
     if (segment.kind === 'report') this.report(h, number, s, segment);
     if (segment.kind === 'cancel') { delete stateOf(h).ltpSend[number]; this.up.failed(h, s.next, s.key, `canceled by the receiver with reason ${segment.reason}`); }
   }
@@ -100,21 +114,37 @@ export class LtpCarrier {
     if (segment.kind === 'cancel') { delete all[key]; reply({ kind: 'cancel-ack', session: segment.session, by: 'sender' }); return; }
     if (segment.kind !== 'data' || segment.offset + segment.data.length > MAX_BUNDLE) return;
     if (segment.service !== LTP_BUNDLE_SERVICE) { reply({ kind: 'cancel', session: segment.session, by: 'receiver', reason: CancelReason.unreachable }); return; }
+    const refuse = (): void => { delete all[key]; reply({ kind: 'cancel', session: segment.session, by: 'receiver', reason: CancelReason.systemCanceled }); };
+    const open = Object.entries(all).filter(([k, x]) => !x.done && k.startsWith(`${ip} `)).map(([, x]) => x);
     let r = all[key];
     if (!r) {
+      if (open.length >= MAX_OPEN) { refuse(); return; }
       const firstReport = 1 + Math.floor(h.random() * 16_383);
-      r = all[key] = { segments: [], firstReport, nextReport: firstReport, done: false, lastMs: h.nowMs };
+      r = all[key] = { segments: [], bytes: 0, firstReport, nextReport: firstReport, done: false, lastMs: h.nowMs };
       later(h, RECEIVER_MS, 'ltp-receive', key);
     }
     const receiver = this.rebuild(r, segment.session), result = receiver.add(segment);
     r.lastMs = h.nowMs;
     const fresh = result.reply?.kind === 'report' && result.reply.serial >= r.nextReport;
-    if (fresh) r.nextReport++;
-    if (result.status === 'added' || fresh) r.segments.push(encodeLtp(segment));
+    if (fresh && ++r.nextReport - r.firstReport > MAX_REPORTS) { refuse(); return; }
+    if (result.status === 'added' || fresh) {
+      const copy = encodeLtp(segment);
+      r.segments.push(copy); r.bytes += copy.length;
+      if (!r.done && open.reduce((n, x) => n + (x === r ? 0 : x.bytes), r.bytes) > MAX_OPEN_BYTES) { refuse(); return; }
+    }
     if (result.reply) reply(result.reply);
     if (result.status === 'miscolored') { delete all[key]; return; }
     const block = r.done ? undefined : receiver.redPart();
-    if (block) { r.done = true; this.up.received(h, block, 'ltp', ip); }
+    if (block) { r.done = true; this.forgetDone(h); this.up.received(h, block, 'ltp', ip); }
+  }
+
+  private forgetDone(h: Host): void {
+    const all = stateOf(h).ltpReceive, done = Object.entries(all).filter(([, x]) => x.done);
+    let count = done.length, bytes = done.reduce((n, [, x]) => n + x.bytes, 0);
+    for (const [key, x] of done) {
+      if (count <= MAX_DONE && bytes <= MAX_DONE_BYTES) return;
+      delete all[key]; count--; bytes -= x.bytes;
+    }
   }
 
   private rebuild(r: LtpReceiver, session: SessionId): BlockReceiver {

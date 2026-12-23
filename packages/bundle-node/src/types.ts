@@ -41,8 +41,10 @@ export interface NodeOptions {
   retryMs?: number;
   /** Close a TCPCL session without traffic. Default 30 s. */
   idleMs?: number;
-  /** Send an LTP checkpoint again when no report came. Default 3 s. It must be longer than the way there and back. */
+  /** Send an LTP checkpoint again when no report came. Default 3 s. It must be longer than the way there and back, and below 20 s. */
   ltpTimeoutMs?: number;
+  /** Most bytes of bundles that wait to go on. Default 64 MiB. A bundle that does not fit is dropped. */
+  storeBytes?: number;
   /** Entries to keep in the log. Default 5000. */
   logLimit?: number;
   onRecord?(host: Host, r: BundleRecord): void;

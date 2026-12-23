@@ -9,6 +9,8 @@ import { later, MAX_BUNDLE, stateOf } from './state';
 import type { Carrier, TcpclSession } from './state';
 
 const SEGMENT = 16_384;
+/** Most sessions that one address can open. */
+const MAX_SESSIONS = 16;
 const NOTHING = new Uint8Array(0);
 /** A session with smaller segments than this is not worth its messages. */
 const MIN_SEGMENT = 64;
@@ -33,6 +35,7 @@ export class TcpclCarrier {
   }
 
   open(h: Host, c: number, peer: string, incoming: boolean): void {
+    if (incoming && Object.values(stateOf(h).tcpcl).filter((s) => !s.outgoing && s.peer === peer).length >= MAX_SESSIONS) { h.end(c); return; }
     if (incoming) { this.add(h, c, { outgoing: false, next: null, peer, stage: 'contact', sending: null }); return; }
     const s = stateOf(h).tcpcl[c];
     if (!s) return;
@@ -129,7 +132,7 @@ export class TcpclCarrier {
       case 'sess-init':
         if (s.stage !== 'init') { unexpected(7); return; }
         if (!s.outgoing) init();
-        if (s.outgoing && nodeOf(m.nodeId) !== s.next) { this.fail(h, c, `another node answered: ${m.nodeId || 'no name'}`); return; }
+        if (s.outgoing && nodeOf(m.nodeId) !== s.next) { this.fail(h, c, `another node answered: ${m.nodeId.slice(0, 100) || 'no name'}`); return; }
         // Section 4.8: no session extension is known here, so a critical one ends the session.
         if (m.extensions.some((x) => x.critical)) { this.fail(h, c, 'critical session extension'); return; }
         if (m.segmentMru < MIN_SEGMENT) { this.fail(h, c, 'segment limit of the other node is too small'); return; }
@@ -187,7 +190,7 @@ export class TcpclCarrier {
     const end = Boolean(m.flags & SegmentFlag.end);
     // Section 5.2.5.1: the announced length decides.
     if (r.total !== null && (r.length > r.total || (end && r.length < r.total))) { refuse(RefuseReason.notAcceptable); return; }
-    r.parts.push(m.data);
+    if (m.data.length) r.parts.push(m.data);
     if (end) { s.receiving = null; this.up.received(h, join(r.parts), 'tcpcl', s.peer); }
     h.write(c, encodeTcpcl({ kind: 'ack', flags: m.flags, transferId: m.transferId, length: r.length }));
   }

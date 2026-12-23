@@ -7,7 +7,7 @@ export const START = Date.UTC(2030, 0, 1);
 export const KEY = Uint8Array.from({ length: 48 }, (_, i) => i + 1);
 export const bytes = (n: number, first = 0): Uint8Array => Uint8Array.from({ length: n }, (_, i) => first + i * 7);
 
-interface ChainOptions { loss?: number; ops?: Partial<NodeOptions>; station?: Partial<NodeOptions>; uplink?: Partial<NodeOptions> }
+interface ChainOptions { loss?: number; seed?: number; ops?: Partial<NodeOptions>; station?: Partial<NodeOptions>; uplink?: Partial<NodeOptions> }
 
 /** Control center (node 10) to station (20) over TCPCL, then to the uplink unit (30) over LTP at planned times. */
 export function chain(o: ChainOptions = {}) {
@@ -33,7 +33,7 @@ export function chain(o: ChainOptions = {}) {
   };
   const frames: SiteFrame[] = [];
   const options = { onFrame: (f: SiteFrame) => { frames.push(f); } };
-  let net = new GroundNetwork(spec, { startMs: START, seed: 4, ...options });
+  let net = new GroundNetwork(spec, { startMs: START, seed: o.seed ?? 4, ...options });
   const host = (id: string): Host => net.host(id, 'bundles');
   return {
     got, frames, nodes, host,

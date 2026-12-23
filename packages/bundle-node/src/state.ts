@@ -50,6 +50,8 @@ export interface LtpSender {
 export interface LtpReceiver {
   /** The segments that matter, in order of arrival. They rebuild the receiver after a restore. */
   segments: Uint8Array[];
+  /** Bytes of all of them. */
+  bytes: number;
   firstReport: number;
   nextReport: number;
   done: boolean;

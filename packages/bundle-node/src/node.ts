@@ -5,11 +5,16 @@ import {
 import type { Block, Bundle } from '@klgs/bundle-protocol';
 import type { Host } from '@klgs/ground-network';
 import { integrityOf, nodeOf } from './integrity';
-import { LtpCarrier } from './ltp-carrier';
+import { LtpCarrier, MAX_LTP_TIMEOUT_MS } from './ltp-carrier';
 import { later, MAX_BUNDLE, stateOf } from './state';
 import type { Carrier, NodeState, Stored } from './state';
 import { TcpclCarrier } from './tcpcl-carrier';
 import type { BundleNode, BundleRecord, Neighbor, NodeOptions } from './types';
+
+/** Most bundles that a node remembers to find copies. The oldest go first. */
+const MAX_SEEN = 10_000;
+/** Longest endpoint id. Each one is copied to the log. */
+const MAX_EID = 1024;
 
 type Info = NonNullable<BundleRecord['bundle']>;
 const keyOf = (i: Info): string => `${i.source} ${i.createdMs} ${i.sequence}`;
@@ -22,13 +27,15 @@ function infoOf(b: Bundle, integrity: string): Info {
 function checkOptions(o: NodeOptions): void {
   if (!Number.isSafeInteger(o.node) || o.node < 1) throw new RangeError(`not a node number: ${o.node}`);
   if (o.neighbors?.[o.node]) throw new RangeError('a node cannot be its own neighbor');
+  const timeout = o.ltpTimeoutMs ?? 3000;
+  if (!(timeout > 0 && timeout < MAX_LTP_TIMEOUT_MS)) throw new RangeError(`ltpTimeoutMs must be above 0 and below ${MAX_LTP_TIMEOUT_MS}`);
   for (const [to, via] of Object.entries(o.routes ?? {})) if (!o.neighbors?.[via]) throw new RangeError(`the route to node ${to} goes through ${via}, which is not a neighbor`);
 }
 
 /** A bundle node that stores and forwards. Run it as one program on a machine of a `GroundNetwork`. */
 export function bundleNode(o: NodeOptions): BundleNode {
   checkOptions(o);
-  const retryMs = o.retryMs ?? 10_000, logLimit = o.logLimit ?? 5000, self = `ipn:${o.node}.0`;
+  const retryMs = o.retryMs ?? 10_000, logLimit = o.logLimit ?? 5000, storeBytes = o.storeBytes ?? 64 * MAX_BUNDLE, self = `ipn:${o.node}.0`;
   const neighbor = (n: number): Neighbor | undefined => (o.neighbors && Object.hasOwn(o.neighbors, n) ? o.neighbors[n] : undefined);
 
   const record = (h: Host, r: Omit<BundleRecord, 'atMs'>): void => {
@@ -48,15 +55,19 @@ export function bundleNode(o: NodeOptions): BundleNode {
         for (const x of b.blocks) { if (x.type === BlockType.hopCount) readHopCount(x); if (x.type === BlockType.bundleAge) readBundleAge(x); }
       } catch (e) {
         if (!(e instanceof WireError || e instanceof RangeError)) throw e;
-        record(h, { ...base, action: 'dropped', reason: `not a valid bundle: ${e.message}` });
+        record(h, { ...base, action: 'dropped', reason: `not a valid bundle: ${e.message.slice(0, 200)}` });
         return;
       }
+      if (Math.max(b.primary.source.length, b.primary.destination.length) > MAX_EID) { record(h, { ...base, action: 'dropped', reason: 'endpoint id too long' }); return; }
       const s = stateOf(h), integrity = s.check === 'off' ? 'not checked' : integrityOf(b, o.keys ?? {}), info = infoOf(b, integrity), key = keyOf(info);
       const drop = (reason: string): void => record(h, { ...base, action: 'dropped', reason, bundle: info });
       if (expired(b, h.nowMs)) { drop('expired'); return; }
+      if (b.primary.fragment) { drop('fragment'); return; }
       if (s.check === 'require' && integrity !== 'valid') { drop('integrity'); return; }
       for (const [k, until] of Object.entries(s.seen)) if (until < h.nowMs) delete s.seen[k];
       if (Object.hasOwn(s.seen, key)) { drop('duplicate'); return; }
+      const known = Object.keys(s.seen);
+      for (const k of known.slice(0, Math.max(0, known.length + 1 - MAX_SEEN))) delete s.seen[k];
       s.seen[key] = expiryOf(h, b);
       record(h, { ...base, action: 'received', bundle: info });
       accept(h, b, bytes, info);
@@ -105,6 +116,13 @@ export function bundleNode(o: NodeOptions): BundleNode {
     if (next === undefined) { drop('no route'); return; }
     const hops = b.blocks.find((x) => x.type === BlockType.hopCount);
     if (hops) { const { limit, count } = readHopCount(hops); if (count >= limit) { drop('too many hops'); return; } }
+    removeExpired(h);
+    if (stateOf(h).store.reduce((n, x) => n + x.bytes.length, bytes.length) > storeBytes) {
+      // It was not kept, so it can come again.
+      delete stateOf(h).seen[keyOf(info)];
+      drop('storage full');
+      return;
+    }
     const expiresMs = expiryOf(h, b);
     stateOf(h).store.push({ key: keyOf(info), next, bytes, receivedMs: h.nowMs, expiresMs, retryAtMs: 0, info });
     later(h, expiresMs - h.nowMs + 1, 'expire', 0);
@@ -148,8 +166,14 @@ export function bundleNode(o: NodeOptions): BundleNode {
       later(h, at - h.nowMs, 'pump', next);
       return;
     }
-    s.active[next] = item.key;
     const bytes = outgoing(h, item);
+    if (bytes.length > MAX_BUNDLE) {
+      s.store = s.store.filter((x) => x !== item);
+      record(h, { action: 'dropped', reason: 'too large to send on', bytes: bytes.length, bundle: item.info });
+      pump(h, next);
+      return;
+    }
+    s.active[next] = item.key;
     if (n.over === 'tcpcl') tcpcl.send(h, next, n.machine, item.key, bytes); else ltp.send(h, next, item.key, bytes);
   }
 
@@ -163,9 +187,11 @@ export function bundleNode(o: NodeOptions): BundleNode {
         sequence: 0, store: [], seen: {}, log: [], contacts: [], check: o.check ?? (Object.keys(o.keys ?? {}).length ? 'require' : 'off'),
         active: {}, wake: {}, tcpcl: {}, ltpNumber: 1 + Math.floor(h.random() * 2 ** 31), ltpSend: {}, ltpReceive: {},
       };
-      // After a power cut the stored bundles, the log and the plan are still there. Transfers are not.
-      const { sequence, store, seen, log, contacts, check } = { ...fresh, ...(h.state as Partial<NodeState>) };
-      Object.assign(h.state, fresh, { sequence, store, seen, log, contacts, check });
+      // After a power cut the stored bundles, the log and the plan are still there. Outgoing transfers start again.
+      // LTP receivers stay, because their reports told the sender what it does not need to send again.
+      const { sequence, store, seen, log, contacts, check, ltpReceive } = { ...fresh, ...(h.state as Partial<NodeState>) };
+      Object.assign(h.state, fresh, { sequence, store, seen, log, contacts, check, ltpReceive });
+      ltp.start(h);
       for (const x of store) later(h, x.expiresMs - h.nowMs + 1, 'expire', 0);
       pumpAll(h);
     },
