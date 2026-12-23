@@ -441,6 +441,19 @@ describe('a phone', () => {
   });
 });
 
+describe('commands that no console sent', () => {
+  const foreign = (commandId: number) => encode({ kind: 'command', seq: 1, commandId, opcode: OPCODE.SET_MODE, mode: 1 } as Command);
+  it('sends what the network delivers, also a second copy of a command that is long over', () => {
+    const r = rig({ network: true }); r.run(3000);
+    expect(r.g.network!.sendBundle('sim', { payload: foreign(0x7000_0001), lifetimeMs: 20_000 }, r.now())).toBe(true); r.run(3000);
+    expect(r.ran()).toEqual([expect.objectContaining({ opcode: OPCODE.SET_MODE, mode: 1, commandId: 0x7000_0001 })]);
+    r.say(PING); r.run(60_000); const copy = r.ran().at(-1)!; expect(copy.opcode).toBe(OPCODE.PING);
+    r.g.network!.sendBundle('sim', { payload: encode(copy), lifetimeMs: 20_000 }, r.now()); r.run(3000);
+    expect(r.ran().filter((c) => c.commandId === copy.commandId)).toHaveLength(2);
+    expect(r.events().filter((e) => e.kind === 'uplink_outcome')).toEqual([]);
+  });
+});
+
 describe('SAFE, resets and connections', () => {
   it('sends SAFE after a lost command, and the older command is unknown and stays off the air', () => {
     const r = rig(); r.run(3000);
@@ -471,7 +484,7 @@ describe('SAFE, resets and connections', () => {
     expect(newest(r, 'PING').link.state).toBe('confirmed');
     inner.linkDeadlines.clear();
     const space = inner.t.sim.space.link, cltus = r.raw.length;
-    inner.uplinkFramed(inner.t.sim, space, { opcode: OPCODE.PING, commandId: id + 1, seq: 1 }, new Uint8Array(8));
+    inner.uplinkFramed(inner.t.sim, space, { opcode: OPCODE.PING, commandId: id + 1, seq: 1 }, new Uint8Array(8), true);
     expect(r.raw).toHaveLength(cltus);
   });
   it('refuses wrong types, and texts for operators do not name the instructor', () => {

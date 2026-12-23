@@ -681,14 +681,16 @@ export class Ground implements ReplayHost {
   }
   /** SAFE waits for nothing, so it never depends on the sequence-controlled service. */
   private goesExpedited(opcode: number, args: CommandRecord['args'], expedited?: boolean): boolean { return !!expedited || KLSAT_COMMANDS.neverHeld(opcode, args); }
-  private uplinkFramed(s: TargetState, link: SpaceLink, cmd: Command, data: Uint8Array) {
+  private uplinkFramed(s: TargetState, link: SpaceLink, cmd: Command, data: Uint8Array, own: boolean) {
     const { id } = s, { commandId } = cmd, rec = this.commanding[id].find(commandId);
     const outcome = (state: LinkOutcome, reason: string | null) => {
       this.commanding[id].transported(commandId, state, reason);
       if (state === 'unknown' || state === 'not-sent') this.event('uplink_outcome', id, { commandId, outcome: state, reason });
     };
     // The time counts from the click: a command that waited in the network must not run after its console gave up.
-    const unit = { data, mapId: MAP.commands, commandId, deadlineMs: this.linkDeadlines.get(commandId) ?? this.now(), outcome, always: KLSAT_COMMANDS.neverHeld(cmd.opcode, rec?.args ?? {}) };
+    // No console waits for a bundle that somebody else put into the network, or for a second copy: its time counts from its arrival here.
+    const deadlineMs = own ? this.linkDeadlines.get(commandId) ?? this.now() : this.now() + NO_RESPONSE_MS;
+    const unit = { data, mapId: MAP.commands, commandId, deadlineMs, outcome, always: KLSAT_COMMANDS.neverHeld(cmd.opcode, rec?.args ?? {}) };
     const refused = this.goesExpedited(cmd.opcode, rec?.args ?? {}, rec?.expedited) ? link.sendExpedited(unit) : link.sendSequenced(unit);
     if (refused) outcome('not-sent', refused);
     return refused;
@@ -1144,6 +1146,7 @@ export class Ground implements ReplayHost {
     }
     // The transmitter sends whatever the network delivers, also a second copy of an old command when the machines do not drop copies.
     // Commands to the simulator are not part of the simulated ground.
+    const own = link !== undefined;
     if (link === undefined) {
       if (INSTRUCTOR_OPS.has(cmd.opcode)) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'not a command for the spacecraft' }); return; }
       if (s.link && !s.hello) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'the craft has not said hello' }); return; }
@@ -1152,7 +1155,7 @@ export class Ground implements ReplayHost {
     if (!s.link || s.link !== link) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: s.link ? 'the connection changed' : 'no connection to the craft' }); return; }
     if (s.framed && s.space && !INSTRUCTOR_OPS.has(cmd.opcode)) {
       // Refused here, it was not transmitted, so it is no traffic either.
-      if (this.uplinkFramed(s, s.space.link, cmd, bytes)) return;
+      if (this.uplinkFramed(s, s.space.link, cmd, bytes, own)) return;
     } else if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link.send(bytes);
     // The counters are on every console. An instructor's command would show there as traffic that no operator sent.
     if (!INSTRUCTOR_OPS.has(cmd.opcode)) this.ifaces.tx(id, bytes.length, true);
