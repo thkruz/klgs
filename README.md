@@ -170,6 +170,8 @@ The team records a security matter as an incident: a title, copies of the securi
 
 ## KLSAT protocol
 
+`npm run xtce` writes the dictionary as XTCE 1.2 to `missions/klsat/xtce/klsat.xtce.xml`; `npm run check` fails when that file is old. Run it after a protocol sync. [`CONFORMANCE.md`](missions/klsat/xtce/CONFORMANCE.md) lists what the file holds and leaves out.
+
 The `klsat` repository owns the wire protocol. `missions/klsat/protocol` is a copy, and `SOURCE` in that folder names the commit it came from. Change the protocol in `klsat`, then run `npm run protocol:sync`.
 
 `npm run fixtures` regenerates `fixtures.json` from the TypeScript codec. Copy the result to `klsat` and commit it there first, so that the Kotlin codec is tested against the same bytes.

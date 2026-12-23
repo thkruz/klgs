@@ -20,6 +20,7 @@
     "start": "npm run start -w @klgs/server",
     "schedule": "npm run schedule -w @klgs/server --",
     "fixtures": "npm run fixtures -w @klgs/server",
+    "xtce": "tsx missions/klsat/tools/write-xtce.ts",
     "protocol:sync": "node tools/sync-klsat-protocol.mjs"
   },
   "devDependencies": {
