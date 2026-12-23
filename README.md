@@ -60,6 +60,15 @@ The flight simulator that connects to it is in the `klsat` repository. Set `KLSA
 - The rain costs signal on both links and adds noise to the receiver. At S-band this is a few tenths of a dB. The dish has no rain on its own surface.
 - `weather.gaugeReading()` is what a tipping bucket gauge reports. One tip is 0.2 mm. The gauge needs two tips for a rate and reads zero after 15 minutes without one, so it follows the real rain late.
 
+### Site power
+
+`station.power` is the supply of the site. It is healthy until somebody breaks the mains or the generator with `setFault`.
+
+- When the mains goes out, the battery of the UPS carries the whole site and the generator starts. The generator takes over after 15 s, fills the battery and stops when the mains is back.
+- A full battery lasts 10 minutes and takes 4 hours to fill. `sitePower` in the configuration changes these times.
+- With an empty battery and no generator, the equipment and the dish lose their power. When the power returns, the switches are where they were, the converter locks again and the dish drives start up.
+- The run file carries the charge, the faults and a generator that is starting.
+
 ## Contact record
 
 `ContactRecorder` in `packages/station` writes down each contact. The run file keeps the last 50. The view field `contacts` has the last 10, newest first. A record that still runs has `open: true`.

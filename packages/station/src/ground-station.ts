@@ -8,6 +8,8 @@ import { StationFrontEnd } from './front-end';
 import type { FrontEndSnapshot, ReceiveSettings, TransmitSettings } from './front-end';
 import { downlinkReading, linkCarrier } from './link';
 import type { Channel, DownlinkReading } from './link';
+import { SitePower } from './site-power';
+import type { SitePowerConfig, SitePowerSnapshot } from './site-power';
 import type { ReceiveChainView } from './types';
 import { Weather } from './weather';
 import type { WeatherConfig, WeatherSnapshot } from './weather';
@@ -24,6 +26,8 @@ export interface GroundStationConfig {
   path: Readonly<PathEnvironmentConfig>;
   /** Rain that comes by itself. Default: none. */
   weather?: Readonly<WeatherConfig>;
+  /** Default: `DEFAULT_SITE_POWER`. */
+  sitePower?: Readonly<SitePowerConfig>;
 }
 
 /** The spacecraft as it really is now, from the station. The host joins it: the station knows no orbits and no missions. */
@@ -49,7 +53,7 @@ export interface GroundStationInput {
   downlinkHz: number;
   /** Replaces the station's own weather for this step. Default: what `weather` has. */
   rainRateMmH?: number;
-  /** The site's power supplies the equipment. Default true. */
+  /** False takes the power from the equipment for this step, whatever the site's supplies give. Default true. */
   isPlantPowered?: boolean;
 }
 
@@ -83,6 +87,8 @@ export interface GroundStationSnapshot {
   environment: PathEnvironmentSaved;
   /** Not in a file from before the station had weather. It then has what its configuration says. */
   weather?: WeatherSnapshot;
+  /** Not in a file from before the site had supplies of its own. They are then healthy. */
+  sitePower?: SitePowerSnapshot;
 }
 
 /**
@@ -91,6 +97,7 @@ export interface GroundStationSnapshot {
  */
 export class GroundStation {
   readonly weather: Weather;
+  readonly power: SitePower;
   private readonly antenna: Antenna;
   private readonly environment: PathEnvironment;
   private readonly mount: DishMount;
@@ -102,6 +109,7 @@ export class GroundStation {
     this.mount = new DishMount(ctx, config.pedestal);
     this.front = new StationFrontEnd(ctx, config.receive, config.transmit);
     this.weather = new Weather(ctx, config.weather);
+    this.power = new SitePower(ctx, config.sitePower);
     if (saved) this.restore(saved);
   }
 
@@ -120,13 +128,15 @@ export class GroundStation {
 
   update(input: GroundStationInput): GroundStationOutput {
     const { dish } = this.config;
-    const { target, isPlantPowered = true } = input;
+    const { target } = input;
+    const hasSitePower = this.power.update();
+    const isPlantPowered = hasSitePower && (input.isPlantPowered ?? true);
     this.front.start({ uplinkHz: input.uplinkHz, isPlantPowered });
     if (input.predict) {
       this.mount.update(input.predict, { hasSupply: isPlantPowered, beamwidthDeg: beamwidthDeg(dish, dishReferenceHz(dish)), patternLossDb: (off) => this.antenna.pointingLossDb(off) });
     }
     const pointingErrorDeg = target && this.mount.pedestal.separationDeg(target.direction);
-    this.propagate(input, pointingErrorDeg ?? 0);
+    this.propagate({ ...input, isPlantPowered }, pointingErrorDeg ?? 0);
     const downlink = target && this.downlink(target);
     const uplink = target && this.uplink(target, pointingErrorDeg!);
     const hasSignal = !!target?.isTransmitting && downlink !== null && downlink.marginDb >= DETECT_DB;
@@ -144,7 +154,7 @@ export class GroundStation {
   }
 
   /** Carries both directions through the path and the dish. */
-  private propagate({ target, rainRateMmH, isPlantPowered = true }: GroundStationInput, offAxisDeg: number): void {
+  private propagate({ target, rainRateMmH, isPlantPowered }: GroundStationInput, offAxisDeg: number): void {
     const { config } = this;
     this.environment.update({
       rainRateMmH: this.weather.update(rainRateMmH),
@@ -182,7 +192,7 @@ export class GroundStation {
   snapshot(): GroundStationSnapshot {
     return structuredClone({
       runMs: this.ctx.clock.runMs(), frontEnd: this.front.snapshot(), mount: this.mount.snapshot(), antenna: this.antenna.snapshot(),
-      environment: this.environment.snapshot(), weather: this.weather.snapshot(),
+      environment: this.environment.snapshot(), weather: this.weather.snapshot(), sitePower: this.power.snapshot(),
     });
   }
 
@@ -193,5 +203,6 @@ export class GroundStation {
     this.antenna.restore(saved.antenna);
     this.environment.restore(saved.environment);
     if (saved.weather) this.weather.restore(saved.weather);
+    if (saved.sitePower) this.power.restore(saved.sitePower);
   }
 }
