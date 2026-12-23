@@ -4,8 +4,12 @@
  */
 import type { AntennaArrival, AntennaNoiseInput, Direction, EquipmentContext, RfCarrier } from '@klgs/equipment';
 import { type PathGeometry, type PathLoss, type PathModel, pathLoss, rainLossDb, rainTiltDeg } from './path';
+import { PathFading, type PathFadingConfig, type PathFadingSaved } from './path-fading';
 
-export type PathEnvironmentConfig = PathModel;
+export interface PathEnvironmentConfig extends PathModel {
+  /** Scintillation fading per path. Without it nothing fades and no random number is drawn. */
+  fading?: PathFadingConfig;
+}
 
 export interface PathSource extends PathGeometry {
   id: string;
@@ -20,6 +24,8 @@ export interface PathArrival extends Omit<AntennaArrival, 'offAxisDeg'> {
   /** The host turns this into `offAxisDeg`, with `Pedestal.separationDeg`. */
   direction: Direction;
   loss: PathLoss;
+  /** Scintillation fade taken off `carrier.power`, dB, negative is stronger. Only on space paths with fading on. */
+  fadeDb?: number;
 }
 
 export interface PathEnvironmentInput {
@@ -36,37 +42,44 @@ export interface UplinkTarget extends Omit<PathSource, 'carriers' | 'kind'> {
 
 export interface PathEnvironmentSaved {
   rainRateMmH: number;
+  /** Only with fading on. */
+  fading?: PathFadingSaved;
 }
 
 export class PathEnvironment {
   /** What each source above the horizon, and each surface source, delivered in the last step. */
   arrivals: readonly PathArrival[] = [];
   private rainRateMmH = 0;
+  private readonly fading?: PathFading;
 
   constructor(
-    _ctx: EquipmentContext,
+    ctx: EquipmentContext,
     readonly config: Readonly<PathEnvironmentConfig>,
     saved?: PathEnvironmentSaved,
   ) {
+    if (config.fading) this.fading = new PathFading(ctx, config.fading);
     if (saved) this.restore(saved);
   }
 
   /** Once per step. */
   update({ rainRateMmH, sources }: PathEnvironmentInput): void {
     this.rainRateMmH = rainRateMmH;
+    this.fading?.prune();
     this.arrivals = sources
       .filter((source) => source.kind === 'surface' || source.direction.elDeg > 0)
       .flatMap((source) =>
         source.carriers.map((carrier) => {
           const loss = this.pathLoss(source, carrier.frequency, rainTiltDeg(carrier.polarization, carrier.rotation));
+          const fadeDb = source.kind === 'space' ? this.fading?.step(source.id, carrier.frequency, source.direction.elDeg) : undefined;
           return {
             sourceId: source.id,
             direction: { ...source.direction },
             loss,
+            ...(fadeDb === undefined ? {} : { fadeDb }),
             carrier: {
               ...carrier,
               frequency: (carrier.frequency * source.dopplerFactor) as RfCarrier['frequency'],
-              power: (carrier.power - loss.totalDb) as RfCarrier['power'],
+              power: (carrier.power - loss.totalDb - (fadeDb ?? 0)) as RfCarrier['power'],
             },
           };
         }),
@@ -76,6 +89,14 @@ export class PathEnvironment {
   /** Loss at the current rain rate, for narrowing, readouts and planning. Changes nothing. */
   pathLoss(path: Omit<PathSource, 'carriers'>, frequencyHz: number, tiltDeg?: number): PathLoss {
     return pathLoss(this.config, path, frequencyHz, this.rainRateMmH, tiltDeg);
+  }
+
+  /**
+   * The fade on the path to a source at this frequency as of the last step or uplink, dB, for displays. Undefined with
+   * fading off or before the path has been stepped. Changes nothing.
+   */
+  fadeDb(sourceId: string, frequencyHz: number, elevationDeg: number): number | undefined {
+    return this.fading?.fadeDb(sourceId, frequencyHz, elevationDeg);
   }
 
   /** Gas and rain along boresight, for `Antenna.systemNoise`. The host adds `receiverK` and `aggregateK`. */
@@ -99,20 +120,22 @@ export class PathEnvironment {
     const shift = target.rotationShiftDeg;
     return txOutputs.map((carrier) => {
       const loss = this.pathLoss(path, carrier.frequency, rainTiltDeg(carrier.polarization, carrier.rotation));
+      const fadeDb = this.fading?.step(target.id, carrier.frequency, target.direction.elDeg) ?? 0;
       return {
         ...carrier,
         frequency: (carrier.frequency * target.dopplerFactor) as RfCarrier['frequency'],
-        power: (carrier.power - loss.totalDb - target.pointingLossDb(carrier.frequency)) as RfCarrier['power'],
+        power: (carrier.power - loss.totalDb - fadeDb - target.pointingLossDb(carrier.frequency)) as RfCarrier['power'],
         ...(carrier.rotation !== undefined && Number.isFinite(shift) ? { rotation: carrier.rotation - (shift as number) } : {}),
       };
     });
   }
 
   snapshot(): PathEnvironmentSaved {
-    return { rainRateMmH: this.rainRateMmH };
+    return { rainRateMmH: this.rainRateMmH, ...(this.fading ? { fading: this.fading.snapshot() } : {}) };
   }
 
   restore(saved: PathEnvironmentSaved): void {
     this.rainRateMmH = saved.rainRateMmH;
+    this.fading?.restore(saved.fading ?? {});
   }
 }
