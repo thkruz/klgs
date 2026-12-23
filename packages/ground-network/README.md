@@ -19,9 +19,7 @@ The same network, programs, seed and calls give the same frames. This package ma
 ## Example
 
 ```ts
-import { GroundNetwork, timeClient, timeServer } from '@klgs/ground-network';
-import type { SiteFrame } from '@klgs/ground-network';
-import { writePcapng } from '@klgs/packet-capture';
+import { GroundNetwork, NetworkCapture, timeClient, timeServer } from '@klgs/ground-network';
 
 const spec = {
   sites: [{ id: 'center', router: '192.0.2.1' }, { id: 'station', router: '198.51.100.1' }],
@@ -31,13 +29,12 @@ const spec = {
     { id: 'modem', site: 'station', ip: '198.51.100.20', apps: { time: timeClient({ server: 'clock', everyMs: 16_000 }) } },
   ],
 };
-const frames: SiteFrame[] = [];
+const capture = new NetworkCapture(spec);
 const startMs = Date.UTC(2030, 0, 1);
-const net = new GroundNetwork(spec, { startMs, onFrame: (f) => frames.push(f) });
+const net = new GroundNetwork(spec, { startMs, onFrame: capture.record });
 net.advanceTo(startMs + 60_000);
 
-const packets = frames.filter((f) => f.site === 'station').map(({ timeNs, data }) => ({ timeNs, data }));
-const file = writePcapng({ packets });
+const file = capture.export({ sites: ['station'], comment: 'First minute at the station' });
 
 // Later: continue from the same moment.
 const again = GroundNetwork.restore(spec, net.save());
@@ -49,6 +46,9 @@ A program is an object with the methods of `App`. It gets a `Host` to send, conn
 
 - **Save between calls.** `save`, `advanceTo` and `setPower` throw an error when a program or `onFrame` calls them, because an event can be half done at that moment. A packet on its way is saved and arrives once. A packet that arrived is not delivered again.
 - **Power.** A machine that is switched off loses its connections, timers and extra ports without telling the other end. It keeps `host.state`.
+- **Capture file.** `NetworkCapture` writes one PCAPNG file, with an interface for each site and the names of the machines. It keeps the last 64 MiB of frames unless you set `maxBytes`. When older frames are missing from an export, a second comment in the file says so. It is not part of `save`.
+- **Several sites in one file.** A packet between two sites is then in the file twice, once from each site, and Wireshark marks the second one as a retransmission. Export one site to avoid that.
+- **Keys.** An export holds TLS keys only when you pass them as `tlsKeyLog`. Whoever gets the file can then read those sessions.
 - **Capture point.** `onFrame` gives the frames on the local network of a site, as a mirror port of its switch would. A packet between two sites appears once at each site.
 - **Order.** Packets on one path never overtake each other.
 - **Close.** When the other end closes, this end can send nothing more. A side that closed waits 60 s for the other side and then reports `timeout`. The side that closes first does not keep the connection afterwards (no TIME_WAIT), so a lost last acknowledgment shows as a reset in the capture. Data after the first gap is dropped and sent again by the other end.
