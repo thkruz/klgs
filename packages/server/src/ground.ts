@@ -15,8 +15,10 @@ import type {
 } from '@klgs/mission/api';
 import { GoBoard, POSITIONS, onlyObserves } from '@klgs/mission/positions';
 import { CommandIds, Commanding, operatorAudit } from '@klgs/mission/commanding';
-import { SecurityLog, attemptReport, seesSecurity } from '@klgs/mission/security';
+import { SecurityLog, attemptReport, queueReport, seesSecurity } from '@klgs/mission/security';
 import type { SecurityReport } from '@klgs/mission/security';
+import { CommandQueue } from '@klgs/mission/commandQueue';
+import type { QueueSnapshot } from '@klgs/mission/commandQueue';
 import type { CommandingSnapshot, CommandLink, CommandOptions, LinkMode, Resend } from '@klgs/mission/commanding';
 import { INSTRUCTOR_OPS, KLSAT_COMMANDS, verificationReport } from '@klgs/mission-klsat/commands';
 import { TargetTelemetry } from '@klgs/mission/telemetry';
@@ -31,7 +33,7 @@ import type { ResumePlan } from './resume';
 import { writeRunFile } from './runFile';
 import { LISTEN_S, answerContact, noHold, procedureHold, releaseHold, setHold } from './hold';
 import type { HoldResult, HoldState } from './hold';
-import type { RunFile } from './runFile';
+import type { RunFile, SentTarget } from './runFile';
 import type { Appended } from './history';
 import systemsProfile from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/systems.json';
 import { parseCraftRadio } from '@klgs/space-link';
@@ -189,6 +191,8 @@ export class Ground implements ReplayHost {
   private securityLog = new SecurityLog(() => this.now());
   /** Command log, refusal rules and sending, per target (see mission/commanding.ts). */
   private commanding: Record<TargetId, Commanding<Command>> = byTarget((id) => this.commandingFor(id));
+  /** Commands that wait for contact (see mission/commandQueue.ts). */
+  private queues: Record<SentTarget, CommandQueue<Command>> = { sim: this.queueFor('sim'), phone: this.queueFor('phone') };
   private selected: TargetId | null = null;
   private frameStaleMs: number;
   private commandIds: CommandIds;
@@ -290,6 +294,7 @@ export class Ground implements ReplayHost {
       for (const id of TARGETS) { const saved = r.commands.targets[id]; if (saved) this.commanding[id] = this.commandingFor(id, saved); }
       this.commandIds.skipTo(r.commands.nextId);
     }
+    for (const id of ['sim', 'phone'] as const) this.queues[id] = this.queueFor(id, r.queues?.[id]);
     // the event log the consoles show: the last 500 events of the session
     this.events = readEventsSync(join(this.missionDir, 'events.jsonl')).filter((e) => e.target !== 'replay').slice(-500) as InstructorView['events'];
   }
@@ -318,6 +323,7 @@ export class Ground implements ReplayHost {
         scheduleFile: process.env.KLSAT_SCHEDULE_FILE ?? prev?.scheduleFile ?? null, linkMode: this.linkModeConfigured,
         schedule: this.schedule, scheduleMeta: this.scheduleMeta, sent, hold,
         commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
+        queues: { sim: this.queues.sim.snapshot(), phone: this.queues.phone.snapshot() },
         security: this.securityLog.snapshot(), stations, contacts,
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
@@ -446,6 +452,8 @@ export class Ground implements ReplayHost {
     this.ifaces.opened(id, classifyAddress(address, id));
     this.event('target_connected', id);
   }
+  /** False for a connection that a newer one replaced. What it still delivers says nothing about the present one. */
+  isCurrentLink(id: TargetId, link: FlightLink): boolean { return this.t[id].link === link; }
   flightClosed(id: TargetId, link: FlightLink, reason?: string) {
     const s = this.t[id];
     if (s.link !== link) return;
@@ -528,6 +536,8 @@ export class Ground implements ReplayHost {
   holdTick() {
     for (const id of ['sim', 'phone'] as const) this.applyHold(this.t[id], procedureHold(this.t[id].hold, this.procedureRunning(id), this.craftAwake(this.t[id]), this.now()));
   }
+  /** Called by the server's broadcast timer: send the next waiting command when it may go. */
+  queueTick() { this.queues.sim.tick(); this.queues.phone.tick(); }
   private handleHold(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'contact_hold' }>): string | null {
     if (role !== 'instructor' && position !== 'FLIGHT') return 'the hold setting belongs to FLIGHT or the instructor';
     const id = m.target ?? this.selected;
@@ -742,6 +752,23 @@ export class Ground implements ReplayHost {
       },
     }, saved);
   }
+  private queueFor(id: SentTarget, saved?: QueueSnapshot): CommandQueue<Command> {
+    return new CommandQueue(KLSAT_COMMANDS, this.commanding[id], {
+      now: () => this.now(), link: () => this.commandLink(id), fresh: () => this.t[id].tm.contact().fresh,
+      // a picture takes longer than the answer to other commands, so its pieces count as a sign of life
+      progressAt: (rec) => (rec.opcode === OPCODE.GET_IMAGE ? this.t[id].assemblies.get(rec.args.imageId)?.lastChunkAt ?? null : null),
+      event: (detail) => {
+        this.event('command_queue', id, detail);
+        const r = queueReport(detail, id); if (r) this.security(r);
+        this.saveRun();
+      },
+    }, saved);
+  }
+  private handleQueue(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'command_queue' }>, target?: TargetId): string | null {
+    const id = target ?? this.selected; if (!id) return 'no target selected';
+    if (id !== 'sim' && id !== 'phone') return this.commandLink(id).disabled;
+    return this.queues[id].act(role, position, m);
+  }
   /** GET_IMAGE asks only for the chunks that are missing when part of the image is here and the craft can send a part. */
   private askForMissing(s: TargetState, cmd: Command, rec: CommandRecord) {
     const imageId = rec.args.imageId; const a = s.assemblies.get(imageId);
@@ -909,7 +936,7 @@ export class Ground implements ReplayHost {
     if (position === 'WALL') {
       // the try is still logged: a wall display that sends commands is something security must see
       if (role === 'operator' && this.selected) {
-        if (m.type === 'resend') this.resend(role, m.commandId, position, eff); else this.command(role, m, { position, target: eff });
+        if (m.type === 'resend') this.resend(role, m.commandId, position, eff); else if (m.type === 'command_queue') this.handleQueue(role, position, m, eff); else this.command(role, m, { position, target: eff });
       }
       return 'the wall display is read-only';
     }
@@ -974,6 +1001,7 @@ export class Ground implements ReplayHost {
         if (m.action === 'place') return this.commanding[id].placeHold(role, position, m.reason);
         return m.action === 'lift' ? this.commanding[id].liftHold(role, position, m.reason) : 'bad arguments';
       }
+      case 'command_queue': return this.handleQueue(role, position, m, eff);
       case 'proc': return this.handleProcedure(role, position, m, eff);
       case 'contact_hold': return eff === 'replay' ? 'replay: commands are disabled, the console shows a recording' : this.handleHold(role, position, m);
       case 'override': case 'clear_override': case 'fault': {
@@ -1266,6 +1294,7 @@ export class Ground implements ReplayHost {
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
       commandHold: this.commanding[id].hold,
+      ...(id === 'sim' || id === 'phone' ? { commandQueue: this.queues[id].view() } : {}),
       commandAudit: operatorAudit(this.commanding[id].attempts),
       images, imageCatalog: this.imageCaches[id].catalog(), imageListedAtMs: this.imageCaches[id].listedAtMs(), imageListStatus: this.listStatus(s), linkGaps: s.gaps.slice(-10),
       playback: {
