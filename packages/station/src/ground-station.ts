@@ -9,6 +9,8 @@ import type { FrontEndSnapshot, ReceiveSettings, TransmitSettings } from './fron
 import { downlinkReading, linkCarrier } from './link';
 import type { Channel, DownlinkReading } from './link';
 import type { ReceiveChainView } from './types';
+import { Weather } from './weather';
+import type { WeatherConfig, WeatherSnapshot } from './weather';
 
 /** Below this margin the receiver has no signal to report at all. */
 const DETECT_DB = -3;
@@ -20,6 +22,8 @@ export interface GroundStationConfig {
   receive: ReceiveSettings;
   transmit: TransmitSettings;
   path: Readonly<PathEnvironmentConfig>;
+  /** Rain that comes by itself. Default: none. */
+  weather?: Readonly<WeatherConfig>;
 }
 
 /** The spacecraft as it really is now, from the station. The host joins it: the station knows no orbits and no missions. */
@@ -43,7 +47,7 @@ export interface GroundStationInput {
   uplinkHz: number;
   /** Frequency the receiver is tuned to. */
   downlinkHz: number;
-  /** Default 0. */
+  /** Replaces the station's own weather for this step. Default: what `weather` has. */
   rainRateMmH?: number;
   /** The site's power supplies the equipment. Default true. */
   isPlantPowered?: boolean;
@@ -77,6 +81,8 @@ export interface GroundStationSnapshot {
   mount: DishMountSnapshot;
   antenna: { state: AntennaRfState; memory: AntennaRfMemory };
   environment: PathEnvironmentSaved;
+  /** Not in a file from before the station had weather. It then has what its configuration says. */
+  weather?: WeatherSnapshot;
 }
 
 /**
@@ -84,6 +90,7 @@ export interface GroundStationSnapshot {
  * step. `clock.runMs` is the running time of the equipment, `clock.nowMs` the UTC of the spacecraft and the prediction.
  */
 export class GroundStation {
+  readonly weather: Weather;
   private readonly antenna: Antenna;
   private readonly environment: PathEnvironment;
   private readonly mount: DishMount;
@@ -94,6 +101,7 @@ export class GroundStation {
     this.environment = new PathEnvironment(ctx, config.path);
     this.mount = new DishMount(ctx, config.pedestal);
     this.front = new StationFrontEnd(ctx, config.receive, config.transmit);
+    this.weather = new Weather(ctx, config.weather);
     if (saved) this.restore(saved);
   }
 
@@ -136,10 +144,10 @@ export class GroundStation {
   }
 
   /** Carries both directions through the path and the dish. */
-  private propagate({ target, rainRateMmH = 0, isPlantPowered = true }: GroundStationInput, offAxisDeg: number): void {
+  private propagate({ target, rainRateMmH, isPlantPowered = true }: GroundStationInput, offAxisDeg: number): void {
     const { config } = this;
     this.environment.update({
-      rainRateMmH,
+      rainRateMmH: this.weather.update(rainRateMmH),
       sources: target ? [{
         ...this.path(target), kind: 'space',
         carriers: [linkCarrier('downlink', target.downlink.frequencyHz, target.downlink.eirpDbm, SignalOrigin.SATELLITE_RX, config.receive.polarization)],
@@ -174,7 +182,7 @@ export class GroundStation {
   snapshot(): GroundStationSnapshot {
     return structuredClone({
       runMs: this.ctx.clock.runMs(), frontEnd: this.front.snapshot(), mount: this.mount.snapshot(), antenna: this.antenna.snapshot(),
-      environment: this.environment.snapshot(),
+      environment: this.environment.snapshot(), weather: this.weather.snapshot(),
     });
   }
 
@@ -184,5 +192,6 @@ export class GroundStation {
     this.mount.restore(saved.mount);
     this.antenna.restore(saved.antenna);
     this.environment.restore(saved.environment);
+    if (saved.weather) this.weather.restore(saved.weather);
   }
 }

@@ -51,6 +51,15 @@ The flight simulator that connects to it is in the `klsat` repository. Set `KLSA
 - `snapshot` and the constructor's `saved` argument carry a station over a restart, with its dish position, warm-up and faults. The server saves it in the run file.
 - `@klgs/station/types` holds only types and constants, so a browser can import it.
 
+### Weather
+
+`station.weather` holds the rain over the station. It is dry until a rain cell begins. Nothing comes from the internet.
+
+- A rain cell has a start, a duration, a peak rate, and a rise and a fall time. A configuration can carry cells in `weather.cells`, and `weather.start()` starts one now. `weather.stop()` lets the rain fall off over its fall time.
+- The rate swings by up to 15 percent below the authored curve. The station's random streams decide how, so the same seed gives the same rain. Overlapping cells add up. The run file carries the cells.
+- The rain costs signal on both links and adds noise to the receiver. At S-band this is a few tenths of a dB. The dish has no rain on its own surface.
+- `weather.gaugeReading()` is what a tipping bucket gauge reports. One tip is 0.2 mm. The gauge needs two tips for a rate and reads zero after 15 minutes without one, so it follows the real rain late.
+
 ## Contact record
 
 `ContactRecorder` in `packages/station` writes down each contact. The run file keeps the last 50. The view field `contacts` has the last 10, newest first. A record that still runs has `open: true`.
