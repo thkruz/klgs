@@ -1,6 +1,9 @@
 import { fnv1a, randomStreams } from '@klgs/equipment';
-import { GroundStation, S_BAND_LEO_STATION } from '../src';
-import type { GroundStationInput, GroundStationSnapshot, StationTarget } from '../src';
+import { GroundStation, S_BAND_LEO_STATION, withoutFading } from '../src';
+import type { GroundStationConfig, GroundStationInput, GroundStationSnapshot, StationTarget } from '../src';
+
+/** Most tests compare exact levels, so their air is steady. */
+const STEADY = withoutFading(S_BAND_LEO_STATION);
 
 export const T0 = Date.UTC(2026, 11, 19, 6);
 export const UPLINK_HZ = 2067e6;
@@ -9,10 +12,10 @@ export const UPLINK_HZ = 2067e6;
 export const direction = (utcMs: number) => ({ azDeg: 100 + (utcMs - T0) / 10_000, elDeg: 40 });
 
 /** A station with its host: one clock for the equipment and the mission, and seeded random streams. */
-export function rig(saved?: { station: GroundStationSnapshot; random: ReturnType<ReturnType<typeof randomStreams>['snapshot']>; utcMs: number }) {
+export function rig(saved?: { station: GroundStationSnapshot; random: ReturnType<ReturnType<typeof randomStreams>['snapshot']>; utcMs: number }, config: Readonly<GroundStationConfig> = STEADY) {
   const startRunMs = saved?.station.runMs ?? 0; const startUtcMs = saved?.utcMs ?? T0; let t = 0;
   const random = randomStreams(fnv1a('test'));
-  const station = new GroundStation({ clock: { runMs: () => startRunMs + t, nowMs: () => startUtcMs + t }, random }, S_BAND_LEO_STATION, saved?.station);
+  const station = new GroundStation({ clock: { runMs: () => startRunMs + t, nowMs: () => startUtcMs + t }, random }, config, saved?.station);
   if (saved) random.restore(saved.random);
   const target = (): StationTarget => ({
     direction: direction(startUtcMs + t), rangeKm: 1000, dopplerFactor: 1, isTransmitting: true,

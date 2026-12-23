@@ -5,7 +5,7 @@ import type { ScheduleMeta } from '@klgs/passes';
 import { DEFAULT_GROUND_RADIO, advance, directionBudget, frameChance, geometry, linkState, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
 import { ContactRecorder, GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
-import type { GroundStationOutput, GroundStationSnapshot } from '@klgs/station';
+import type { GroundStationConfig, GroundStationOutput, GroundStationSnapshot } from '@klgs/station';
 import type { LinkTruthView, RadioView } from '@klgs/mission/api';
 import type { PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
 import { wattsToDbw } from 'rftk';
@@ -43,11 +43,11 @@ export class RadioLink {
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
   /** `saved` puts the station back as it was. Time without a server does not count as running time of the equipment. */
-  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved, private contacts = new ContactRecorder()) {
+  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved, private contacts = new ContactRecorder(), config: Readonly<GroundStationConfig> = S_BAND_LEO_STATION) {
     this.random = seededRandom(seed); this.stationRandom = randomStreams(fnv1a(seed));
     this.missionMs = now(); const startMs = now() - (saved?.station.runMs ?? 0);
     this.runMs = () => this.now() - startMs;
-    this.station = new GroundStation({ clock: { runMs: this.runMs, nowMs: () => this.missionMs }, random: this.stationRandom }, S_BAND_LEO_STATION, saved?.station);
+    this.station = new GroundStation({ clock: { runMs: this.runMs, nowMs: () => this.missionMs }, random: this.stationRandom }, config, saved?.station);
     // After the devices: some draw a number when they are made.
     if (saved) this.stationRandom.restore(saved.random);
   }

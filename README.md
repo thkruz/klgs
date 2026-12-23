@@ -69,6 +69,10 @@ The flight simulator that connects to it is in the `klsat` repository. Set `KLSA
 - With an empty battery and no generator, the equipment and the dish lose their power. When the power returns, the switches are where they were, the converter locks again and the dish drives start up.
 - The run file carries the charge, the faults and a generator that is starting.
 
+### Path fading
+
+The first station has path fading on. The signal on both links goes slowly up and down, by a few tenths of a dB near the horizon and much less high in the sky. The dish size comes from the station's own dish. The wet refractivity of 60 N-units and the wind of 10 m/s are authored values. The same seed gives the same fading, and the run file carries it. `withoutFading(config)` gives the same station in steady air, for comparisons.
+
 ### Operating the station
 
 FLIGHT, COMMS and the instructor can operate the station. The server checks every message, and the security log has every refusal for a missing authority. No message acts on a replay.

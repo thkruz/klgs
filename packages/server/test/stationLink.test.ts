@@ -5,7 +5,7 @@ import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import { DEFAULT_GROUND_RADIO, directionBudget, linkState } from '@klgs/space-link';
 import type { CraftRadio, LinkGeometry } from '@klgs/space-link';
 import { apertureGainDbi, axialRatioFromOppositeHandLossDb, blockageEfficiency, circularPolarizationLossDb, ruzeEfficiency } from 'rftk';
-import { GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
+import { GroundStation, S_BAND_LEO_STATION, withoutFading } from '@klgs/station';
 
 /** The craft and geometry of the anchors in space-link's link test. */
 const craft: CraftRadio = {
@@ -21,7 +21,7 @@ const CRAFT_GAIN_DB = 5;
 /** The station joined with the craft, as the server does it. The dish follows `look`. */
 function rig(look: Direction | ((utcMs: number) => Direction) = g, rainMmH: () => number = () => 0) {
   let t = T0; const predict = typeof look === 'function' ? look : () => look;
-  const station = new GroundStation({ clock: { runMs: () => t - T0, nowMs: () => t }, random: randomStreams(fnv1a('test')) }, S_BAND_LEO_STATION);
+  const station = new GroundStation({ clock: { runMs: () => t - T0, nowMs: () => t }, random: randomStreams(fnv1a('test')) }, withoutFading(S_BAND_LEO_STATION));
   const budget = (geo: LinkGeometry = g, c = craft) => {
     const out = station.update({
       predict, uplinkHz: c.uplink.frequencyHz, downlinkHz: c.downlink.frequencyHz, rainRateMmH: rainMmH(),

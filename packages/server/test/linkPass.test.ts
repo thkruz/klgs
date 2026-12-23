@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { S_BAND_LEO_STATION, withoutFading } from '@klgs/station';
 import { RadioLink } from '../src/radioLink';
 import recorded from './fixtures/linkPass.json';
 import { PASS_CRAFT, PASS_SEED, flyPass, passMeta } from './passHarness';
 
 describe('one whole pass against the recorded link', () => {
-  const rows = flyPass((now) => new RadioLink(PASS_CRAFT, PASS_SEED, () => passMeta, now));
+  // The record is from steady air.
+  const rows = flyPass((now) => new RadioLink(PASS_CRAFT, PASS_SEED, () => passMeta, now, undefined, undefined, withoutFading(S_BAND_LEO_STATION)));
   it.each(['upMarginDb', 'carrierDbm', 'pointingErrorDeg'] as const)('%s repeats the record', (key) => {
     rows.forEach((row, i) => {
       const was = recorded[key][i]; const is = row[key];
@@ -24,4 +26,22 @@ describe('one whole pass against the recorded link', () => {
       else expect(wasDb - isDb, `second ${i}`).toBeCloseTo(10 * Math.log10(isK / wasK), 6);
     });
   });
+});
+
+describe('the same pass with the fading of the station', () => {
+  const fly = () => flyPass((now) => new RadioLink(PASS_CRAFT, PASS_SEED, () => passMeta, now));
+  const rows = fly();
+
+  it('moves both links around the record by a small fade, and nothing about the dish', () => {
+    for (const key of ['carrierDbm', 'upMarginDb'] as const) {
+      const fades = rows.flatMap((row, i) => { const is = row[key]; const was = recorded[key][i]; return is === null || was === null ? [] : [is - was]; });
+      expect(fades.length, key).toBeGreaterThan(300);
+      const rmsDb = Math.sqrt(fades.reduce((sum, f) => sum + f * f, 0) / fades.length);
+      expect(rmsDb, key).toBeGreaterThan(0.01); expect(rmsDb, key).toBeLessThan(0.5);
+      expect(Math.max(...fades.map(Math.abs)), key).toBeLessThan(2);
+    }
+    rows.forEach((row, i) => { if (row.pointingErrorDeg !== null) expect(Math.abs(row.pointingErrorDeg - recorded.pointingErrorDeg[i]!), `second ${i}`).toBeLessThan(1e-9); });
+  });
+
+  it('repeats for the same seed', () => { expect(fly()).toEqual(rows); });
 });

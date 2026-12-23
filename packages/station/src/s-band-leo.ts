@@ -27,5 +27,15 @@ export const S_BAND_LEO_STATION: Readonly<GroundStationConfig> = Object.freeze({
     hpa: { type: 'sspa', p1dbDbm: 45.5, smallSignalGainDb: 50, backOffDb: 5 },
   },
   // The rain height is a typical value for middle latitudes in summer.
-  path: { gasLossDb, rainPathFactor: authoredRainCellFactor, rainHeightKm: 4, minElevationDeg: 1 },
+  path: {
+    gasLossDb, rainPathFactor: authoredRainCellFactor, rainHeightKm: 4, minElevationDeg: 1,
+    // Humid summer air and a fresh wind across the path: authored values, not a site survey.
+    fading: { stationId: 's-band-leo', antenna: S_BAND_LEO_3M7, nWet: 60, windSpeedMS: 10 },
+  },
 } satisfies GroundStationConfig);
+
+/** The same station in air that does not move: every link value repeats. For comparisons and tests. */
+export function withoutFading(config: Readonly<GroundStationConfig>): GroundStationConfig {
+  const { fading: _fading, ...path } = config.path;
+  return { ...config, path };
+}
