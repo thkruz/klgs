@@ -74,6 +74,8 @@ export interface RunView {
   /** Index (0 based) of the current step; steps.length at the end. */
   current: number;
   singleStep: boolean;
+  /** The position that holds it from outside, FLIGHT or that of the instructor. */
+  heldBy: ConsolePosition | null;
   prompt: Prompt | null;
   steps: StepView[];
   reportId: string | null;
@@ -92,6 +94,8 @@ export interface OtherRun {
   step: number;
   steps: number;
   label: string;
+  /** Set while FLIGHT or the instructor holds it. Only then can it be let go on from outside. */
+  heldBy: ConsolePosition | null;
 }
 
 /** In the view sent to a console: the run of its own position, and every other active run that it may see in the order of their starts. */
