@@ -14,6 +14,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 | `packages/mission` | Command and telemetry views, limits, procedures, timeline | In use |
 | `packages/passes` | Orbit, contact and eclipse prediction, schedules | In use |
 | `packages/space-link` | Modeled radio path to a simulated craft: link budget and frame loss | In use |
+| `packages/packet-capture` | Turns simulated network traffic into PCAPNG files and reads them back. See its [README](packages/packet-capture/README.md) | Experimental, not used by the server yet |
 | `packages/payload` | Picture storage and retrieval | In use |
 | `packages/server` | A ground session with its HTTP and WebSocket interface | In use |
 | `missions/klsat` | KLSAT-1 packet codec, limits, procedures and protocol fixtures | In use |
