@@ -9,7 +9,7 @@ import { OPCODE, SequenceCounter, crc32, decode, decodeFilePdu, encode, encodeFi
 import type { Command, Packet } from '@klgs/mission-klsat/codec';
 import type { ClientMessage, ConsolePosition, FileAction, Role } from '@klgs/mission/api';
 import { Ground } from '../src/ground';
-import { readKlim } from '../src/pictureFiles';
+import { PictureFiles, readKlim } from '../src/pictureFiles';
 import { LinkCraft } from './linkCraft';
 
 /** What the ground did with its files, in order. */
@@ -395,12 +395,14 @@ describe('pictures by CFDP: what can go wrong', () => {
   it('writes the picture again after a failed write, and says nothing to the craft before', () => {
     const r = rig();
     r.run(3000);
-    const blocked = join(r.folderOf(), 'images', 'sim');
-    mkdirSync(join(r.folderOf(), 'images'), { recursive: true }); writeFileSync(blocked, '');
+    const blocked = join(r.folderOf(), 'images', 'sim', '1.jpg');
+    mkdirSync(blocked, { recursive: true });
     r.get(1); r.run(20_000);
     expect(r.transfer(1).state).toBe('receiving');
     expect(r.craft.entity.open).toBe(1);
-    rmSync(blocked); r.run(10_000);
+    // Nothing half written stays for the evidence export.
+    expect(readdirSync(join(blocked, '..'))).toEqual(['1.jpg']);
+    rmSync(blocked, { recursive: true }); r.run(10_000);
     expect(r.transfer(1).state).toBe('complete');
     expect(r.stored(1)).toEqual(picture(1));
     expect(r.craft.entity.open).toBe(0);
@@ -521,5 +523,67 @@ describe('pictures by CFDP: what can go wrong', () => {
     r.drop();
     expect(r.say({ type: 'link_mode', mode: before === 'MISSION' ? 'ENGINEERING' : 'MISSION' }, 'FLIGHT', 'instructor')).toBeNull();
     expect(sent()).toBe(before);
+  });
+});
+
+describe('the picture files of one craft, without a server', () => {
+  /** The craft's PDUs go straight in, `n` per quarter second; 0 keeps the craft quiet. */
+  function unit() {
+    const dir = mkdtempSync(join(tmpdir(), 'klgs-files-')), craft = new FileCraft(), requests: number[] = [];
+    dirs.push(dir);
+    const s = { now: START, full: false, stored: [] as number[] };
+    const files = new PictureFiles({
+      dir, now: () => s.now, clock: () => s.now, event: () => undefined, contact: () => true, canSend: () => true,
+      send: (_target, pdu) => craft.entity.receive(pdu, s.now),
+      store: (_target, x) => {
+        if (s.full) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+        s.stored.push(x.imageId);
+        return { computed: crc32(x.data), problem: null };
+      },
+      request: (_target, imageId) => { requests.push(imageId); return 'sent'; },
+    } as ConstructorParameters<typeof PictureFiles>[0]);
+    const sim = files.of('sim');
+    craft.link = { telemetry: (_vc: number, b: Uint8Array) => sim.receive(SCID, decodeFilePdu(b).pdu) } as unknown as LinkCraft;
+    const run = (ms: number, n = 2) => { for (let i = 0; i < ms; i += 250) { s.now += 250; if (n) craft.pump(s.now, n); files.tick(); } };
+    sim.booted(1);
+    return { s, sim, craft, requests, run, states: () => sim.transfers().map((x) => [x.transaction, x.imageId, x.state]) };
+  }
+
+  it('asks for another picture while a transfer with a gap is held', () => {
+    const u = unit();
+    u.craft.lose = (_pdu, n) => n === 2;
+    u.craft.send(1, u.s.now, picture(1)); u.run(250); u.sim.act(1, 'suspend'); u.run(5000);
+    u.sim.answered(SCID, 2, 77, null, u.s.now);
+    u.run(606_000, 1);
+    expect(u.requests).toEqual([2]);
+  });
+
+  it('does not ask again when the answer came late', () => {
+    const u = unit();
+    u.sim.answered(SCID, 1, 50, null, u.s.now); u.run(2000, 0); u.sim.booted(2); u.run(63_000, 0);
+    expect(u.requests).toEqual([1]);
+    u.craft.next = 60;
+    u.sim.answered(SCID, 1, u.craft.send(1, u.s.now, picture(1)), null, u.s.now);
+    u.run(90_000);
+    expect(u.requests).toEqual([1]);
+    expect(u.states().at(-1)).toEqual([60, 1, 'complete']);
+  });
+
+  it('ends a request to the craft before when another takes the link', () => {
+    const u = unit();
+    u.sim.answered(SCID + 1, 1, 1, null, u.s.now); u.run(1000, 0);
+    u.sim.craft(SCID);
+    expect(u.states()).toEqual([[1, 1, 'failed']]);
+    u.sim.answered(SCID, 1, 1, null, u.s.now); u.craft.send(1, u.s.now, picture(1)); u.run(10_000);
+    expect([u.states(), u.s.stored, u.craft.entity.open]).toEqual([[[1, 1, 'complete']], [1], 0]);
+  });
+
+  it('still writes a picture that is all here when the craft comes back without files', () => {
+    const u = unit();
+    u.s.full = true;
+    u.craft.send(1, u.s.now, picture(1)); u.run(10_000);
+    u.sim.noFiles(); u.run(1000, 0);
+    u.s.full = false; u.run(10_000, 0);
+    expect([u.states(), u.s.stored]).toEqual([[[1, 1, 'complete']], [1]]);
   });
 });

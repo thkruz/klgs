@@ -120,7 +120,7 @@ export class Receiver extends Transaction {
   get ranges(): Range[] { return this.held.list.map((r) => ({ ...r })); }
 
   get hasOutput(): boolean {
-    return this.acks.length > 0 || (this.finishedDue && !this.suspended && !this.withheld) || (!this.finishedAll && (this.naks.length > 0 || this.keepAliveDue));
+    return this.acks.length > 0 || (this.finishedDue && !this.suspended && !this.withheld) || (!this.finishedAll && !this.suspended && (this.naks.length > 0 || this.keepAliveDue));
   }
 
   /** Keeps the Finished PDU back until `release`, while the caller puts the file where it belongs. */

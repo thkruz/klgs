@@ -94,10 +94,16 @@ const hex32 = (v: number) => v.toString(16).padStart(8, '0');
 /** A file that is complete under its name once this returns. */
 function writeDurably(path: string, data: Uint8Array) {
   const tmp = `${path}.tmp`;
-  writeFileSync(tmp, data);
-  const fd = openSync(tmp, 'r+');
-  try { fsyncSync(fd); } finally { closeSync(fd); }
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, data);
+    const fd = openSync(tmp, 'r+');
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(tmp, path);
+  } catch (e) {
+    // Half a picture must not stay beside the pictures: the evidence export copies the folder.
+    try { rmSync(tmp, { force: true }); } catch { /* the first error says more */ }
+    throw e;
+  }
 }
 const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
 /** The messages that act on the modeled ground station. */

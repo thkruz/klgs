@@ -221,8 +221,10 @@ class TargetFiles {
 
   private identify(k: Kept, imageId: number) {
     k.imageId = imageId; k.name = `images/${imageId}.jpg`;
-    const want = this.asked.get(imageId);
+    // An answer can come after the wait for it: then the repeat that waits is not needed.
+    const want = this.asked.get(imageId) ?? this.wanted.find((w) => w.imageId === imageId);
     if (want) { k.sentBy = want.sentBy; k.retries = want.retries; this.asked.delete(imageId); }
+    this.wanted = this.wanted.filter((w) => w.imageId !== imageId);
   }
 
   /** [logged]: the store has told of the bad picture already. */
@@ -387,7 +389,8 @@ class TargetFiles {
   /** The craft of a new connection does not send files: nothing that runs can go on. */
   noFiles() {
     for (const k of this.kept) {
-      this.end(k, 'failed', 'filesNotOffered', 'the spacecraft no longer sends files');
+      // A picture whose data are all here is still written.
+      if (!k.unstored) this.end(k, 'failed', 'filesNotOffered', 'the spacecraft no longer sends files');
       this.entity.drop(idOf(k));
     }
     if (this.wanted.length || this.asked.size) this.dirty = true;
@@ -426,7 +429,7 @@ class TargetFiles {
 
   /** A craft with another entity number: the transactions of the one before can not go on. */
   craft(scid: number) {
-    if (!this.kept.some((k) => k.source !== scid && this.receiver(k))) return;
+    if (!this.kept.some((k) => k.source !== scid && (k.endedAtMs === null || this.receiver(k)))) return;
     for (const k of this.kept) if (k.source !== scid) this.end(k, 'failed', null, 'another spacecraft took the link');
     this.newEntity();
   }
