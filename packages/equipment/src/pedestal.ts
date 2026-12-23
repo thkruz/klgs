@@ -415,7 +415,6 @@ export class Pedestal {
         elDeg: s.elevationDeg,
         targetAzDeg: s.targetAzimuthDeg,
         targetElDeg: s.targetElevationDeg,
-        isSlewing: s.isSlewing,
         beamwidthDeg: input.beamwidthDeg,
         // Read only if the loop takes it: a host may measure on demand.
         get beaconCnDb() {

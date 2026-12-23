@@ -92,11 +92,30 @@ function loop(azOffsetDeg = 0) {
     for (let n = Math.round(seconds * 60); n > 0; n--) {
       sim.step();
       const beaconCnDb = beam.peakCnDb === null ? null : beam.peakCnDb - lossDb();
-      track.update({ azDeg: 161.8, elDeg, targetAzDeg: 161.8, targetElDeg: elDeg, isSlewing: false, beamwidthDeg, beaconCnDb });
+      track.update({ azDeg: 161.8, elDeg, targetAzDeg: 161.8, targetElDeg: elDeg, beamwidthDeg, beaconCnDb });
     }
   };
   return { track, beam, lossDb, run, elStepDeg: track.stepDeg('el', beamwidthDeg, elDeg) };
 }
+
+describe('step-track arrival', () => {
+  it('does not start to read before a slow dish is there', () => {
+    const sim = new SimulationClock();
+    const track = new StepTrack({ clock: sim, random: randomStreams(1) });
+    const target = { azDeg: 100, elDeg: 30 };
+    let dishAzDeg = 90;
+    const update = () => {
+      sim.step();
+      return track.update({ azDeg: dishAzDeg, elDeg: 30, targetAzDeg: target.azDeg, targetElDeg: target.elDeg, beamwidthDeg: 1, beaconCnDb: 20 });
+    };
+    track.start();
+    for (let n = 0; n < 600; n++) expect(update()).toBeNull();
+    expect(track.snapshot().memory.arrivedAtMs).toBeNull();
+    dishAzDeg = 100;
+    update();
+    expect(track.snapshot().memory.arrivedAtMs).toBe(sim.runMs());
+  });
+});
 
 describe('step-track hill climb', () => {
   it('does nothing until started, and reports no time or margin', () => {
