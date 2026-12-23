@@ -93,8 +93,11 @@ export class Antenna {
   rxOutputs: RfCarrier[] = [];
   /** Radiated carriers: EIRP on boresight, dBm. Take `pointingLossDb` off for each direction. */
   txOutputs: RfCarrier[] = [];
-  /** The pattern in rings at the frequencies used, Hz. It follows from the configuration, so it is not saved. */
-  private readonly ringsAt = new Map<number, PatternRings>();
+  /**
+   * The pattern in rings at the frequencies used, Hz, with the part that sees the ground at the zenith, and the part above
+   * that at the last elevation asked for. It follows from the configuration and the elevation, so it is not saved.
+   */
+  private readonly groundAt = new Map<number, { rings: PatternRings; zenith: number; elevationDeg: number; aboveZenith: number }>();
 
   constructor(
     _ctx: EquipmentContext,
@@ -206,14 +209,21 @@ export class Antenna {
    */
   private lowElevationGroundK(inputs: SystemNoiseInputs, elevationDeg: number | undefined): number {
     if (elevationDeg === undefined) return 0;
-    let rings = this.ringsAt.get(inputs.frequencyHz);
-    if (!rings) {
-      if (this.ringsAt.size >= MAX_RING_FREQUENCIES) this.ringsAt.clear();
-      rings = patternRings((offAxisDeg) => dish.patternGainDbi(this.config, offAxisDeg, inputs.frequencyHz));
-      this.ringsAt.set(inputs.frequencyHz, rings);
+    let ground = this.groundAt.get(inputs.frequencyHz);
+    if (!ground) {
+      if (this.groundAt.size >= MAX_RING_FREQUENCIES) this.groundAt.clear();
+      const rings = patternRings((offAxisDeg) => dish.patternGainDbi(this.config, offAxisDeg, inputs.frequencyHz));
+      ground = { rings, zenith: groundFraction(rings, 90), elevationDeg: 90, aboveZenith: 0 };
+      this.groundAt.set(inputs.frequencyHz, ground);
     }
+    // A host asks for the noise many times in a step, and the dish has moved only between steps.
+    if (ground.elevationDeg !== elevationDeg) {
+      ground.elevationDeg = elevationDeg;
+      ground.aboveZenith = Math.max(0, groundFraction(ground.rings, elevationDeg) - ground.zenith);
+    }
+    if (ground.aboveZenith === 0) return 0;
     const { skyK } = systemNoiseTemperature(inputs);
-    return Math.max(0, (groundFraction(rings, elevationDeg) - groundFraction(rings, 90)) * (T0_K - skyK));
+    return Math.max(0, ground.aboveZenith * (T0_K - skyK));
   }
 
   /** G/T at the LNA input under current conditions, dB/K. */
