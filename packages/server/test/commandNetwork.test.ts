@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPCODE, SequenceCounter, decode, encode } from '@klgs/mission-klsat/codec';
+import { OPCODE, OPCODE_NAMES, SequenceCounter, decode, encode } from '@klgs/mission-klsat/codec';
 import type { Command } from '@klgs/mission-klsat/codec';
 import type { CommandMessage, ConsolePosition, Role } from '@klgs/mission/api';
 import { Ground } from '../src/ground';
@@ -17,17 +17,19 @@ afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true 
 const schedulesDir = join(__dirname, '..', 'schedules'), START = Date.UTC(2026, 11, 19, 6);
 const PING: CommandMessage = { type: 'command', name: 'PING' }, SAFE: CommandMessage = { type: 'command', name: 'SET_MODE', mode: 0, confirmed: true };
 
-function rig(network: boolean) {
+function rig(network: boolean, mode = 1) {
   const dir = folder(); let t = START;
   const g = new Ground({ sessionsDir: dir, schedulesDir, port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t, network });
   const sent: Command[] = [], seq = new SequenceCounter();
-  const link = { send: (d: unknown) => { if (typeof d !== 'string') sent.push(decode(d as Uint8Array) as Command); }, close: () => undefined };
+  const texts: string[] = [];
+  const newLink = () => ({ send: (d: unknown) => { if (typeof d === 'string') texts.push(d); else { const c = decode(d as Uint8Array) as Command; sent.push(c); texts.push(OPCODE_NAMES[c.opcode]!); } }, close: () => undefined });
+  const link = newLink();
   g.flightConnected('sim', link); g.flightText('sim', JSON.stringify(hello));
   const ch = { physical: null, simulated: 50, effective: 50, source: 2, policy: 1, quality: 0, sampleAgeMs: 0 };
-  const hk = () => g.flightBinary('sim', encode({ utcMs: t, playback: false, kind: 'housekeeping', seq: seq.next(1), mode: 1, missionElapsedS: 10, contact: 1, sun: 2, linkMode: 1, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, commandsAccepted: 0, commandsRejected: 0 } as never));
+  const hk = () => g.flightBinary('sim', encode({ utcMs: t, playback: false, kind: 'housekeeping', seq: seq.next(1), mode, missionElapsedS: 10, contact: 1, sun: 2, linkMode: 1, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, commandsAccepted: 0, commandsRejected: 0 } as never));
   hk();
   return {
-    g, link, say: (m: CommandMessage, position: ConsolePosition = 'FLIGHT', role: Role = 'operator') => g.handleMessage(role, m, position),
+    g, link, newLink, texts, say: (m: CommandMessage, position: ConsolePosition = 'FLIGHT', role: Role = 'operator') => g.handleMessage(role, m, position),
     ops: () => sent.map((c) => c.opcode).filter((o) => o !== OPCODE.LIST_IMAGES), sent,
     /** Runs the timer of the server, four times a second. */
     run: (ms: number) => { for (let i = 0; i < ms; i += 250) { t += 250; if (i % 1000 === 0) hk(); g.networkTick(); } },
@@ -67,8 +69,26 @@ describe('commands through the simulated ground network', () => {
     expect(r.ops()).toEqual([]); expect(r.events().some((e) => e.kind === 'uplink_lost')).toBe(true);
   });
   it('refuses bytes that are not a command at the uplink', () => {
-    const r = rig(true); r.g.network!.send('sim', Uint8Array.of(1), START); expect(() => r.run(1000)).not.toThrow();
+    const r = rig(true); r.g.network!.send('sim', Uint8Array.of(1), START, r.link); expect(() => r.run(1000)).not.toThrow();
     expect(r.events().find((e) => e.kind === 'uplink_lost')?.detail.reason).toMatch(/not a command/);
+  });
+  it('does not give a command to a craft that connected after it was sent', () => {
+    for (const greets of [false, true]) {
+      const r = rig(true); r.run(1000); r.g.network!.setLine(false); r.say(SAFE); r.g.flightClosed('sim', r.link);
+      const next = r.newLink(); r.g.flightConnected('sim', next); if (greets) r.g.flightText('sim', JSON.stringify(hello));
+      r.g.network!.setLine(true); r.run(15_000);
+      expect(r.ops()).toEqual([]); expect(r.events().find((e) => e.kind === 'uplink_lost')?.detail.reason).toBe('the connection changed');
+    }
+  });
+  it('sends a release after the commands before it, also when one is lost', () => {
+    for (const lost of [false, true]) {
+      const r = rig(true, 2); r.run(1000); expect(r.g.handleMessage('operator', { type: 'contact_hold', action: 'arm', durationS: 300 })).toBeNull(); r.texts.length = 0;
+      if (lost) r.g.network!.setLine(false);
+      r.say(PING); expect(r.g.handleMessage('operator', { type: 'contact_hold', action: 'release' })).toBeNull();
+      const release = () => r.texts.findIndex((t) => t.includes('RELEASE')); expect(release()).toBe(-1);
+      r.run(1000); if (lost) { expect(release()).toBe(-1); r.run(25_000); }
+      expect(release()).toBeGreaterThan(-1); expect(r.texts.indexOf('PING')).toBe(lost ? -1 : release() - 1); expect(r.texts.filter((t) => t.includes('RELEASE'))).toHaveLength(1);
+    }
   });
   it('shows the network only to those who see the security log', () => {
     const r = rig(true); r.say(PING); r.run(1000);
@@ -78,14 +98,14 @@ describe('commands through the simulated ground network', () => {
   });
   it('keeps the two craft apart', () => {
     const got: string[] = [], n = new CommandNetwork({ startMs: START, onUplink: (id, b) => { got.push(`${id} ${b[0]}`); } });
-    n.send('phone', Uint8Array.of(7), START); n.send('sim', Uint8Array.of(8), START); n.tick(START + 1000); expect(got).toEqual(['phone 7', 'sim 8']);
+    n.send('phone', Uint8Array.of(7), START, 'a'); n.send('sim', Uint8Array.of(8), START, 'b'); n.tick(START + 1000); expect(got).toEqual(['phone 7', 'sim 8']);
   });
   it('gives the capture to security positions, with TLS secrets only on request', async () => {
     const srv = await startServer({ port: 0, sessionsDir: folder(), schedulesDir, liveSchedule: false, broadcastMs: 50, network: true });
     const off = await startServer({ port: 0, sessionsDir: folder(), schedulesDir, liveSchedule: false });
     try {
       const get = (q: string, port = srv.port) => fetch(`http://localhost:${port}/api/network/capture?${q}`);
-      srv.ground.network!.send('sim', Uint8Array.of(1), Date.now()); await new Promise((ok) => setTimeout(ok, 600));
+      srv.ground.network!.send('sim', Uint8Array.of(1), Date.now(), null); await new Promise((ok) => setTimeout(ok, 600));
       const plain = Buffer.from(await (await get('pos=CYBER')).arrayBuffer()), open = Buffer.from(await (await get('pos=CYBER&keys=1')).arrayBuffer());
       expect(plain.readUInt32LE(0)).toBe(0x0a0d0d0a); expect(plain.includes('TRAFFIC_SECRET')).toBe(false); expect(open.includes('CLIENT_TRAFFIC_SECRET_0')).toBe(true);
       expect((await get('pos=CYBER&site=station')).status).toBe(200);

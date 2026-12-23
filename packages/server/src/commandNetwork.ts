@@ -18,8 +18,11 @@ const DAY_MS = 86_400_000;
 
 export interface CommandNetworkOptions {
   startMs: number;
-  /** A command came out of the network at the uplink. Called between two steps of the network, never from inside one. */
-  onUplink(target: NetworkTarget, bytes: Uint8Array): void;
+  /**
+   * A command came out of the network at the uplink. `connection` is the one it was sent for. Called between two steps of the network,
+   * never from inside one.
+   */
+  onUplink(target: NetworkTarget, bytes: Uint8Array, connection: unknown): void;
   onRecord?(machine: string, record: BundleRecord): void;
 }
 
@@ -37,6 +40,8 @@ export class CommandNetwork {
   private atMs: number;
   private clockMs: number;
   private readonly recent: NetworkView['bundles'] = [];
+  /** Commands on their way, oldest first. */
+  private underway: { target: NetworkTarget; bytes: Uint8Array; connection: unknown; untilMs: number }[] = [];
   private arrived: { target: NetworkTarget; bytes: Uint8Array }[] = [];
 
   constructor(private readonly o: CommandNetworkOptions) {
@@ -78,8 +83,9 @@ export class CommandNetwork {
   }
 
   /** Puts a command on its way. It expires when the console reports that no answer came, so it cannot run later than that. */
-  send(target: NetworkTarget, bytes: Uint8Array, nowMs: number) {
+  send(target: NetworkTarget, bytes: Uint8Array, nowMs: number, connection: unknown) {
     this.tick(nowMs);
+    this.underway.push({ target, bytes, connection, untilMs: this.atMs + NO_RESPONSE_MS });
     this.ops.send(this.net.host('ops', 'bundles'), { destination: `ipn:${NODE.uplink}.${SERVICE[target]}`, payload: bytes, lifetimeMs: NO_RESPONSE_MS });
   }
 
@@ -89,8 +95,15 @@ export class CommandNetwork {
     this.clockMs = nowMs;
     this.net.advanceTo(this.atMs);
     const out = this.arrived; this.arrived = [];
-    for (const a of out) this.o.onUplink(a.target, a.bytes);
+    for (const a of out) {
+      const at = this.underway.findIndex((u) => u.target === a.target && u.bytes.length === a.bytes.length && u.bytes.every((b, i) => b === a.bytes[i]));
+      this.o.onUplink(a.target, a.bytes, at < 0 ? undefined : this.underway.splice(at, 1)[0].connection);
+    }
+    this.underway = this.underway.filter((u) => this.atMs <= u.untilMs);
   }
+
+  /** A command for this connection has not reached the uplink yet and can still do so. */
+  busy(target: NetworkTarget, connection: unknown): boolean { return this.underway.some((u) => u.target === target && u.connection === connection); }
 
   /** Cuts or repairs the line between mission control and the station. */
   setLine(up: boolean) { this.net.setLink('control', 'station', up); }
