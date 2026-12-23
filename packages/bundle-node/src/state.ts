@@ -1,4 +1,5 @@
 import type { Host } from '@klgs/ground-network';
+import type { TlsState } from '@klgs/ground-tls';
 import type { BundleRecord, Contact, IntegrityCheck } from './types';
 
 /** Largest bundle that a node takes. */
@@ -20,7 +21,9 @@ export interface TcpclSession {
   /** Neighbor for an outgoing session. */
   next: number | null;
   peer: string;
-  stage: 'connecting' | 'contact' | 'init' | 'ready' | 'ending';
+  stage: 'connecting' | 'contact' | 'tls' | 'init' | 'ready' | 'ending';
+  /** Null without TLS. */
+  tls: TlsState | null;
   /** Bytes of an unfinished message. */
   rest: Uint8Array;
   segmentMru: number;

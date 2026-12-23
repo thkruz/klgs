@@ -1,5 +1,6 @@
 import type { Eid, ShaVariant } from '@klgs/bundle-protocol';
 import type { App, Host } from '@klgs/ground-network';
+import type { Identity } from '@klgs/ground-tls';
 
 export type Convergence = 'tcpcl' | 'ltp';
 
@@ -23,6 +24,14 @@ export type IntegrityCheck = 'off' | 'record' | 'require';
 
 export interface Delivery { source: Eid; destination: Eid; createdMs: number; sequence: string; payload: Uint8Array; integrity: string }
 
+export interface NodeTls {
+  identity: Identity;
+  /** Certificates of the authorities to believe, as PEM text. */
+  trust: readonly string[];
+  /** Default true. When false, a session with a node that does not offer TLS goes on without it, and somebody on the way can cause that. */
+  required?: boolean;
+}
+
 export interface NodeOptions {
   /** Number in the `ipn` endpoint ids of this node. */
   node: number;
@@ -39,6 +48,11 @@ export interface NodeOptions {
   check?: IntegrityCheck;
   /** Wait after a transfer failed. Default 10 s. */
   retryMs?: number;
+  /**
+   * TLS for all TCPCL sessions. Both ends must show a certificate with their node id. Without this, the node offers no TLS.
+   * The key is never part of a saved network, but the secrets of the sessions are.
+   */
+  tls?: NodeTls;
   /** Close a TCPCL session without traffic. Default 30 s. */
   idleMs?: number;
   /** Send an LTP checkpoint again when no report came. Default 3 s. It must be longer than the way there and back, and below 20 s. */

@@ -46,7 +46,7 @@ The writer keeps packets in the order given. Sort them by `timeNs` when you join
 - IPv6, VLAN tags, IP options and IP fragments. A UDP payload above 1472 bytes gives a frame longer than normal Ethernet allows.
 - TCP window scaling, selective acknowledgment, timestamps, resets and congestion control. A retransmission happens after a fixed time.
 - TLS before 1.3, client certificates and session resumption. The client does not verify the server certificate.
-- Repeatable TLS bytes. TLS uses new random values on every run, so save the file if you need the same one again. All other output is the same for the same input.
+- Repeatable TLS bytes. TLS uses new random values on every run, so save the file if you need the same one again, or use `@klgs/ground-tls`. All other output is the same for the same input.
 - Comments inside block types the reader does not know. IPv6 name records and secrets other than TLS key logs are passed over.
 - Writing back everything that was read. Interface statistics, packet flags, other options and `otherComments` are not written.
 - The older PCAP format and compressed files.

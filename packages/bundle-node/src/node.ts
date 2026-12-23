@@ -91,7 +91,7 @@ export function bundleNode(o: NodeOptions): BundleNode {
       pump(h, next);
     },
   };
-  const tcpcl = new TcpclCarrier(o.node, o.idleMs ?? 30_000, carrier);
+  const tcpcl = new TcpclCarrier(o.node, o.idleMs ?? 30_000, carrier, o.tls);
   const ltp = new LtpCarrier(o.node, o.ltpTimeoutMs ?? 3000, (next) => neighbor(next)!.machine, carrier);
 
   function way(h: Host, next: number): Pick<BundleRecord, 'peer' | 'over'> { const n = neighbor(next)!; return { peer: h.address(n.machine), over: n.over }; }

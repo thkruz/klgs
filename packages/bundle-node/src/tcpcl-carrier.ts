@@ -1,12 +1,15 @@
-// TCPCL version 4 sessions, RFC 9174, without TLS. A session carries one bundle at a time, from the side that opened it.
+// TCPCL version 4 sessions, RFC 9174, with TLS when the node has a certificate. A session carries one bundle at a time, from the side that opened it.
 import {
   encodeTcpcl, RefuseReason, RejectReason, SegmentFlag, TCPCL_PORT, TcpclDecoder, TermReason, TRANSFER_LENGTH_EXTENSION,
 } from '@klgs/bundle-protocol';
 import type { TcpclMessage } from '@klgs/bundle-protocol';
 import type { Host } from '@klgs/ground-network';
+import { BUNDLE_SECURITY_PURPOSE, noteTls, randomFrom, tlsClient, tlsClose, tlsPeer, tlsRead, tlsServer, tlsWrite } from '@klgs/ground-tls';
+import type { TlsOptions } from '@klgs/ground-tls';
 import { nodeOf } from './integrity';
 import { later, MAX_BUNDLE, stateOf } from './state';
 import type { Carrier, TcpclSession } from './state';
+import type { NodeTls } from './types';
 
 const SEGMENT = 16_384;
 /** Most sessions that one address can open. */
@@ -14,7 +17,7 @@ const MAX_SESSIONS = 16;
 const NOTHING = new Uint8Array(0);
 /** A session with smaller segments than this is not worth its messages. */
 const MIN_SEGMENT = 64;
-const CONTACT = encodeTcpcl({ kind: 'contact', canTls: false });
+const CONTACT = encodeTcpcl({ kind: 'contact', canTls: false }), CONTACT_TLS = encodeTcpcl({ kind: 'contact', canTls: true });
 
 const join = (parts: readonly Uint8Array[]): Uint8Array => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -24,7 +27,13 @@ const join = (parts: readonly Uint8Array[]): Uint8Array => {
 };
 
 export class TcpclCarrier {
-  constructor(private readonly node: number, private readonly idleMs: number, private readonly up: Carrier) {}
+  private readonly contact: Uint8Array;
+  private readonly options: TlsOptions | null;
+
+  constructor(private readonly node: number, private readonly idleMs: number, private readonly up: Carrier, private readonly tls?: NodeTls) {
+    this.contact = tls ? CONTACT_TLS : CONTACT;
+    this.options = tls ? { identity: tls.identity, trust: tls.trust, requireClient: true, purpose: BUNDLE_SECURITY_PURPOSE } : null;
+  }
 
   send(h: Host, next: number, machine: string, key: string, bytes: Uint8Array): void {
     const all = stateOf(h).tcpcl, sending = { key, bytes, id: 0, started: false };
@@ -40,28 +49,56 @@ export class TcpclCarrier {
     const s = stateOf(h).tcpcl[c];
     if (!s) return;
     s.stage = 'contact';
-    h.write(c, CONTACT);
+    this.write(h, c, this.contact);
   }
 
   data(h: Host, c: number, data: Uint8Array): void {
     const s = stateOf(h).tcpcl[c];
     if (!s) return;
     s.lastMs = h.nowMs;
+    if (!s.tls) { this.plain(h, c, s, data); return; }
+    const r = tlsRead(s.tls, data, this.options!, { nowMs: h.nowMs, random: randomFrom(h) });
+    const why = r.ended && (r.ended.by === 'here' ? `TLS failed: ${r.ended.reason}` : r.ended.alert === 'close_notify' ? 'the other node ended the session' : `TLS refused by the other node: ${r.ended.reason}`);
+    noteTls(h, s.peer, r.keyLog, r.opened ? 'opened' : r.ended?.alert === 'close_notify' ? undefined : why);
+    if (r.send.length) h.write(c, r.send);
+    if (r.opened) { s.stage = 'init'; if (s.outgoing) this.init(h, c); }
+    for (const d of r.data) if (stateOf(h).tcpcl[c]) this.plain(h, c, s, d);
+    if (why && stateOf(h).tcpcl[c]) this.drop(h, c, why);
+  }
+
+  /** Writes a message, protected when the session has TLS. */
+  private write(h: Host, c: number, data: Uint8Array): void {
+    const { tls } = stateOf(h).tcpcl[c];
+    // The other side can close TLS in the same bytes as its last message. Then no answer can go out.
+    if (tls?.stage !== 'closed') h.write(c, tls ? tlsWrite(tls, data) : data);
+  }
+
+  private init(h: Host, c: number): void {
+    this.write(h, c, encodeTcpcl({ kind: 'sess-init', keepaliveS: 0, segmentMru: MAX_BUNDLE, transferMru: MAX_BUNDLE, nodeId: `ipn:${this.node}.0`, extensions: [] }));
+  }
+
+  /** Data without its protection. */
+  private plain(h: Host, c: number, s: TcpclSession, data: Uint8Array): void {
     // A decoder cannot be saved, so each call makes one. After the contact header it gets a copy of that first.
     const decoder = new TcpclDecoder({ maxFieldBytes: MAX_BUNDLE }), greeted = s.stage !== 'contact';
     if (greeted) decoder.push(CONTACT);
     const bytes = join([s.rest, data]);
     const messages = decoder.push(bytes);
     s.rest = bytes.slice(bytes.length - decoder.pending);
+    if (messages[0]?.kind === 'contact' && messages[0].canTls && this.tls && bytes.length > CONTACT.length) {
+      // Both sides wait here. Somebody on the way can have added this, and it must not count as protected.
+      this.drop(h, c, 'data before TLS');
+      return;
+    }
     for (const m of messages) { if (!stateOf(h).tcpcl[c]) return; this.message(h, c, s, m); }
     if (!decoder.problem || !stateOf(h).tcpcl[c]) return;
     const { problem } = decoder;
     if (problem.reason === 'version' && !s.outgoing) {
       // Section 4.3: the side that accepted says its own version first. The side that opened only closes.
-      h.write(c, CONTACT);
-      h.write(c, encodeTcpcl({ kind: 'sess-term', reply: false, reason: TermReason.versionMismatch }));
+      this.write(h, c, this.contact);
+      this.write(h, c, encodeTcpcl({ kind: 'sess-term', reply: false, reason: TermReason.versionMismatch }));
     }
-    if (problem.reason === 'unknown-type') h.write(c, encodeTcpcl({ kind: 'reject', reason: RejectReason.typeUnknown, rejectedType: problem.type }));
+    if (problem.reason === 'unknown-type') this.write(h, c, encodeTcpcl({ kind: 'reject', reason: RejectReason.typeUnknown, rejectedType: problem.type }));
     this.drop(h, c, `bad TCPCL data: ${problem.reason}`);
   }
 
@@ -82,18 +119,18 @@ export class TcpclCarrier {
   }
 
   private add(h: Host, c: number, s: Pick<TcpclSession, 'outgoing' | 'next' | 'peer' | 'stage' | 'sending'>): void {
-    stateOf(h).tcpcl[c] = { ...s, rest: NOTHING, segmentMru: 0, transferMru: 0, nextTransfer: 0, receiving: null, refused: null, lastMs: h.nowMs };
+    stateOf(h).tcpcl[c] = { ...s, tls: null, rest: NOTHING, segmentMru: 0, transferMru: 0, nextTransfer: 0, receiving: null, refused: null, lastMs: h.nowMs };
     later(h, s.outgoing ? this.idleMs : 2 * this.idleMs, 'tcpcl', c);
   }
 
   private terminate(h: Host, c: number, s: TcpclSession, reason: number): void {
     s.stage = 'ending'; s.lastMs = h.nowMs;
-    h.write(c, encodeTcpcl({ kind: 'sess-term', reply: false, reason }));
+    this.write(h, c, encodeTcpcl({ kind: 'sess-term', reply: false, reason }));
   }
 
   /** Ends a session that cannot start. */
   private fail(h: Host, c: number, reason: string): void {
-    h.write(c, encodeTcpcl({ kind: 'sess-term', reply: false, reason: TermReason.contactFailure }));
+    this.write(h, c, encodeTcpcl({ kind: 'sess-term', reply: false, reason: TermReason.contactFailure }));
     this.drop(h, c, reason);
   }
 
@@ -101,6 +138,7 @@ export class TcpclCarrier {
   private drop(h: Host, c: number, reason: string): void {
     const s = stateOf(h).tcpcl[c];
     delete stateOf(h).tcpcl[c];
+    if (s.tls && s.tls.stage !== 'closed') h.write(c, tlsClose(s.tls));
     h.end(c);
     if (s.sending) this.up.failed(h, s.next!, s.sending.key, reason);
   }
@@ -114,7 +152,7 @@ export class TcpclCarrier {
     new DataView(total.buffer).setBigUint64(0, BigInt(t.bytes.length));
     for (let at = 0; at < t.bytes.length; at += size) {
       const start = at === 0, end = at + size >= t.bytes.length;
-      h.write(c, encodeTcpcl({
+      this.write(h, c, encodeTcpcl({
         kind: 'segment', flags: (start ? SegmentFlag.start : 0) | (end ? SegmentFlag.end : 0), transferId: t.id, data: t.bytes.slice(at, at + size),
         extensions: start && !end ? [{ critical: true, type: TRANSFER_LENGTH_EXTENSION, value: total }] : [],
       }));
@@ -122,16 +160,37 @@ export class TcpclCarrier {
   }
 
   private message(h: Host, c: number, s: TcpclSession, m: TcpclMessage): void {
-    const unexpected = (type: number): void => h.write(c, encodeTcpcl({ kind: 'reject', reason: RejectReason.unexpected, rejectedType: type }));
-    const init = (): void => h.write(c, encodeTcpcl({ kind: 'sess-init', keepaliveS: 0, segmentMru: MAX_BUNDLE, transferMru: MAX_BUNDLE, nodeId: `ipn:${this.node}.0`, extensions: [] }));
+    const unexpected = (type: number): void => this.write(h, c, encodeTcpcl({ kind: 'reject', reason: RejectReason.unexpected, rejectedType: type }));
     switch (m.kind) {
       case 'contact':
+        if (!s.outgoing) this.write(h, c, this.contact);
+        if (this.tls && !m.canTls && this.tls.required !== false) {
+          noteTls(h, s.peer, [], 'the other node does not offer TLS');
+          this.fail(h, c, 'the other node does not offer TLS');
+          return;
+        }
+        if (this.tls && m.canTls) {
+          // Section 4.4.3: the side that opened the connection is the client.
+          s.stage = 'tls';
+          if (!s.outgoing) { s.tls = tlsServer(); return; }
+          const { state, send } = tlsClient(this.options!, randomFrom(h));
+          s.tls = state;
+          h.write(c, send);
+          return;
+        }
         s.stage = 'init';
-        if (s.outgoing) init(); else h.write(c, CONTACT);
+        if (s.outgoing) this.init(h, c);
         return;
       case 'sess-init':
         if (s.stage !== 'init') { unexpected(7); return; }
-        if (!s.outgoing) init();
+        // Section 4.4.4.3: the certificate must have the node id that the other side says.
+        if (s.tls && !tlsPeer(s.tls)!.nodeIds.some((x) => nodeOf(x) !== undefined && nodeOf(x) === nodeOf(m.nodeId))) {
+          const reason = `the certificate is not for ${m.nodeId.slice(0, 100) || 'a node without a name'}`;
+          noteTls(h, s.peer, [], reason);
+          this.fail(h, c, reason);
+          return;
+        }
+        if (!s.outgoing) this.init(h, c);
         if (s.outgoing && nodeOf(m.nodeId) !== s.next) { this.fail(h, c, `another node answered: ${m.nodeId.slice(0, 100) || 'no name'}`); return; }
         // Section 4.8: no session extension is known here, so a critical one ends the session.
         if (m.extensions.some((x) => x.critical)) { this.fail(h, c, 'critical session extension'); return; }
@@ -157,7 +216,7 @@ export class TcpclCarrier {
         return;
       }
       case 'sess-term':
-        if (!m.reply) h.write(c, encodeTcpcl({ kind: 'sess-term', reply: true, reason: m.reason }));
+        if (!m.reply) this.write(h, c, encodeTcpcl({ kind: 'sess-term', reply: true, reason: m.reason }));
         this.drop(h, c, 'the other node ended the session');
         return;
       case 'keepalive': case 'reject':
@@ -168,7 +227,7 @@ export class TcpclCarrier {
     const id = String(m.transferId);
     const refuse = (reason: number): void => {
       s.receiving = null; s.refused = { id, reason };
-      h.write(c, encodeTcpcl({ kind: 'refuse', reason, transferId: m.transferId }));
+      this.write(h, c, encodeTcpcl({ kind: 'refuse', reason, transferId: m.transferId }));
     };
     if (s.stage !== 'ready' && s.stage !== 'ending') { unexpected(1); return; }
     // Section 5.2.4: later segments of a refused transfer are refused too.
@@ -192,6 +251,6 @@ export class TcpclCarrier {
     if (r.total !== null && (r.length > r.total || (end && r.length < r.total))) { refuse(RefuseReason.notAcceptable); return; }
     if (m.data.length) r.parts.push(m.data);
     if (end) { s.receiving = null; this.up.received(h, join(r.parts), 'tcpcl', s.peer); }
-    h.write(c, encodeTcpcl({ kind: 'ack', flags: m.flags, transferId: m.transferId, length: r.length }));
+    this.write(h, c, encodeTcpcl({ kind: 'ack', flags: m.flags, transferId: m.transferId, length: r.length }));
   }
 }
