@@ -96,6 +96,34 @@ describe('travel limits', () => {
     expect(r.pedestal.state.fault).toBeNull();
   });
 
+  it('goes back a turn when a track reaches the end of the cable wrap', () => {
+    const r = rig({ maxRateDegS: 5 }, { state: { azimuthDeg: 535, elevationDeg: 30, trackingMode: 'program-track', targetId: 1 } });
+    r.world.predicted = { azDeg: 178, elDeg: 30 };
+    expect(r.run(5).azimuthDeg).toBeCloseTo(538, 6);
+    r.world.predicted = { azDeg: 182, elDeg: 30 };
+    const out = r.run(1);
+    expect(out.azimuthDeg).toBeLessThan(538);
+    expect(out.isLocked).toBe(false);
+    const back = r.run(90);
+    expect(back.azimuthDeg).toBeCloseTo(182, 6);
+    expect(back.isLocked).toBe(true);
+    expect(r.pedestal.state.fault).toBeNull();
+  });
+
+  it('stops a track at the end of its travel, and clears the fault when the target comes back', () => {
+    const r = rig({ azRangeDeg: [-10, 90], elRangeDeg: [10, 80] }, { state: { elevationDeg: 30, trackingMode: 'program-track', targetId: 1 } });
+    r.world.predicted = { azDeg: 100, elDeg: 85 };
+    const out = r.run(60);
+    expect(out.azimuthDeg).toBeCloseTo(90, 6);
+    expect(out.elevationDeg).toBeCloseTo(80, 6);
+    expect(out.isLocked).toBe(false);
+    expect(r.pedestal.conditions()).toContainEqual({ code: 'pedestal.azimuth-limit', valueDeg: 100, minDeg: -10, maxDeg: 90 });
+    r.world.predicted = { azDeg: 60, elDeg: 5 };
+    expect(r.run(60).elevationDeg).toBeCloseTo(10, 6);
+    expect(r.pedestal.state.fault).toBeNull();
+    expect(r.pedestal.state.isLocked).toBe(false);
+  });
+
   it('clamps a staged elevation and faults a park position outside the range', () => {
     const r = rig({ elRangeDeg: [10, 80] });
     r.pedestal.stageElevation(200);

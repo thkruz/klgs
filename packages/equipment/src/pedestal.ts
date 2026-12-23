@@ -33,10 +33,13 @@ const DEFAULT_FRAME_MS = 1000 / 60;
 const HIGH_POLARIZATION_DEG = 45;
 
 export interface PedestalConfig {
-  /** Elevation travel [min, max], degrees. Checked on staged commands only. */
+  /** Elevation travel [min, max], degrees. Default 0 to 90. A track waits at the end of it. */
   elRangeDeg?: [number, number];
   azContinuous?: boolean;
-  /** Azimuth travel [min, max], degrees, when not continuous. Checked on staged commands only. */
+  /**
+   * Azimuth travel [min, max], degrees, when not continuous. Default -180 to 540. A track that reaches the end of it
+   * goes back a turn, or stops there and raises a fault when no turn is in range.
+   */
   azRangeDeg?: [number, number];
   /** Slew rate limit per axis, deg/s. */
   maxRateDegS?: number;
@@ -486,6 +489,8 @@ export class Pedestal {
     if (!this.canCommand) return;
     const s = this.state;
     s.stagedTrackingMode = null;
+    // A travel fault belongs to the command or the track before.
+    s.fault = null;
     this.memory.lockDueMs = null;
     this.stepTrack.stop();
     s.trackingMode = mode;
@@ -508,7 +513,8 @@ export class Pedestal {
     const isNew = targetId !== s.targetId;
     s.targetId = targetId;
     if (targetId !== null && prediction && isNew && s.trackingMode === 'program-track' && this.canCommand) {
-      this.markRepositioningIfAway(shortestPathAzimuth(s.azimuthDeg, prediction.azDeg), prediction.elDeg);
+      const { azDeg, elDeg } = this.withinTravel(prediction);
+      this.markRepositioningIfAway(azDeg, elDeg);
     }
     if (isNew) this.rearmStepTrack();
   }
@@ -522,8 +528,7 @@ export class Pedestal {
       this.rearmStepTrack();
       return;
     }
-    s.targetAzimuthDeg = shortestPathAzimuth(s.azimuthDeg, prediction.azDeg);
-    s.targetElevationDeg = prediction.elDeg;
+    this.commandTrack(prediction);
     this.markRepositioningIfAway(s.targetAzimuthDeg, s.targetElevationDeg);
     this.rearmStepTrack();
   }
@@ -539,8 +544,7 @@ export class Pedestal {
     s.isAutoTrackSwitchUp = isSwitchUp;
     s.isAutoTrackEnabled = isSwitchUp;
     if (isSwitchUp && acquired) {
-      s.targetAzimuthDeg = shortestPathAzimuth(s.azimuthDeg, acquired.azDeg);
-      s.targetElevationDeg = acquired.elDeg;
+      this.commandTrack(acquired);
       this.memory.lockDueMs = this.ctx.clock.runMs() + AUTO_TRACK_ACQUIRE_MS;
     } else {
       s.isAutoTrackEnabled = false;
@@ -602,7 +606,7 @@ export class Pedestal {
   stageElevation(deltaDeg: number): void {
     const s = this.state;
     if (!this.canCommand || s.trackingMode !== 'manual') return;
-    const [min, max] = this.config.elRangeDeg ?? DEFAULT_EL_RANGE_DEG;
+    const [min, max] = this.elRangeDeg;
     s.stagedElevationDeg = Math.max(min, Math.min(max, (s.stagedElevationDeg ?? s.targetElevationDeg) + deltaDeg));
   }
 
@@ -620,7 +624,7 @@ export class Pedestal {
     s.fault = null;
 
     if (s.stagedAzimuthDeg !== null) {
-      const [min, max] = this.config.azRangeDeg ?? DEFAULT_AZ_RANGE_DEG;
+      const [min, max] = this.azRangeDeg;
       const value = s.stagedAzimuthDeg;
       if (!this.config.azContinuous && (value < min || value > max)) {
         s.fault = { code: 'pedestal.azimuth-limit', valueDeg: value, minDeg: min, maxDeg: max };
@@ -633,7 +637,7 @@ export class Pedestal {
       s.isAutoTrackEnabled = false;
     }
     if (s.stagedElevationDeg !== null) {
-      const [min, max] = this.config.elRangeDeg ?? DEFAULT_EL_RANGE_DEG;
+      const [min, max] = this.elRangeDeg;
       const value = s.stagedElevationDeg;
       if (value < min || value > max) {
         s.fault = { code: 'pedestal.elevation-limit', valueDeg: value, minDeg: min, maxDeg: max };
@@ -735,11 +739,48 @@ export class Pedestal {
     return { az: this.stepTrack.state.azOffsetDeg, el: this.stepTrack.state.elOffsetDeg };
   }
 
+  private get azRangeDeg(): [number, number] {
+    return this.config.azContinuous ? [-Infinity, Infinity] : (this.config.azRangeDeg ?? DEFAULT_AZ_RANGE_DEG);
+  }
+
+  private get elRangeDeg(): [number, number] {
+    return this.config.elRangeDeg ?? DEFAULT_EL_RANGE_DEG;
+  }
+
+  /**
+   * The nearest position inside the travel that points at a direction. Past the end of the azimuth travel it is a turn
+   * back. Without a turn in range it is the end of the travel, with a fault. A target below or above the elevation
+   * travel is normal for a track, which waits for it at the end: no fault.
+   */
+  private withinTravel(to: Direction): Direction & { fault: TravelFault | null } {
+    const [min, max] = this.azRangeDeg;
+    const [minEl, maxEl] = this.elRangeDeg;
+    const elDeg = Math.max(minEl, Math.min(maxEl, to.elDeg));
+    const near = shortestPathAzimuth(this.state.azimuthDeg, to.azDeg);
+    let azDeg = near;
+    if (near > max) azDeg = near - 360 * Math.ceil((near - max) / 360);
+    else if (near < min) azDeg = near + 360 * Math.ceil((min - near) / 360);
+    if (azDeg >= min && azDeg <= max) return { azDeg, elDeg, fault: null };
+    return {
+      azDeg: Math.max(min, Math.min(max, near)),
+      elDeg,
+      fault: { code: 'pedestal.azimuth-limit', valueDeg: near, minDeg: min, maxDeg: max },
+    };
+  }
+
+  /** Commands the servo to a tracked direction, as far as the travel goes. */
+  private commandTrack(to: Direction): void {
+    const s = this.state;
+    const { azDeg, elDeg, fault } = this.withinTravel(to);
+    s.targetAzimuthDeg = azDeg;
+    s.targetElevationDeg = elDeg;
+    s.fault = fault;
+  }
+
   private followPrediction(prediction: PredictedDirection): void {
     const s = this.state;
     const offsets = this.targetOffsets();
-    s.targetAzimuthDeg = shortestPathAzimuth(s.azimuthDeg, prediction.azDeg + offsets.az);
-    s.targetElevationDeg = Math.max(0, Math.min(90, prediction.elDeg + offsets.el));
+    this.commandTrack({ azDeg: prediction.azDeg + offsets.az, elDeg: prediction.elDeg + offsets.el });
     const skew = prediction.polarizationSkewDeg;
     if ((this.config.polType ?? 'linear') === 'linear' && skew !== undefined && Number.isFinite(skew)) {
       s.targetPolarizationDeg = clampPolarization(skew);
