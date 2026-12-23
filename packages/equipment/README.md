@@ -52,6 +52,7 @@ the clock's step count.
 
 - The gain comes from an `AntennaPattern`. The default is `dishPattern(config)`. `wirePattern` describes a Yagi, helix or patch by its gain, beamwidth and front-to-back ratio, and a host can write its own for a scanned array. A pattern that is a mask (flat sidelobe floor) must also give `groundNoiseGainDbi`.
 - `measureBeacon` is the tracking receiver: it measures the strongest carrier in its search band against the noise and the other carriers in its tracking bandwidth.
+- `LinkEncryptor` encrypts the uplink and decrypts the downlink with one traffic key. It models the life of the key, a far end on another key, zeroize and the authentication tag, not the cipher.
 - A receive carrier comes in with the power an isotropic antenna at the site would receive, so EIRP less path, gas and rain loss, and with the angle from boresight to its source. It leaves at the LNA input.
 - A transmit carrier comes in at the feed and leaves as EIRP on boresight. The host takes `pointingLossDb` off for each direction.
 - Path loss, gas and rain belong to the host. It passes gas and rain attenuation to the noise, G/T and C/N cost methods.
