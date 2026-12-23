@@ -12,7 +12,8 @@ import { IfFilter, type IfFilterCondition, type IfFilterMemory, type IfFilterSta
 import { Lnb, type LnbCondition, type LnbMemory, type LnbState } from './lnb';
 import { NotchFilter, type NotchFilterCondition, type NotchFilterMemory, type NotchFilterState } from './notch-filter';
 import { Omt, type OmtInput, type OmtMemory, type OmtState } from './omt';
-import { preAgcNoiseMw, type SignalPathState } from './signal-path';
+import type { ReceiveLine } from './receive-modem';
+import { noiseAtTapDbm, preAgcNoiseMw, type SignalPathState, totalRxGainDb } from './signal-path';
 import { TapPoint } from './tap-points';
 import type { dBm, IfCarrier, RfCarrier } from './units';
 
@@ -278,6 +279,20 @@ export class RfFrontEnd {
       [TapPoint.RX_RF_POST_OMT]: this.omt.outputs.rx,
       [TapPoint.RX_RF_POST_LNA]: this.lnb.lnaOutputs,
       [TapPoint.RX_IF]: this.agc.outputs,
+    };
+  }
+
+  /** What a receive modem on the IF output gets, as of the last step. */
+  receiveLine(): ReceiveLine {
+    const path = this.pathState();
+    const gainDb = totalRxGainDb(path);
+    const { centerFrequency, bandwidth, order } = this.filter.state;
+    return {
+      carriers: this.agc.outputs,
+      noiseDbm: (bandwidthHz) => noiseAtTapDbm(path, TapPoint.RX_IF, bandwidthHz) + gainDb,
+      driveTargetDbm: this.agc.state.targetLevel,
+      filter: { centerHz: centerFrequency === undefined ? undefined : centerFrequency * 1e6, bandwidthHz: bandwidth * 1e6, order },
+      notches: this.notchFilter.state.isPowered ? this.notchFilter.state.notches.filter((n) => n.enabled) : [],
     };
   }
 
