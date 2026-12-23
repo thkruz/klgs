@@ -60,3 +60,45 @@ export interface ReceiveChainView {
   /** Condition codes of the receive devices, such as `lnb.powered-off`. */
   conditions: string[];
 }
+
+/** One pass as the station's ephemeris and mask give it. */
+export interface PredictedPass {
+  aosMs: number;
+  losMs: number;
+  maxElevationDeg: number;
+}
+
+/** What the station's own receiver and dish encoders read. Null values: no signal was received. */
+export interface MeasuredPass {
+  /** First and last moment with a signal. `losMs` is null while the contact is open. */
+  aosMs: number | null;
+  losMs: number | null;
+  /** Highest elevation of the dish while it received the signal. */
+  maxElevationDeg: number | null;
+  peakCarrierDbm: number | null;
+  /** Margin over the Eb/N0 the downlink needs. */
+  peakMarginDb: number | null;
+  /** Lowest margin while there was a signal. */
+  minMarginDb: number | null;
+}
+
+/** One contact, from the predicted AOS or an earlier signal to the predicted LOS or a later signal. Times are UTC. */
+export interface ContactRecord {
+  id: number;
+  open: boolean;
+  /** The station did not run during a part of the contact, so the measured values and the counts miss that part. */
+  interrupted: boolean;
+  /** Null for a signal that no pass predicts. */
+  predicted: PredictedPass | null;
+  measured: MeasuredPass;
+  /** Time with a margin of 0 dB or more, with a signal below that, and without a signal, s. */
+  lockedS: number;
+  weakS: number;
+  noSignalS: number;
+  /** `lost`: missing in the sequence counts between two received frames of this contact. */
+  downlinkFrames: { received: number; lost: number };
+  /** The station cannot know which of its frames arrived. */
+  uplinkFrames: { sent: number };
+  /** `acknowledged`: the spacecraft answered, also with a rejection. A command sent again counts once. */
+  commands: { sent: number; acknowledged: number };
+}

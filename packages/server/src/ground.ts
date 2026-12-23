@@ -42,6 +42,7 @@ import { missingRanges } from './imageRanges';
 import { PlaybackAck } from './playbackAck';
 import { RadioLink } from './radioLink';
 import type { RadioSaved } from './radioLink';
+import { ContactRecorder } from '@klgs/station';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
@@ -112,6 +113,7 @@ interface TargetState {
   radio: RadioLink | null;
   /** The station of an earlier run, until the craft connects. */
   radioSaved?: RadioSaved;
+  contacts: ContactRecorder;
   gaps: { startMs: number; endMs: number | null }[];
   assemblies: Map<number, Assembly>;
   imageList: Map<number, ImageListEntry>;
@@ -128,7 +130,7 @@ const STATION_SAVE_MS = 60_000;
 const newTarget = (id: TargetId, tm: TargetState['tm']): TargetState => ({
   id, tm, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, positions: [], gaps: [],
   assemblies: new Map(), imageList: new Map(), scheduleSent: null, clockAnchor: null,
-  overrides: new Map(), faults: new Set(), radio: null, autoListKey: null, autoListAtMs: 0,
+  overrides: new Map(), faults: new Set(), radio: null, contacts: new ContactRecorder(), autoListKey: null, autoListAtMs: 0,
 });
 
 /** Where the ground reads the number behind one Systems row. */
@@ -279,7 +281,7 @@ export class Ground implements ReplayHost {
       this.t[id].clockAnchor = { realMs: rec.sentAtMs, missionS: 0 };
     }
     for (const id of ['sim', 'phone'] as const) { const h = r.hold?.[id]; if (h) this.t[id].hold = { armedS: h.armedS ?? null, untilMs: h.untilMs ?? null, procedure: !!h.procedure }; }
-    for (const id of ['sim', 'phone'] as const) this.t[id].radioSaved = r.stations?.[id];
+    for (const id of ['sim', 'phone'] as const) { this.t[id].radioSaved = r.stations?.[id]; this.t[id].contacts = new ContactRecorder(r.contacts?.[id]); }
     if (r.security) this.securityLog = new SecurityLog(() => this.now(), r.security);
     if (r.commands) {
       for (const id of TARGETS) { const saved = r.commands.targets[id]; if (saved) this.commanding[id] = this.commandingFor(id, saved); }
@@ -305,6 +307,7 @@ export class Ground implements ReplayHost {
     for (const id of ['sim', 'phone'] as const) { const h = this.t[id].hold; if (h.armedS !== null || h.untilMs !== null) hold[id] = h; }
     const stations: RunFile['stations'] = {};
     for (const id of ['sim', 'phone'] as const) { const saved = this.t[id].radio?.snapshot() ?? this.t[id].radioSaved; if (saved) stations[id] = saved; }
+    const contacts = { sim: this.t.sim.contacts.snapshot(), phone: this.t.phone.contacts.snapshot() };
     this.savedAtMs = this.now();
     try {
       writeRunFile(this.sessionsDir, {
@@ -312,7 +315,7 @@ export class Ground implements ReplayHost {
         scheduleFile: process.env.KLSAT_SCHEDULE_FILE ?? prev?.scheduleFile ?? null, linkMode: this.linkModeConfigured,
         schedule: this.schedule, scheduleMeta: this.scheduleMeta, sent, hold,
         commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
-        security: this.securityLog.snapshot(), stations,
+        security: this.securityLog.snapshot(), stations, contacts,
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
   }
@@ -455,7 +458,7 @@ export class Ground implements ReplayHost {
   }
   /** Goes on with the station of the earlier run, if there is one. */
   private newRadio(s: TargetState, craft: CraftRadio): RadioLink {
-    const make = (saved?: RadioSaved) => new RadioLink(craft, `${this.missionId} ${s.id}`, () => this.scheduleMeta, () => this.now(), saved);
+    const make = (saved?: RadioSaved) => new RadioLink(craft, `${this.missionId} ${s.id}`, () => this.scheduleMeta, () => this.now(), saved, s.contacts);
     const saved = s.radioSaved; s.radioSaved = undefined;
     try { return make(saved); }
     catch (e) { this.event('station_not_restored', s.id, { reason: (e as Error).message }); return make(); }
@@ -585,7 +588,9 @@ export class Ground implements ReplayHost {
       else for (const fn of this.appendListeners) { try { fn(id, added); } catch { /* a bad subscriber must not stop telemetry */ } }
     }
     const bootCount = s.tm.last('housekeeping')?.bootCount;
+    const lostBefore = s.tm.packetsLost;
     s.tm.receive(p, now, added);
+    if (s.radio && !this.offLink(s, p)) s.contacts.frameReceived(apid, s.tm.packetsLost - lostBefore);
     switch (p.kind) {
       case 'housekeeping': if (!p.playback) this.onHousekeeping(s, p, bootCount, now); break;
       case 'gps': if (!p.playback) notePosition(s, p); break;
@@ -679,6 +684,7 @@ export class Ground implements ReplayHost {
   }
 
   private onVerification(s: TargetState, v: Verification) {
+    s.contacts.commandAnswered(v.commandId);
     if (s.id !== 'replay' && !this.commanding[s.id].find(v.commandId)) this.security({ kind: 'unknown_command', level: 'caution', target: s.id, source: 'spacecraft link', text: `The spacecraft answered command ${v.commandId}, which is not in the log of this ground` });
     const rec = this.commanding[s.id].verify(verificationReport(v));
     if (rec.opcode === OPCODE.SET_FAULT && rec.stage === 'completed' && !rec.duplicate) { if (rec.args.active) s.faults.add(rec.args.fault); else s.faults.delete(rec.args.fault); }
@@ -713,6 +719,7 @@ export class Ground implements ReplayHost {
       prepare: (cmd, rec) => { if (cmd.opcode === OPCODE.GET_IMAGE) this.askForMissing(this.t[id], cmd, rec); },
       send: (bytes, cmd) => {
         const s = this.t[id];
+        if (!INSTRUCTOR_OPS.has(cmd.opcode)) s.contacts.commandSent(cmd.commandId);
         if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link!.send(bytes);
         this.ifaces.tx(id, bytes.length, true);
         this.logPacket('tx', id, bytes, summarize(cmd));
@@ -1246,7 +1253,7 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
-      sensorSources: sensorSources(s.tm.last('sensors')?.fieldSources), autonomy: autonomyOf(craftStatus?.control, craftStatus?.pointing), thermal: thermalOf(craftStatus?.thermal), radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null,
+      sensorSources: sensorSources(s.tm.last('sensors')?.fieldSources), autonomy: autonomyOf(craftStatus?.control, craftStatus?.pointing), thermal: thermalOf(craftStatus?.thermal), radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio || s.radioSaved ? { contacts: s.contacts.records() } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),

@@ -39,6 +39,8 @@ export interface RunFile {
   security?: import('@klgs/mission/security').SecuritySnapshot;
   /** the ground station of each modeled radio link; absent in older run files */
   stations?: Partial<Record<SentTarget, import('./radioLink').RadioSaved>>;
+  /** the contacts of each modeled radio link; absent in older run files */
+  contacts?: Partial<Record<SentTarget, import('@klgs/station').ContactRecorderSnapshot>>;
   /** set when the run was rebuilt from an events.jsonl instead of a run file */
   adoptedFrom?: string;
 }

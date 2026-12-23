@@ -1,5 +1,5 @@
 /** Types shared between the server and the console (browser). JSON only. */
-import type { ReceiveChainView, StationView } from '@klgs/station/types';
+import type { ContactRecord, ReceiveChainView, StationView } from '@klgs/station/types';
 import type { ProcedureView, RunAction } from './procedures/types';
 export type TargetId = 'sim' | 'phone' | 'bench' | 'hackrf' | 'replay';
 export type Role = 'operator' | 'instructor';
@@ -301,6 +301,8 @@ export interface View {
   radio: RadioView | null;
   /** Null while the craft declares no radio. */
   receiveChain: ReceiveChainView | null;
+  /** The last 50 contacts, newest first. Absent while no radio is modeled. */
+  contacts?: ContactRecord[];
   /** Null while the craft sends no thermal block (KLSAT-1 never does). */
   thermal: CraftThermal | null;
   /** Null while the craft sends no control block (KLSAT-1 never does). */

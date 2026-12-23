@@ -4,10 +4,10 @@ import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
 import { DEFAULT_GROUND_RADIO, advance, directionBudget, frameChance, geometry, linkState, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
-import { GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
+import { ContactRecorder, GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
 import type { GroundStationOutput, GroundStationSnapshot } from '@klgs/station';
 import type { LinkTruthView, RadioView } from '@klgs/mission/api';
-import type { ReceiveChainView } from '@klgs/station/types';
+import type { PredictedPass, ReceiveChainView } from '@klgs/station/types';
 import { wattsToDbw } from 'rftk';
 
 /** The link changes slowly, so one budget serves a burst of frames. */
@@ -17,6 +17,12 @@ const UPLINK_ACQUIRE_HZ = 100e3;
 
 /** What a restarted server needs to go on with the same station. */
 export interface RadioSaved { station: GroundStationSnapshot; random: ReturnType<RandomStreams['snapshot']> }
+
+/** The passes of the schedule, in UTC. */
+const predictedPasses = ({ startIso, passes }: ScheduleMeta): PredictedPass[] => {
+  const startMs = Date.parse(startIso);
+  return passes.map((p) => ({ aosMs: startMs + p.aosS * 1000, losMs: startMs + p.losS * 1000, maxElevationDeg: p.maxElDeg }));
+};
 
 interface Now { craft: CraftState; geometry: LinkGeometry; link: LinkState; station: GroundStationOutput; up: Direction | null }
 
@@ -31,15 +37,17 @@ export class RadioLink {
   private model: { key: string; orbit: OrbitModel } | null = null;
   private random: () => number;
   private readonly stationRandom: RandomStreams;
+  private readonly runMs: () => number;
   /** UTC of the craft, which the dish follows. */
   private missionMs: number;
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
   /** `saved` puts the station back as it was. Time without a server does not count as running time of the equipment. */
-  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved) {
+  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved, private contacts = new ContactRecorder()) {
     this.random = seededRandom(seed); this.stationRandom = randomStreams(fnv1a(seed));
     this.missionMs = now(); const startMs = now() - (saved?.station.runMs ?? 0);
-    this.station = new GroundStation({ clock: { runMs: () => this.now() - startMs, nowMs: () => this.missionMs }, random: this.stationRandom }, S_BAND_LEO_STATION, saved?.station);
+    this.runMs = () => this.now() - startMs;
+    this.station = new GroundStation({ clock: { runMs: this.runMs, nowMs: () => this.missionMs }, random: this.stationRandom }, S_BAND_LEO_STATION, saved?.station);
     // After the devices: some draw a number when they are made.
     if (saved) this.stationRandom.restore(saved.random);
   }
@@ -91,6 +99,10 @@ export class RadioLink {
     });
     const isHeard = station.uplink !== null && Math.abs(station.uplink.frequencyHz - uplink.frequencyHz) <= UPLINK_ACQUIRE_HZ;
     const up = isHeard ? directionBudget(station.uplink!.isotropicPowerDbm - 30 + craftGainDb, uplink.systemTemperatureK, uplink) : null;
+    const { downlink: reading } = station;
+    this.contacts.update({
+      nowMs: craft.utcMs, runMs: this.runMs(), signal: station.hasSignal ? reading : null, dishElevationDeg: station.dish.elDeg, passes: predictedPasses(meta),
+    });
     return { craft, geometry: g, link, station, up };
   }
 
@@ -106,6 +118,7 @@ export class RadioLink {
   passes(direction: 'down' | 'up'): boolean {
     const now = this.current();
     if (!now) return true;
+    if (direction === 'up') this.contacts.frameSent();
     const arrived = this.random() < frameChance(direction === 'down' ? now.station.downlink : now.up);
     this.counts[direction][arrived ? 'arrived' : 'lost']++;
     return arrived;

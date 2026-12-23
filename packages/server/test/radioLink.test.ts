@@ -196,3 +196,47 @@ describe('the station of a restarted server', () => {
     expect(second.snap().view!.radio!.state).toBe('locked');
   });
 });
+
+describe('the contact record in a ground session', () => {
+  /** Flies from below the horizon, 200 s before the AOS at the elevation mask, one housekeeping frame a second. */
+  const fly = (r: ReturnType<typeof make>, toMs: number, frame: (utcMs: number) => boolean = () => true) => {
+    for (; r.now() < toMs; r.step(1000)) { r.state(r.now()); if (frame(r.now())) r.hk(); r.g.radioTick(); }
+  };
+  it('counts what the ground received, missed, sent and got an answer to', () => {
+    const r = make(); const { aos, mid, los } = r.pass(); r.step(aos - 200_000 - r.now());
+    fly(r, mid);
+    expect(r.snap('operator').view!.contacts).toHaveLength(1);
+    const [open] = r.snap('operator').view!.contacts!;
+    expect(open).toMatchObject({ open: true, interrupted: false, commands: { acknowledged: 0 } });
+    // Five frames that the spacecraft numbered and nobody received.
+    for (let i = 0; i < 5; i++) r.seq.next(1);
+    const ping = r.g.command('operator', { type: 'command', name: 'PING' } as never)!;
+    r.g.flightBinary('sim', encode({ kind: 'verification', seq: r.seq.next(9), utcMs: r.now(), playback: false, commandId: ping.commandId, stage: 2, reason: 0, payload: { type: 'none' } } as never));
+    fly(r, los + 200_000);
+    const { contacts } = r.snap('operator').view!; const [c] = contacts!;
+    expect(contacts).toHaveLength(1);
+    expect(c).toMatchObject({ id: open.id, open: false, interrupted: false, commands: { sent: open.commands.sent + 1, acknowledged: 1 } });
+    // The frames lost below the horizon are for the instructor only.
+    expect(c.downlinkFrames.lost).toBe(5);
+    expect(r.snap().instructor!.link!.counts.down.lost).toBeGreaterThan(200);
+    expect(c.downlinkFrames.received).toBeGreaterThan(300);
+    // The signal is there from the horizon. The prediction starts at the elevation mask.
+    const earlyMs = c.predicted!.aosMs - c.measured.aosMs!;
+    expect(earlyMs).toBeGreaterThan(0); expect(earlyMs).toBeLessThan(120_000);
+    expect(c.lockedS + c.weakS + c.noSignalS).toBeCloseTo((Math.max(c.measured.losMs!, c.predicted!.losMs) - Math.min(c.measured.aosMs!, c.predicted!.aosMs)) / 1000, -1);
+  });
+  it('keeps the record over a restart and marks the contact as interrupted', () => {
+    const r = make(); const { aos, mid } = r.pass(); r.step(aos - 200_000 - r.now());
+    r.g.handleMessage('instructor', { type: 'schedule_send' } as never);
+    fly(r, mid);
+    const [before] = r.snap().view!.contacts!; r.g.close();
+    const second = make(true, { dir: r.dir, utcMs: r.now() + 20_000 });
+    expect(second.snap().view!.contacts).toEqual([before]);
+    second.state(second.now()); second.g.radioTick();
+    const [after] = second.snap().view!.contacts!;
+    expect(after).toMatchObject({ id: before.id, open: true, interrupted: true, lockedS: before.lockedS });
+  });
+  it('is absent without a modeled radio', () => {
+    expect(make(false).snap().view!.contacts).toBeUndefined();
+  });
+});
