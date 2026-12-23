@@ -1,10 +1,10 @@
 import { klsatRoot } from './paths';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
 import {
-  CodecError, OPCODE, OPCODE_NAMES, crc32, decode, fromHex, toHex,
+  CodecError, APID, OPCODE, OPCODE_NAMES, crc32, decode, fromHex, decodeFilePdu, encodeFilePdu, isFilePdu, toHex,
 } from '@klgs/mission-klsat/codec';
 import type { Command, Gps, Housekeeping, ImageChunk, ImageListEntry, Packet, Verification } from '@klgs/mission-klsat/codec';
 import { DEFAULT_POWER, buildDemoSchedule, buildEnduranceSchedule, timerFixtureSchedule, DEFAULT_STATION } from '@klgs/passes';
@@ -14,7 +14,7 @@ import type {
   DeviceView, GpsView, Snapshot, TargetId, View, ConsolePosition, PositionId, GoStatus,
   CraftIdentity,
 } from '@klgs/mission/api';
-import { GoBoard, POSITIONS, mayHoldCommands, mayOperateStation, onlyObserves } from '@klgs/mission/positions';
+import { GoBoard, POSITIONS, authorityRefusal, mayHoldCommands, mayOperateStation, onlyObserves } from '@klgs/mission/positions';
 import { STATION_FAULTS, STATION_SWITCHES } from '@klgs/station/types';
 import { CommandIds, Commanding, operatorAudit } from '@klgs/mission/commanding';
 import { SecurityLog, attemptReport, offPlanReport, queueReport, seesSecurity } from '@klgs/mission/security';
@@ -48,6 +48,8 @@ import type { CraftRadio } from '@klgs/space-link';
 import { missionTimeMs, orbitDirections } from './directions';
 import type { PositionSample } from './directions';
 import { missingRanges } from './imageRanges';
+import { PictureFiles } from './pictureFiles';
+import type { ArrivedPicture, FileTarget } from './pictureFiles';
 import { PlaybackAck } from './playbackAck';
 import { NO_RESPONSE_MS } from '@klgs/mission/systems/timeline';
 import type { LinkProcedureArgs, SpaceLinkView } from '@klgs/mission/api';
@@ -89,6 +91,20 @@ const INSTRUCTOR_NAMES: ReadonlySet<string> = new Set([...INSTRUCTOR_OPS].map((o
 /** What a plan has of a command. `chunks` says how much of a picture was still missing, and nobody planned that. */
 const plannedPart = ({ name, args: { chunks: _, ...args } }: CommandRecord) => ({ name, args });
 const hex32 = (v: number) => v.toString(16).padStart(8, '0');
+/** A file that is complete under its name once this returns. */
+function writeDurably(path: string, data: Uint8Array) {
+  const tmp = `${path}.tmp`;
+  try {
+    writeFileSync(tmp, data);
+    const fd = openSync(tmp, 'r+');
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(tmp, path);
+  } catch (e) {
+    // Half a picture must not stay beside the pictures: the evidence export copies the folder.
+    try { rmSync(tmp, { force: true }); } catch { /* the first error says more */ }
+    throw e;
+  }
+}
 const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
 /** The messages that act on the modeled ground station. */
 type StationMessage = Extract<ClientMessage, { type: 'station_switch' | 'station_dish' | 'station_fault' | 'station_rain' }>;
@@ -280,6 +296,9 @@ export class Ground implements ReplayHost {
   private linkModeConfigured: LinkMode = 'MISSION';
   private lastExport: string | null = null;
   private notices: string[] = [];
+  /** Pictures that come as files (pictureFiles.ts). */
+  private files!: PictureFiles;
+  private fileSeq = 0;
   /** Time series of every numeric channel of this session, built from received packets (see history.ts). */
   readonly history = new HistoryStore();
   /** What the station measured in each pass, also in tracking.jsonl of the session. */
@@ -337,6 +356,15 @@ export class Ground implements ReplayHost {
       const s = this.initialSchedule();
       this.schedule = s.schedule; this.scheduleMeta = s.meta; this.scheduleSource = s.source;
     }
+    this.files = new PictureFiles({
+      dir: this.missionDir, now: () => this.now(), clock: () => this.clock(),
+      event: (kind, target, detail) => this.event(kind, target, detail),
+      contact: (id) => this.fileContact(this.t[id]),
+      canSend: (id) => { const { space } = this.t[id]; return !!space && !space.link.busy && !this.releases.has(id) && space.link.refusal() === null; },
+      send: (id, pdu) => this.sendFilePdu(id, pdu),
+      store: (id, picture) => this.storeFilePicture(this.t[id], picture),
+      request: (id, imageId) => this.requestAgain(id, imageId),
+    });
     this.writeMissionConfig();
     if (opts.network) this.network = new CommandNetwork({
       ...opts.networkExtras,
@@ -404,7 +432,7 @@ export class Ground implements ReplayHost {
     return n;
   }
   /** The server stops: keep what arrived since the last save, such as verifications. */
-  close() { this.saveRun(); this.saveLinks(); this.linkStore.close(); }
+  close() { this.files.close(); this.saveRun(); this.saveLinks(); this.linkStore.close(); }
   private saveRun() {
     const sent: RunFile['sent'] = {};
     for (const id of ['sim', 'phone'] as const) { const x = this.t[id].scheduleSent; if (x) sent[id] = { ...x }; }
@@ -852,7 +880,9 @@ export class Ground implements ReplayHost {
       // A craft without its old state takes old frames for new ones, so both sides get new numbers before the first command.
       // The same without the numbers of the ground. A phone does not take new keys, so it goes on with the first ones.
       if (framed && s.space!.security.connected() && id === 'sim') this.resetLink(id, undefined, true);
-      socket?.send(JSON.stringify({ type: 'paired', missionId: this.missionId, playbackAck: true, ...(framed ? { link: 1 } : {}) }));
+      socket?.send(JSON.stringify({ type: 'paired', missionId: this.missionId, playbackAck: true, ...(framed ? { link: 1 } : {}), ...(this.filesOn(s) ? { files: 1 } : {}) }));
+      if (this.filesOn(s)) this.files.of(id as FileTarget).craft(m.capabilities.files.entity);
+      else if (id === 'sim' || id === 'phone') this.files.of(id).noFiles();
       if (framed && socket) s.space!.link.connected((bytes) => socket.send(bytes));
       if (this.selected === null && id !== 'replay') this.selected = id;
       if (this.autoSend) this.sendSchedule(id);
@@ -936,11 +966,12 @@ export class Ground implements ReplayHost {
   queueTick() { this.queues.sim.tick(); this.queues.phone.tick(); }
   /** The simulated network between mission control and the uplink. Null when commands go straight to the uplink. */
   readonly network: CommandNetwork | null = null;
-  private commandsUnderway(id: SentTarget, link: FlightLink): boolean { return !!this.network?.busy(id, link) || !!this.t[id].space?.link.busy; }
+  private commandsUnderway(id: SentTarget, link: FlightLink): boolean { return !!this.network?.busy(id, link) || !!this.t[id].space?.link.commanding; }
   /** Called by the server's broadcast timer: commands that came through the network go up. */
   networkTick() {
     this.network?.tick(this.now());
     this.linkTick();
+    this.files.tick();
     for (const id of ['sim', 'phone'] as const) {
       const waits = this.releases.get(id);
       if (!waits || (this.t[id].link === waits.link && this.commandsUnderway(id, waits.link))) continue;
@@ -984,8 +1015,77 @@ export class Ground implements ReplayHost {
       this.repairLink(id as SentTarget);
     } else this.acceptPacket(id, bytes, false);
   }
+  // ---------- pictures by CFDP (pictureFiles.ts) ----------
+  /** The craft of this connection sends pictures as files: only with frames, and as the craft whose frames they are. */
+  private filesOn(s: TargetState): boolean {
+    const offer = s.hello?.capabilities?.files;
+    return s.framed && offer?.version === 1 && offer.entity === s.hello.capabilities.link.scid;
+  }
+  /** Contact as the station sees it. */
+  private fileContact(s: TargetState): boolean {
+    // 'cable' is the radio that is not modeled: the ENGINEERING link, or a schedule whose contacts are not real passes.
+    if (!s.link || !this.filesOn(s) || (s.radio && !['locked', 'cable'].includes(s.radio.view().state))) return false;
+    const contact = s.tm.contact();
+    // The craft's own rule (PROTOCOL.md): in ENGINEERING link mode packets flow out of contact too, and its contact flag still follows the schedule.
+    return contact.fresh && (contact.yes || s.tm.linkMode() === 'ENGINEERING');
+  }
+  private acceptFilePdu(id: TargetId, bytes: Uint8Array, fromFrame: boolean) {
+    // A recording has no transactions.
+    if (id === 'replay') return;
+    const s = this.t[id];
+    let problem: string | null = 'file packets are only taken from the frames of a craft that offers files';
+    if (fromFrame && this.filesOn(s)) {
+      try {
+        const p = decodeFilePdu(bytes);
+        problem = p.type === 0 ? this.files.of(id as FileTarget).receive(s.hello.capabilities.files.entity, p.pdu) : 'the packet is of the uplink type';
+      } catch (e) { problem = (e as Error).message; }
+    }
+    this.ifaces.packet(id, APID.FILE_PDU, bytes.length);
+    this.logPacket('rx', id, bytes, problem ? 'FILE PDU not taken' : 'FILE PDU');
+    if (problem) this.event('invalid_packet', id, { code: 'file-pdu', reason: problem });
+  }
+  private sendFilePdu(id: FileTarget, pdu: Uint8Array) {
+    const space = this.t[id].space!;
+    const data = encodeFilePdu(pdu, this.fileSeq++, 1);
+    // No deadline: a PDU that ran out of time would end the service under the commands. The CFDP timers repeat what gets lost.
+    const refused = space.link.sendSequenced({ data, mapId: MAP.commands, commandId: null, deadlineMs: Number.POSITIVE_INFINITY, outcome: () => undefined, always: false, file: true });
+    if (refused) return;
+    this.ifaces.tx(id, data.length, true);
+    this.logPacket('tx', id, data, 'FILE PDU');
+  }
+  private requestAgain(id: FileTarget, imageId: number): 'sent' | 'wait' | 'drop' {
+    const commanding = this.commanding[id];
+    if (commanding.refusal(OPCODE.GET_IMAGE, 'operator') !== null || commanding.holdRefusal(OPCODE.GET_IMAGE, { imageId }) !== null || this.linkRefusal(id, OPCODE.GET_IMAGE, { imageId }) !== null) return 'wait';
+    const rec = this.command('operator', { type: 'command', name: 'GET_IMAGE', imageId }, { auto: true, target: id });
+    return rec && rec.stage !== 'refused' ? 'sent' : 'drop';
+  }
+  /** A picture that came as a file takes the same way as one of chunks. */
+  private storeFilePicture(s: TargetState, p: ArrivedPicture): { computed: number; problem: string | null } {
+    // The mission time the craft sent counts only where this ground would tell one itself.
+    const missionMsOfCapture = p.capturedMissionMs !== null && p.capturedMissionMs > 0 && p.capturedUtcMs !== null && captureMissionMs(s, p.capturedUtcMs) !== null ? p.capturedMissionMs : undefined;
+    const r = this.keepPicture(s, p.imageId, p.data, p.data.length, p.crc32, p.capturedUtcMs ?? undefined, missionMsOfCapture);
+    this.event(r.problem ? 'image_bad' : 'image_ok', s.id, { imageId: p.imageId, detail: r.problem ?? 'length and CRC-32 verified', crc32: hex32(p.crc32) });
+    return r;
+  }
+  private handleFileAction(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'file_action' }>, target?: TargetId): string | null {
+    const refused = authorityRefusal(role, position, 'GET_IMAGE');
+    if (refused) {
+      this.security({ kind: 'authority_refused', level: 'caution', target: null, source: `${role} at ${position}`, text: 'Tried to act on a file transfer without the authority' });
+      return position === 'WALL' ? 'the wall display is read-only' : refused;
+    }
+    if (target === 'replay') return 'replay: commands are disabled, the console shows a recording';
+    const id = m.target ?? this.selected;
+    if (id !== 'sim' && id !== 'phone') return 'no live target selected';
+    if (!['suspend', 'resume', 'cancel', 'report'].includes(m.action) || !Number.isInteger(m.transaction)) return 'bad arguments';
+    const r = this.files.of(id).act(m.transaction, m.action);
+    if ('refused' in r) return r.refused;
+    this.event('file_action', id, { transaction: m.transaction, action: m.action, role, position, ...r });
+    return null;
+  }
+
   /** A packet alone in a message, or one out of the frames. */
   private acceptPacket(id: TargetId, bytes: Uint8Array, fromFrame: boolean) {
+    if (isFilePdu(bytes)) { this.acceptFilePdu(id, bytes, fromFrame); return; }
     let p: Packet;
     try { p = decode(bytes); } catch (e) {
       this.ifaces.frameError(id, bytes.length);
@@ -1024,6 +1124,7 @@ export class Ground implements ReplayHost {
     const bootCount = s.tm.last('housekeeping')?.bootCount;
     const lostBefore = s.tm.packetsLost;
     s.tm.receive(p, now, added);
+    if (p.kind === 'housekeeping' && !p.playback && (id === 'sim' || id === 'phone')) this.files.of(id).booted(p.bootCount);
     if (s.radio && !this.offLink(s, p)) s.contacts.frameReceived(apid, s.tm.packetsLost - lostBefore);
     switch (p.kind) {
       case 'housekeeping': if (!p.playback) this.onHousekeeping(s, p, bootCount, now); break;
@@ -1100,23 +1201,28 @@ export class Ground implements ReplayHost {
     const data = new Uint8Array(total);
     let o = 0;
     for (const x of parts) { data.set(x, o); o += x.length; }
-    a.computed = crc32(data);
-    const listed = s.imageList.get(imageId);
-    if (total !== a.totalLength) { a.status = 'bad'; a.detail = `length ${total} != ${a.totalLength}`; }
-    else if (a.computed !== a.crc) { a.status = 'bad'; a.detail = `crc ${hex32(a.computed)} != ${hex32(a.crc)}`; }
-    else if (listed && (listed.length !== total || listed.crc32 !== a.computed)) { a.status = 'bad'; a.detail = 'does not match LIST_IMAGES entry'; }
-    else {
-      a.status = 'ok'; a.detail = 'length and CRC-32 verified';
-      if (s.id !== 'replay') {
-        const dir = join(this.missionDir, 'images', s.id);
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, `${imageId}.jpg`), data);
-      }
-      const cache = this.imageCaches[s.id];
-      cache.put(imageId, data, a.computed, listed?.capturedUtcMs ?? cache.capturedFor(imageId, a.computed), this.now());
-      void this.resolveAttitudes(s.id);
-    }
+    const r = this.keepPicture(s, imageId, data, a.totalLength, a.crc);
+    a.computed = r.computed;
+    a.status = r.problem ? 'bad' : 'ok'; a.detail = r.problem ?? 'length and CRC-32 verified';
     this.event(a.status === 'ok' ? 'image_ok' : 'image_bad', s.id, { imageId, detail: a.detail, crc32: hex32(a.crc) });
+  }
+
+  /** Checks a picture that is complete against what the craft said of it, and keeps it when it is good. */
+  private keepPicture(s: TargetState, imageId: number, data: Uint8Array, length: number, crc: number, capturedUtcMs?: number, capturedMissionMs?: number): { computed: number; problem: string | null } {
+    const computed = crc32(data), listed = s.imageList.get(imageId);
+    if (data.length !== length) return { computed, problem: `length ${data.length} != ${length}` };
+    if (computed !== crc) return { computed, problem: `crc ${hex32(computed)} != ${hex32(crc)}` };
+    if (listed && (listed.length !== data.length || listed.crc32 !== computed)) return { computed, problem: 'does not match LIST_IMAGES entry' };
+    if (s.id !== 'replay') {
+      const dir = join(this.missionDir, 'images', s.id);
+      mkdirSync(dir, { recursive: true });
+      // On the disk before anything says so: a craft that hears of it may delete its copy.
+      writeDurably(join(dir, `${imageId}.jpg`), data);
+    }
+    const cache = this.imageCaches[s.id];
+    cache.put(imageId, data, computed, listed?.capturedUtcMs ?? cache.capturedFor(imageId, computed) ?? capturedUtcMs ?? null, this.now(), capturedMissionMs);
+    void this.resolveAttitudes(s.id);
+    return { computed, problem: null };
   }
 
   private onVerification(s: TargetState, v: Verification) {
@@ -1129,6 +1235,11 @@ export class Ground implements ReplayHost {
       const a = s.assemblies.get(v.payload.imageId);
       if (a && a.status === 'receiving') { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
       if (!a) s.assemblies.set(v.payload.imageId, { chunkCount: v.payload.chunkCount, totalLength: 0, crc: 0, chunks: new Map(), status: 'incomplete', computed: null, detail: 'no chunks received', lastChunkAt: 0 });
+    }
+    if (rec.auto && rec.opcode === OPCODE.GET_IMAGE && rec.stage === 'rejected' && rec.reason !== 'DUPLICATE' && (s.id === 'sim' || s.id === 'phone')) this.files.of(s.id).rejected(rec.args.imageId);
+    if (v.payload.type === 'getImageFile' && !rec.duplicate && (s.id === 'sim' || s.id === 'phone') && this.filesOn(s)) {
+      const sentBy = rec.auto || !rec.sentBy || !rec.sentAt ? null : { role: rec.sentBy, position: rec.sentAt };
+      this.files.of(s.id).answered(s.hello.capabilities.files.entity, v.payload.imageId, v.payload.transaction, sentBy, rec.issuedAtMs);
     }
     if (v.payload.type === 'list') {
       for (const e of v.payload.images) s.imageList.set(e.imageId, e);
@@ -1229,6 +1340,7 @@ export class Ground implements ReplayHost {
   private pictureProgressAt(s: TargetState, rec: CommandRecord, time: 'lastChunkAt' | 'lastChunkClock' = 'lastChunkAt'): number | null {
     if (rec.opcode !== OPCODE.GET_IMAGE) return null;
     let at = s.assemblies.get(rec.args.imageId)?.[time] ?? 0;
+    if (s.id === 'sim' || s.id === 'phone') at = Math.max(at, this.files.of(s.id).progressAt(rec.args.imageId, time === 'lastChunkAt' ? 'wall' : 'clock') ?? 0);
     if (rec.stage === 'accepted') for (const [imageId, a] of s.assemblies) {
       const asked = this.commanding[s.id].records.findLast((r) => r.opcode === OPCODE.GET_IMAGE && r.args.imageId === imageId && r.stage !== 'refused' && r.stage !== 'rejected');
       if (!asked || asked.commandId <= rec.commandId) at = Math.max(at, a[time] ?? 0);
@@ -1291,6 +1403,11 @@ export class Ground implements ReplayHost {
   /** GET_IMAGE asks only for the chunks that are missing when part of the image is here and the craft can send a part. */
   private askForMissing(s: TargetState, cmd: Command, rec: CommandRecord) {
     const imageId = rec.args.imageId; const a = s.assemblies.get(imageId);
+    const files = s.id === 'sim' || s.id === 'phone' ? this.files.of(s.id) : null;
+    if (files && !rec.auto) files.personAsked(imageId);
+    // By file the whole picture is asked for; a transfer that runs keeps its number.
+    if (this.filesOn(s)) { s.assemblies.delete(imageId); return; }
+    files?.forgetImage(imageId);
     const ranges = a && (a.status === 'incomplete' || a.status === 'receiving') && s.hello?.capabilities?.imageRanges === true ? missingRanges(a.chunks, a.chunkCount) : null;
     if (a && ranges) {
       cmd.imageRanges = ranges; rec.args.chunks = ranges.reduce((n, r) => n + r[1], 0);
@@ -1356,9 +1473,10 @@ export class Ground implements ReplayHost {
     } else if (this.pending) {
       this.schedule = this.pending.schedule; this.scheduleMeta = this.pending.meta; this.scheduleSource = 'generated by instructor'; this.pending = null;
     }
-    const sched = this.schedule;
-    sched.missionId = this.missionId;
-    if (!moved) sched.linkMode = this.linkModeConfigured;
+    this.schedule.missionId = this.missionId;
+    if (!moved) this.schedule.linkMode = this.linkModeConfigured;
+    // A copy: what was sent to a craft stays what it got.
+    const sched = structuredClone(this.schedule);
     s.scheduleSent = { sentAtMs: this.now(), ackAtMs: null, missionId: this.missionId, schedule: sched, contactsBefore: s.contacts.records().find((c) => !c.open)?.id };
     s.clockAnchor = { realMs: this.now(), missionS: 0 }; s.positions = [];
     if (target === 'sim' || target === 'phone') for (const plan of this.plans[target].scheduleSent(!!moved)) this.append('plans.jsonl', JSON.stringify({ target, ...plan }));
@@ -1376,10 +1494,13 @@ export class Ground implements ReplayHost {
     if (typeof utcMs !== 'number' || !(Math.abs(utcMs - this.now()) <= MAX_TIME_SHIFT_MS)) return 'the time must be within one year of today';
     if (typeof rate !== 'number' || !(rate >= 1 && rate <= MAX_RATE)) return `the rate must be between 1 and ${MAX_RATE}`;
     const soc = s.tm.last('housekeeping')?.channels[0]?.simulated;
+    // The craft keeps the link it has. It may not have reported the one of the last schedule yet, or cannot because it is out of contact.
+    const last = s.scheduleSent, reported = !last || (last.ackAtMs !== null && (s.tm.receivedAt('housekeeping') ?? 0) > last.ackAtMs);
+    const linkMode = (reported ? s.tm.linkMode() : last.schedule.linkMode) ?? this.linkModeConfigured;
     let made: DemoResult;
     try {
       made = buildEnduranceSchedule({
-        missionId: this.missionId, startMs: utcMs, hours: 12, rate, linkMode: s.tm.linkMode() ?? this.linkModeConfigured, station: this.scheduleMeta.station ?? DEFAULT_STATION,
+        missionId: this.missionId, startMs: utcMs, hours: 12, rate, linkMode, station: this.scheduleMeta.station ?? DEFAULT_STATION,
         power: { ...DEFAULT_POWER, ...(typeof soc === 'number' && Number.isFinite(soc) ? { initialSocPct: soc } : {}) },
         label: 'Time set by the instructor: genuine passes, eclipses and ground track from that moment',
       });
@@ -1542,6 +1663,7 @@ export class Ground implements ReplayHost {
     if (m.type === 'cop1' || m.type === 'linkSecurity') return this.handleLink(role, position, m, eff);
     if (m.type === 'incident') return this.handleIncident(role, position, m);
     if (m.type === 'command_plan') return this.handlePlan(role, position, m, eff);
+    if (m.type === 'file_action') return this.handleFileAction(role, position, m, eff);
     if (position === 'WALL') {
       // the try is still logged: a wall display that sends commands is something security must see
       if (role === 'operator' && this.selected) {
@@ -1883,11 +2005,14 @@ export class Ground implements ReplayHost {
     const history: HistoryPoint[] = s.tm.trend.map((h) => ({ t: h.t, v: h.effective, playback: h.playback }));
     // The message that ends a transfer can be lost like any other: silence ends it too.
     for (const a of s.assemblies.values()) if (a.status === 'receiving' && this.now() - Math.max(a.lastChunkAt, a.askedAt ?? 0) > IMAGE_SILENCE_MS) { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
-    const images: ImageInfo[] = [...s.assemblies].map(([imageId, a]) => ({
+    const chunked: ImageInfo[] = [...s.assemblies].map(([imageId, a]) => ({
       imageId, status: a.status, chunksHave: a.chunks.size, chunksTotal: a.chunkCount, length: a.totalLength, crc32Hex: hex32(a.crc),
       computedCrc32Hex: a.computed === null ? null : hex32(a.computed), capturedUtcMs: s.imageList.get(imageId)?.capturedUtcMs ?? null,
       url: a.status === 'ok' ? `/api/image/${id}/${imageId}/${hex32(a.crc)}` : null, detail: a.detail,
-    })).sort((a, b) => a.imageId - b.imageId);
+    }));
+    const files = id === 'sim' || id === 'phone' ? this.files.of(id) : null;
+    const byFile = files?.images((imageId) => s.imageList.get(imageId)?.capturedUtcMs ?? null) ?? [];
+    const images = [...chunked.filter((c) => !byFile.some((f) => f.imageId === c.imageId)), ...byFile].sort((a, b) => a.imageId - b.imageId);
     const pb = s.tm.recorded;
     const refuseReason = this.commanding[s.id].refusal(OPCODE.PING, 'operator');
     return {
@@ -1906,7 +2031,7 @@ export class Ground implements ReplayHost {
       commandHold: this.holdView(id),
       ...(id === 'sim' || id === 'phone' ? { commandQueue: this.queues[id].view(), commandPlans: this.plans[id].view() } : {}),
       commandAudit: operatorAudit(this.commanding[id].attempts),
-      images, imageCatalog: this.imageCaches[id].catalog(), imageListedAtMs: this.imageCaches[id].listedAtMs(), imageListStatus: this.listStatus(s), linkGaps: s.gaps.slice(-10),
+      images, transfers: files?.transfers() ?? [], imageCatalog: this.imageCaches[id].catalog(), imageListedAtMs: this.imageCaches[id].listedAtMs(), imageListStatus: this.listStatus(s), linkGaps: s.gaps.slice(-10),
       playback: {
         count: pb.length, firstUtcMs: pb[0]?.utcMs ?? null, lastUtcMs: pb[pb.length - 1]?.utcMs ?? null, receivedAtMs: s.tm.recordedAtMs, freshAfter: s.tm.freshAfterRecorded,
         frames: pb.slice(-30).map((f) => ({ utcMs: f.utcMs, mode: name('mode', f.mode), soc: f.channels[0].effective, contact: name('contact', f.contact), sun: name('sun', f.sun) })),

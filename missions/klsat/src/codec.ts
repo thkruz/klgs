@@ -95,6 +95,7 @@ export function verificationPayloadBytes(p: VerificationPayload): Uint8Array {
     case 'none': break;
     case 'capture': w.u16(p.imageId); break;
     case 'getImage': w.u16(p.imageId); w.u16(p.chunkCount); break;
+    case 'getImageFile': w.u16(p.imageId); w.u16(0); w.u32(p.transaction); break;
     case 'list':
       w.u8(p.images.length);
       for (const e of p.images) { w.u16(e.imageId); w.u32(e.length); w.u32(e.crc32); w.u64(e.capturedUtcMs); }
@@ -105,13 +106,17 @@ export function verificationPayloadBytes(p: VerificationPayload): Uint8Array {
 
 /**
  * The verification payload carries no opcode, so it is told apart by length:
- * 0 none, 2 CAPTURE, 4 GET_IMAGE, 1 + 18 n LIST_IMAGES.
+ * 0 none, 2 CAPTURE, 4 GET_IMAGE, 8 GET_IMAGE by CFDP, 1 + 18 n LIST_IMAGES.
  */
 function readPayload(r: Reader): VerificationPayload {
   const len = r.remaining;
   if (len === 0) return { type: 'none' };
   if (len === 2) return { type: 'capture', imageId: r.u16() };
   if (len === 4) return { type: 'getImage', imageId: r.u16(), chunkCount: r.u16() };
+  if (len === 8) {
+    const imageId = r.u16(); r.u16();
+    return { type: 'getImageFile', imageId, transaction: r.u32() };
+  }
   const count = r.u8();
   if (r.remaining !== count * LIST_ENTRY) throw new CodecError('short-data', 'bad LIST_IMAGES payload length');
   const images: ImageListEntry[] = [];
@@ -119,6 +124,31 @@ function readPayload(r: Reader): VerificationPayload {
     images.push({ imageId: r.u16(), length: r.u32(), crc32: r.u32(), capturedUtcMs: r.u64() });
   }
   return { type: 'list', images };
+}
+
+/** Whether the octets say APID 13. */
+export const isFilePdu = (bytes: Uint8Array): boolean => bytes.length >= 6 && (((bytes[0] & 7) << 8) | bytes[1]) === APID.FILE_PDU;
+
+/** A file packet (APID 13): one CFDP PDU, no secondary header, unsegmented. Type 0 goes down, type 1 up. */
+export function encodeFilePdu(pdu: Uint8Array, seq: number, type: 0 | 1): Uint8Array {
+  if (pdu.length < 1 || pdu.length > 65536) throw new Error('a file packet takes 1 to 65536 octets');
+  const out = new Writer();
+  out.u16((type << 12) | APID.FILE_PDU);
+  out.u16(0xc000 | (seq & 0x3fff));
+  out.u16(pdu.length - 1);
+  out.raw(pdu);
+  return out.done();
+}
+
+export function decodeFilePdu(bytes: Uint8Array): { type: 0 | 1; seq: number; pdu: Uint8Array } {
+  if (bytes.length < 7) throw new CodecError('truncated', 'no PDU');
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const w0 = dv.getUint16(0, false), w1 = dv.getUint16(2, false);
+  if (w0 >>> 13 !== 0) throw new CodecError('bad-version', `version ${w0 >>> 13}`);
+  if (!isFilePdu(bytes)) throw new CodecError('unknown-apid', `apid ${w0 & 0x7ff}`);
+  if (w0 & 0x0800 || w1 >>> 14 !== 3) throw new CodecError('bad-value', 'a file packet has no secondary header and is not segmented');
+  if (bytes.length !== 7 + dv.getUint16(4, false)) throw new CodecError('bad-length', 'length field');
+  return { type: ((w0 >>> 12) & 1) as 0 | 1, seq: w1 & 0x3fff, pdu: bytes.subarray(6) };
 }
 
 export function encode(p: Packet): Uint8Array {

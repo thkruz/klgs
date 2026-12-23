@@ -205,11 +205,37 @@ function imageList(types: Types, parameters: Node[]): { entry: Node; container: 
   return { entry, container };
 }
 
+/** The GET_IMAGE answer of a craft that sends files, as PROTOCOL.md gives it: the dictionary has no layout for it. */
+function fileAnswer(types: Types, parameters: Node[]): Node[] {
+  const fields: [string, number, string][] = [
+    ['imageId', 16, 'The image that comes as a file.'],
+    ['zero', 16, 'Zero.'],
+    ['transaction', 32, 'CFDP transaction sequence number that carries it.'],
+  ];
+  return fields.map(([id, bits, description]) => {
+    const name = `VER_getImageFile_${id}`;
+    parameters.push(parameter(name, intType(types, bits), description));
+    return el('ParameterRefEntry', { parameterRef: name }, el('IncludeCondition', {}, comparison('CCSDS_PKT_LEN', lengthField(6 + 8))));
+  });
+}
+
+/** APID 13 (PROTOCOL.md, "Pictures by CFDP"): no secondary header, one CFDP PDU. */
+function filePdu(types: Types, parameters: Node[]): Node {
+  const type = types.add('file_pdu', () => el('BinaryParameterType', { name: 'file_pdu' },
+    el('BinaryDataEncoding', {}, el('SizeInBits', {}, el('DynamicValue', {},
+      el('ParameterInstanceRef', { parameterRef: 'CCSDS_PKT_LEN' }), el('LinearAdjustment', { slope: 8, intercept: 8 }))))));
+  parameters.push(parameter('FILE_PDU', type, 'One CFDP PDU (CCSDS 727.0-B-5).'));
+  return el('SequenceContainer', { name: safe(apidName(13)), shortDescription: 'APID 13, on demand.' },
+    el('EntryList', {}, el('ParameterRefEntry', { parameterRef: 'FILE_PDU' })),
+    el('BaseContainer', { containerRef: 'CCSDS_SpacePacket' }, el('RestrictionCriteria', {}, el('ComparisonList', {},
+      comparison('CCSDS_VERSION', 0), comparison('CCSDS_TYPE', 0), comparison('CCSDS_SEC_HDR', 0), comparison('CCSDS_APID', 13)))));
+}
+
 /** The primary header, common to both directions. */
 const HEADER: [string, number, string][] = [
   ['CCSDS_VERSION', 3, 'Packet version number, 0.'],
   ['CCSDS_TYPE', 1, '0 telemetry, 1 telecommand.'],
-  ['CCSDS_SEC_HDR', 1, 'Secondary header flag, 1.'],
+  ['CCSDS_SEC_HDR', 1, 'Secondary header flag, 1; 0 in a file packet.'],
   ['CCSDS_APID', 11, 'Application process identifier.'],
   ['CCSDS_SEQ_FLAGS', 2, '3: unsegmented.'],
   ['CCSDS_SEQ_COUNT', 14, 'Per APID and sender, wraps 16383 to 0.'],
@@ -239,7 +265,7 @@ function telemetry(): Node {
     const entries = tmEntries(apid, types, parameters);
     if (apid === 9) {
       const list = imageList(types, parameters);
-      entries.push(list.entry);
+      entries.push(list.entry, ...fileAnswer(types, parameters));
       containers.push(list.container);
     }
     const rate = apidRateHz(apid);
@@ -248,6 +274,7 @@ function telemetry(): Node {
       el('EntryList', {}, ...entries),
       restrict('TM_Packet', comparison('CCSDS_APID', apid))));
   }
+  containers.push(filePdu(types, parameters));
   return el('TelemetryMetaData', {}, el('ParameterTypeSet', {}, ...types.all()), el('ParameterSet', {}, ...parameters), el('ContainerSet', {}, ...containers));
 }
 

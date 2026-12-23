@@ -18,6 +18,7 @@
   "dependencies": {
     "@klgs/bundle-node": "*",
     "@klgs/cop1": "*",
+    "@klgs/file-delivery": "*",
     "@klgs/equipment": "*",
     "@klgs/ground-network": "*",
     "@klgs/ground-tls": "*",

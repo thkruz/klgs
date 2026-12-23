@@ -422,11 +422,21 @@
           <Enumeration value="255" label="NOT_FITTED"/>
         </EnumerationList>
       </EnumeratedParameterType>
+      <BinaryParameterType name="file_pdu">
+        <BinaryDataEncoding>
+          <SizeInBits>
+            <DynamicValue>
+              <ParameterInstanceRef parameterRef="CCSDS_PKT_LEN"/>
+              <LinearAdjustment slope="8" intercept="8"/>
+            </DynamicValue>
+          </SizeInBits>
+        </BinaryDataEncoding>
+      </BinaryParameterType>
     </ParameterTypeSet>
     <ParameterSet>
       <Parameter name="CCSDS_VERSION" parameterTypeRef="u3" shortDescription="Packet version number, 0."/>
       <Parameter name="CCSDS_TYPE" parameterTypeRef="u1" shortDescription="0 telemetry, 1 telecommand."/>
-      <Parameter name="CCSDS_SEC_HDR" parameterTypeRef="u1" shortDescription="Secondary header flag, 1."/>
+      <Parameter name="CCSDS_SEC_HDR" parameterTypeRef="u1" shortDescription="Secondary header flag, 1; 0 in a file packet."/>
       <Parameter name="CCSDS_APID" parameterTypeRef="u11" shortDescription="Application process identifier."/>
       <Parameter name="CCSDS_SEQ_FLAGS" parameterTypeRef="u2" shortDescription="3: unsegmented."/>
       <Parameter name="CCSDS_SEQ_COUNT" parameterTypeRef="u14" shortDescription="Per APID and sender, wraps 16383 to 0."/>
@@ -948,6 +958,9 @@
           <Alias nameSpace="dictionary" alias="list.entry.capturedUtcMs"/>
         </AliasSet>
       </Parameter>
+      <Parameter name="VER_getImageFile_imageId" parameterTypeRef="u16" shortDescription="The image that comes as a file."/>
+      <Parameter name="VER_getImageFile_zero" parameterTypeRef="u16" shortDescription="Zero."/>
+      <Parameter name="VER_getImageFile_transaction" parameterTypeRef="u32" shortDescription="CFDP transaction sequence number that carries it."/>
       <Parameter name="GPS_SIM_LAT" parameterTypeRef="f32_deg" shortDescription="Simulated sub-satellite latitude from the schedule track. NaN without a track.">
         <AliasSet>
           <Alias nameSpace="dictionary" alias="GPS_SIM_LAT"/>
@@ -1208,6 +1221,7 @@
           <Alias nameSpace="dictionary" alias="cameraCoverSetting"/>
         </AliasSet>
       </Parameter>
+      <Parameter name="FILE_PDU" parameterTypeRef="file_pdu" shortDescription="One CFDP PDU (CCSDS 727.0-B-5)."/>
     </ParameterSet>
     <ContainerSet>
       <SequenceContainer name="CCSDS_SpacePacket" abstract="true">
@@ -1496,6 +1510,21 @@
               </BooleanExpression>
             </IncludeCondition>
           </ContainerRefEntry>
+          <ParameterRefEntry parameterRef="VER_getImageFile_imageId">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="22" comparisonOperator="=="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="VER_getImageFile_zero">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="22" comparisonOperator="=="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="VER_getImageFile_transaction">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="22" comparisonOperator="=="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
         </EntryList>
         <BaseContainer containerRef="TM_Packet">
           <RestrictionCriteria>
@@ -1668,6 +1697,21 @@
         <BaseContainer containerRef="TM_Packet">
           <RestrictionCriteria>
             <Comparison parameterRef="CCSDS_APID" value="11" comparisonOperator="=="/>
+          </RestrictionCriteria>
+        </BaseContainer>
+      </SequenceContainer>
+      <SequenceContainer name="File_PDU" shortDescription="APID 13, on demand.">
+        <EntryList>
+          <ParameterRefEntry parameterRef="FILE_PDU"/>
+        </EntryList>
+        <BaseContainer containerRef="CCSDS_SpacePacket">
+          <RestrictionCriteria>
+            <ComparisonList>
+              <Comparison parameterRef="CCSDS_VERSION" value="0" comparisonOperator="=="/>
+              <Comparison parameterRef="CCSDS_TYPE" value="0" comparisonOperator="=="/>
+              <Comparison parameterRef="CCSDS_SEC_HDR" value="0" comparisonOperator="=="/>
+              <Comparison parameterRef="CCSDS_APID" value="13" comparisonOperator="=="/>
+            </ComparisonList>
           </RestrictionCriteria>
         </BaseContainer>
       </SequenceContainer>

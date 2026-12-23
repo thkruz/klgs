@@ -138,6 +138,17 @@ An operator can queue commands for a spacecraft before contact. The ground sends
 - To change the queue, a position needs the authority to send the commands it changes. Every action is logged with its console and position.
 - A restarted server keeps the queue. If a command was waiting for its answer, the queue is paused.
 
+## Pictures by CFDP
+
+A craft that offers `capabilities.files` with the link layer sends each picture as a file (CCSDS 727.0-B-5, class 2; `missions/klsat/protocol/PROTOCOL.md`), and the server answers `paired` with `"files":1`. The ground is the receiving entity (`packages/server/src/pictureFiles.ts`). Other craft send chunks as before.
+
+- GET_IMAGE starts a transfer. The view lists the running ones and the last 10 ended as `transfers`; `file_action` (suspend, resume, cancel, report) is for PAYLOAD, FLIGHT and the instructor.
+- The octets and the state of each transaction are in the session folder under `files/`, written before the acknowledgment of EOF and before Finished, so a resumed session goes on where it was.
+- Without contact the timers stand still. A complete picture passes the same CRC-32 and picture list checks as one of chunks.
+- When the craft restarts, or nothing comes for 10 minutes of contact, the ground sends GET_IMAGE again, at most twice for one picture until someone asks for it anew.
+- A command hold does **not** stop the protocol's PDUs: the acknowledgments, NAKs and Finished of a transfer that was asked for still go up. A hold does stop new GET_IMAGE commands, the automatic ones too. What stops the PDUs: no contact or no connection, COP-1 not active or locked out, link security refusing the frame. Suspend stops the NAKs and Finished of one transfer; cancel ends it.
+- A PDU goes up only when nothing else waits for the uplink, so a command is at most one PDU behind.
+
 ## Security log
 
 The CYBER and FLIGHT positions and the instructor get a log of refused connections and requests, spacecraft connections, tries without authority, command holds and overrides, unreadable packets, and answers to commands this ground did not send. The same event within a minute raises the count of its row. The log holds network addresses but never a pairing token.

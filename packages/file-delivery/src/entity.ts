@@ -45,6 +45,22 @@ export class Entity {
   sender(id: TransactionId): Sender | undefined { return this.senders.get(transactionKey(id)); }
   receiver(id: TransactionId): Receiver | undefined { return this.receivers.get(transactionKey(id)); }
 
+  /** True when `nextPdu` has something to give, apart from freeze. */
+  get hasOutput(): boolean { return this.replies.length > 0 || this.all().some((t) => t.hasOutput); }
+
+  /** Removes a transaction without a word to the peer, which no longer has it. Its late PDUs start nothing. */
+  drop(id: TransactionId): void {
+    const key = transactionKey(id);
+    if (this.receivers.delete(key)) this.ended.add(`r${key}`);
+    if (this.senders.delete(key)) this.ended.add(`s${key}`);
+  }
+
+  /** Forgets that a transaction is over, for a peer that uses its number again. */
+  forget(id: TransactionId): void {
+    this.ended.delete(`r${transactionKey(id)}`);
+    this.ended.delete(`s${transactionKey(id)}`);
+  }
+
   /** Starts a transaction from this entity. */
   send(request: Omit<SendRequest, 'sourceId' | 'settings'> & { settings?: Partial<Settings> }, nowMs: number): Sender {
     if (this.open >= this.options.maxTransactions) fail('limit', 'too many open transactions');

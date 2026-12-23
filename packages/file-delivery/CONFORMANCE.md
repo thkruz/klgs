@@ -12,6 +12,7 @@ can also be used alone. None of them does I/O or starts a timer: call `receive(b
 `nextPdu(nowMs)` (the caller sets the pace), and read `takeEvents()`. `Receiver.snapshot()` is plain JSON;
 the file octets stay in the caller's `FileStore`, which must be durable before the snapshot is saved.
 Entity IDs and sequence numbers are `bigint`. The caller allocates sequence numbers and keeps them across restarts.
+A receiver remembers ended transactions; `Entity.forget` drops one, for a peer that lost its storage and counts again.
 
 ## Requirements
 
@@ -45,11 +46,13 @@ Entity IDs and sequence numbers are `bigint`. The caller allocates sequence numb
 | User operations (proxy, directory, remote control) | 6 | no | |
 | Segmentation control, flow label, store and forward | 4, 5 | no | optional |
 | Restart of the sending entity | - | no | a sender has no snapshot. The owner keeps a durable list of the files to send and its next sequence number; after a restart it sends each unfinished file again with a new sequence number, never the old one. The receiver ends the old transaction by inactivity |
-| Restart of the receiving entity | - | yes | save a snapshot after `receive` or `tick` and before sending what `nextPdu` returns, at least before an ACK (EOF) or a Finished PDU; the first inactivity time after a restore is doubled, so that the repeated EOF arrives before the receiver gives up; transaction: takes up a snapshot from before the EOF |
+| Restart of the receiving entity | - | yes | save a snapshot after `receive` or `tick` and before sending what `nextPdu` returns, at least before an ACK (EOF) or a Finished PDU; the first inactivity time after a restore is doubled, so that the repeated EOF arrives before the receiver gives up; transaction: takes up a snapshot from before the EOF; the KLGS server: pictureFiles: goes on after a restart of the server |
 | Repeat of an acknowledged EOF (addition, not in the book) | 4.7.1, 4.10 | yes | once, when the inactivity time runs out at the sender, before the fault. The book releases an acknowledged PDU (4.7.1 e) and asks the receiver to acknowledge every EOF (4.7.2); transaction: takes up a snapshot from before the EOF |
 | Status of a cancelled reception | 4.11.1.2.2 b | yes | `cancelledFileStatus`; the library only reports it, discarding the data is the caller's job; transaction: reports the chosen file status |
 | One file at a time | - | yes | `Entity` finishes the data of one file before it starts the next; entity: sends one file after another |
 | Resend list limit | 4.6.4.2.2 | yes | requests are rounded out to segment boundaries; at most 1024 pieces wait, the rest are asked for again by the NAK timer; transaction: bounds the work of hostile NAK PDUs |
+| Limit on repeated data (addition) | 4.6.4.2 | yes | while data are unsent, repeats and new segments take turns; once the whole file has gone out, above 8 file sizes plus 262,144 repeated octets the sender declares NAK Limit Reached; transaction: takes turns between repeats and new segments |
+| Finished kept back or file rejected by the user | 4.6.1.2 | yes | `Receiver.hold`, `release` and `reject`, for a caller that still has to store the file; not in a snapshot. The KLGS server: pictureFiles: writes the picture again after a failed write |
 | Unreadable file source | 4.8 | yes | filestore rejection; transaction: rejects a source that cannot be read. With the `ignore` handler the read is tried again at the next turn |
 
 ## Timer values

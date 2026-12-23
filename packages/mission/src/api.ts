@@ -487,6 +487,7 @@ export interface View {
   /** Every try to send a command, newest first. What the instructor did to the simulator is left out, see operatorAudit. */
   commandAudit: CommandAttempt[];
   images: ImageInfo[];
+  transfers: FileTransfer[];
   /** Last LIST_IMAGES result merged with the verified cache, newest first. Survives restarts. */
   imageCatalog: ImageCatalogEntry[];
   imageListedAtMs: number | null;
@@ -642,6 +643,32 @@ export interface Snapshot {
 
 export type CommandMessage = { type: 'command'; /** Past COP-1: no confirmation and no repeat. Works without its service. */ expedited?: boolean; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING' | 'SET_EQUIPMENT'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; /** SET_EQUIPMENT: item and setting numbers of equipment.ts. */ item?: number; setting?: number; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean; /** Send it through a command hold, for this reason (FLIGHT or the instructor). */ holdOverride?: string };
 
+/** A picture on its way as a file (CFDP), or one of the last ones that ended. Offsets and sizes are octets; times are of the ground's clock. */
+export interface FileTransfer {
+  transaction: number;
+  /** Null until the spacecraft said which picture it is. */
+  imageId: number | null;
+  name: string | null;
+  state: 'requested' | 'receiving' | 'complete' | 'bad' | 'canceled' | 'failed';
+  /** Who gave GET_IMAGE. Null when this ground does not know, as after a lost answer. */
+  sentBy: { role: Role; position: ConsolePosition } | null;
+  size: number | null;
+  received: number;
+  /** Missing parts [from, to), at most 32. */
+  gaps: [number, number][];
+  /** NAK PDUs sent. */
+  nakCount: number;
+  startedAtMs: number;
+  lastPduAtMs: number | null;
+  /** Stands still without contact. */
+  frozen: boolean;
+  suspended: boolean;
+  /** Why it did not complete: a CFDP condition code by name, spacecraftRestarted, numberReused or filesNotOffered. */
+  condition: string | null;
+  endedAtMs: number | null;
+}
+export type FileAction = 'suspend' | 'resume' | 'cancel' | 'report';
+
 /** Messages from the console to the server. */
 export type ClientMessage =
   | { type: 'station_open' }
@@ -649,6 +676,8 @@ export type ClientMessage =
   | { type: 'select'; target: TargetId | null }
   | CommandMessage
   | { type: 'resend'; commandId: number; holdOverride?: string }
+  /** Act on a file transfer (PAYLOAD, FLIGHT or the instructor). */
+  | { type: 'file_action'; target?: 'sim' | 'phone'; transaction: number; action: FileAction }
   /** Stop commands to the selected target, or allow them again (CYBER or the instructor). Placing needs a reason. */
   | { type: 'command_hold'; action: 'place' | 'lift'; reason?: string }
   /** Queue a command for the selected target until contact. A hazardous one needs its confirmation now. */

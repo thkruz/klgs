@@ -1,4 +1,4 @@
-export const APID = { HOUSEKEEPING: 1, SENSORS: 2, ATTITUDE: 3, COMMAND: 5, IMAGE_CHUNK: 8, VERIFICATION: 9, GPS: 10, CRAFT_STATUS: 11 } as const;
+export const APID = { HOUSEKEEPING: 1, SENSORS: 2, ATTITUDE: 3, COMMAND: 5, IMAGE_CHUNK: 8, VERIFICATION: 9, GPS: 10, CRAFT_STATUS: 11, FILE_PDU: 13 } as const;
 export const OPCODE = {
   PING: 1, SET_MODE: 2, CAPTURE: 3, LIST_IMAGES: 4, GET_IMAGE: 5, SET_OVERRIDE: 6, CLEAR_OVERRIDE: 7, SET_GPS: 8, SET_FAULT: 9,
   SET_POINTING: 10, SET_EQUIPMENT: 11,
@@ -135,7 +135,9 @@ export type VerificationPayload =
   | { type: 'none' }
   | { type: 'capture'; imageId: number }
   | { type: 'list'; images: ImageListEntry[] }
-  | { type: 'getImage'; imageId: number; chunkCount: number };
+  | { type: 'getImage'; imageId: number; chunkCount: number }
+  /** GET_IMAGE by CFDP: the transaction that carries the picture. */
+  | { type: 'getImageFile'; imageId: number; transaction: number };
 export interface Verification extends TmBase {
   kind: 'verification';
   commandId: number;
