@@ -178,6 +178,52 @@ describe('SA procedures', () => {
     craft.receive(ground.send({ kind: 'set-arsn', link: 'tm', spi: 17, counter: 900n }), VIA);
     expect(refused(craft, encodeEp({ kind: 'set-arsn', link: 'tm', spi: 17, counter: 899n }))).toBe('IV_REUSE');
   });
+  it('keeps the last good SA of a kept channel from being replaced by a useless one', () => {
+    const { craft } = pair();
+    const link = 'tc';
+    const run = (pdu: EpPdu) => refused(craft, encodeEp(pdu));
+    const key = (id: number) => craft.keys.put(id, new Uint8Array(32).fill(id), { state: 'active' });
+    const cycle = (spi: number, keyId: number, counter = 0n) => { run({ kind: 'expire-sa', link, spi }); expect(run({ kind: 'rekey-sa', link, spi, keyId, counter })).toBe('done'); };
+    const start = (spi: number) => run({ kind: 'start-sa', link, spi, channels: [tc(1, 0)] });
+    [140, 141, 142, 143].forEach(key);
+    // The working SA, and standbys without a key, with a key, and started.
+    const frozen = (spi: number) => {
+      expect(run({ kind: 'set-arsn', link, spi, counter: 0xffff_ffffn })).toBe('NO_SA');
+      expect(run({ kind: 'set-arsn-window', link, spi, window: 1 })).toBe('NO_SA');
+    };
+    frozen(4); frozen(14);
+    cycle(14, 140); frozen(14);
+    expect(start(14)).toBe('done'); frozen(14);
+    expect(run({ kind: 'stop-sa', link, spi: 14 })).toBe('done');
+    // A number near the end, from Rekey SA.
+    cycle(14, 141, 0xffff_ffffn);
+    expect(start(14)).toBe('NO_SA');
+    // A window of one, from Create SA.
+    expect(run({ kind: 'create-sa', link, spi: 30, counter: 0n, window: 1 })).toBe('done');
+    cycle(30, 142);
+    expect(start(30)).toBe('NO_SA');
+    // A number set while the SA served another channel. A rekey makes it good again.
+    cycle(12, 143);
+    expect(run({ kind: 'start-sa', link, spi: 12, channels: [tc(0, 5)] })).toBe('done');
+    expect(run({ kind: 'set-arsn', link, spi: 12, counter: 5000n })).toBe('done');
+    expect(run({ kind: 'stop-sa', link, spi: 12 })).toBe('done');
+    expect(start(12)).toBe('NO_SA');
+    cycle(12, 143, 5000n);
+    expect(run({ kind: 'stop-sa', link, spi: 4 })).toBe('NO_SA');
+    expect(start(12)).toBe('done');
+    expect(run({ kind: 'stop-sa', link, spi: 4 })).toBe('done');
+    // Other links and channels stay free.
+    expect(run({ kind: 'set-arsn', link: 'tm', spi: 17, counter: 5n })).toBe('done');
+    expect(run({ kind: 'set-arsn', link, spi: 1, counter: 5n })).toBe('done');
+  });
+  it('refuses the bytes of a destroyed key in OTAR', () => {
+    const old = new Uint8Array(32).fill(77);
+    const { craft } = pair();
+    const ground = new EpInitiator(mission('ground'), { random: (n) => (n === 32 ? old : seeded(5)(n)) });
+    craft.keys.put(150, old, { state: 'active' }); craft.keys.deactivate(150); craft.keys.destroy(150);
+    expect(refused(craft, ground.otar(1, [151]))).toBe('DUPLICATE_KEY');
+    expect(craft.keys.has(151)).toBe(false);
+  });
   it('refuses what does not fit the SA, and a loss of the last SA of a kept channel', () => {
     const { ground, craft } = pair();
     const no = (pdu: EpPdu) => refused(craft, encodeEp(pdu));

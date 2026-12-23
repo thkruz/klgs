@@ -7,7 +7,7 @@ import { SecurityMonitor, encodeFsr } from './fsr';
 import { freshKey } from './key-file';
 import { keyKind, type KeyStore } from './keys';
 import type { ProcessResult } from './sdls';
-import { channelName, checkSpi, leavesWithoutSa, stateOfStatus, type Channel, type Link, type SaAction, type SaState, type SaTable } from './sa';
+import { MAX_COUNTER, channelName, checkSpi, leavesWithoutSa, sameChannel, stateOfStatus, type Channel, type Link, type SaAction, type SaState, type SaTable } from './sa';
 
 type Of<K extends EpKind> = Extract<EpPdu, { kind: K }>;
 type ChangeCommand = Exclude<EpPdu, { kind: `${string}-reply` | 'otar' | 'verify-keys' }>;
@@ -53,7 +53,7 @@ function checkNewKeys(sas: SaTable, entries: readonly { id: number; bytes: Uint8
     if (keyKind(id) !== 'session') throw new SecurityError('BAD_KEY_ID', `key ${id} is not a session key`);
     if (sas.keys.state(id) === 'active') throw new SecurityError('KEY_STATE', `key ${id} is active`);
     if (sas.holders(id).length) throw new SecurityError('KEY_IN_USE', `key ${id} is in use by SA ${sas.holders(id)[0]}`);
-    if (sas.keys.holderOf(bytes) !== null || entries.some((o, j) => j < i && sameMac(o.bytes, bytes))) throw new SecurityError('DUPLICATE_KEY', `key ${id} repeats a key`);
+    if (sas.keys.holderOf(bytes) !== null || sas.keys.isRetired(bytes) || entries.some((o, j) => j < i && sameMac(o.bytes, bytes))) throw new SecurityError('DUPLICATE_KEY', `key ${id} repeats a key`);
   });
 }
 
@@ -82,7 +82,7 @@ export class EpInitiator {
     checkMaster(masterKeyId);
     if (!keyIds.length || keyIds.length > MAX_OTAR_KEYS) throw new RangeError(`OTAR takes 1 to ${MAX_OTAR_KEYS} keys`);
     const entries: { id: number; bytes: Uint8Array }[] = [];
-    for (const id of keyIds) entries.push({ id, bytes: freshKey(this.#random, (b) => this.keys.holderOf(b) !== null || entries.some((e) => sameMac(e.bytes, b))) });
+    for (const id of keyIds) entries.push({ id, bytes: freshKey(this.#random, (b) => this.keys.holderOf(b) !== null || this.keys.isRetired(b) || entries.some((e) => sameMac(e.bytes, b))) });
     checkNewKeys(this.sas, entries);
     const iv = this.#random(IV_BYTES);
     const plain = concat(...entries.flatMap((e) => [uint(e.id, 2), e.bytes]));
@@ -176,7 +176,11 @@ export interface EpRecipientOptions {
   log?: readonly LogEvent[];
   /** Events the log holds before the oldest goes. */
   logCapacity?: number;
-  /** Channels that must keep a working SA. A command that would take their last one is refused (own rule). */
+  /**
+   * Channels that must keep a working SA (own rule). Refused is a command that takes their last one, that sets the number
+   * or window of an SA that serves them or could (a standby has no channel yet), or that starts an unfit SA on them.
+   * An SA with wrong numbers can only be repaired by a resynchronization.
+   */
   mustWork?: readonly Channel[];
   monitor?: SecurityMonitor;
   selfTest?: () => boolean;
@@ -256,6 +260,29 @@ export class EpRecipient {
     const action: SaAction | null = p.kind === 'stop-sa' ? { do: 'stop', spi: p.spi } : p.kind === 'deactivate-keys' ? { do: 'deactivate-keys', keyIds: p.keyIds } : null;
     const lost = action && this.#mustWork.find((c) => leavesWithoutSa(this.sas.list(), this.keys.list(), c, action));
     if (lost) throw new SecurityError('NO_SA', `this would leave ${channelName(lost)} without a working SA`);
+    if ((p.kind === 'set-arsn' || p.kind === 'set-arsn-window') && this.sas.has(p.spi)) {
+      const { link, channels } = this.sas.list().find((s) => s.spi === p.spi)!;
+      const kept = this.#mustWork.find((c) => (channels.length ? channels.some((o) => sameChannel(o, c)) : c.link === link));
+      if (kept) throw new SecurityError('NO_SA', `SA ${p.spi} serves ${channelName(kept)} or could; its number and window stay`);
+    }
+    if (p.kind === 'start-sa' && this.sas.has(p.spi)) this.#checkFit(p);
+  }
+
+  /**
+   * An SA that starts beside the working one could replace it, so it must be as good. This catches a bad window from
+   * Create SA, a bad number from Rekey SA, and a number set while the SA served another channel. Expire and Delete need
+   * no check: they only take a stopped SA. The craft cannot see that the ground holds another key or number, so the
+   * ground verifies the key and sends a frame over the new SA before it stops the old one.
+   */
+  #checkFit(p: Of<'start-sa'>): void {
+    const list = this.sas.list();
+    const window = list.find((s) => s.spi === p.spi)!.window;
+    for (const kept of this.#mustWork.filter((c) => p.channels.some((o) => sameChannel(o, c)))) {
+      const working = list.filter((s) => this.sas.operationalFor(kept).includes(s.spi));
+      if (!working.length) continue;
+      const fit = !this.sas.numberWasSet(p.spi) && this.sas.counter(p.spi) <= MAX_COUNTER[p.link] / 2n && window >= Math.min(...working.map((s) => s.window));
+      if (!fit) throw new SecurityError('NO_SA', `SA ${p.spi} is not fit for ${channelName(kept)}: rekey it, with a low number and a full window`);
+    }
   }
 
   #sameLink(p: { spi: number; link: Link }): void {

@@ -34,7 +34,7 @@ Modes: authentication with AES-256 CMAC on telecommand, and authenticated encryp
 | Sequence number | 3.4.2.3.4 | yes; TM uses its IV as the number | `sa` "stops at the end of the range..." |
 | Sequence window | 3.4.2.3.5 | yes, per SA | `sa` "has the window defaults...", `vectors` "has the expected outcome for each replay and window step" |
 | Encryption algorithm and key | 3.4.2.4 | yes, TM | `sdls` "TM: 20 octets..." |
-| Initialization vector | 3.4.2.4.3 | yes, a counter that never repeats for a key | `sa` "goes on after a restart without repeating an IV..." |
+| Initialization vector | 3.4.2.4.3 | yes, a counter that never repeats for a key | `sa` "never repeats a (key, number) pair in a random run..." |
 
 ### ApplySecurity (A7.1.1)
 
@@ -81,7 +81,7 @@ Modes: authentication with AES-256 CMAC on telecommand, and authenticated encryp
 
 | Requirement | Section | Supported | Test |
 |---|---|---|---|
-| OTAR | 3.2.3.1 | yes, up to 28 keys | `procedures` "moves, activates and proves new keys", "refuses forged OTAR..." |
+| OTAR | 3.2.3.1 | yes, up to 28 keys; the key block is sealed with AES-256-GCM without additional authenticated data, because the book gives none | `procedures` "moves, activates and proves new keys", "refuses forged OTAR..." |
 | Key activation, key deactivation | 3.2.3.2, 3.2.3.3 | yes, up to 16 keys | `procedures` "changes all keys of a list or none" |
 | Key destruction, key inventory | 3.2.3.4, 3.2.3.6 | yes; annex D gives no layout | `procedures` "lists and destroys keys..." |
 | Key verification | 3.2.3.5 | yes, up to 21 keys | `procedures` "shows a key that differs, and an old answer" |
@@ -121,6 +121,9 @@ Modes: authentication with AES-256 CMAC on telecommand, and authenticated encryp
 ## Our own choices and limits
 
 - One TM key serves one SA for its whole life, and a TM number never goes back.
+- A TM number is never sent past the last saved snapshot (`RESERVE_USED`), so a restart from the newest snapshot repeats no IV. An SA that was never saved has no such bound: save before its first frame. TC numbers are saved exactly, by the caller, before each frame goes out.
+- The bytes of a destroyed key, or of a used key that was replaced, are refused for good. The snapshot keeps SHA-256 digests of them, and a fingerprint of each used key. A restore with other keys fails with `KEY_MISMATCH`.
+- On channels that must keep a working SA, the recipient refuses to stop the last one, to set the number or window of a serving or standby SA, and to start an SA with a number set by hand, a number in the upper half of the range, or a smaller window. It cannot see that the ground holds another key or number: verify the key and send a frame over the new SA before the old one stops.
 - A refused procedure gets no reply. The recipient puts it in its log.
 - Create SA uses our own cipher suite identifiers: 1 for GCM, 2 for CMAC.
 - The mask leaves out the spacecraft ID, frame length, frame count and bypass flag. Two spacecraft that share keys are kept apart only by the channel check on the spacecraft ID.

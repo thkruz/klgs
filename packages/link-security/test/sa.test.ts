@@ -102,7 +102,10 @@ describe('numbers', () => {
     expect(craft.reserveLeft(17)).toBe(4096);
     applySecurity(craft, { link: 'tm', primaryHeader: tmHeader(0), data });
     expect([craft.reserveLeft(17), craft.reserveLeft(1), ground.reserveLeft(17)]).toEqual([4095, null, null]);
-    expect(next(craft)).toMatchObject({ 17: '5' });
+    // A smaller reserve does not take numbers back.
+    expect(next(craft, 0)).toMatchObject({ 17: '4100' });
+    expect(() => craft.snapshot()).toThrow(/needs a reserve/);
+    expect(ground.snapshot().sas).toHaveLength(9);
   });
   it('goes on after a restart without repeating an IV, and the ground still accepts it', () => {
     const ground = mission('ground');
@@ -112,7 +115,11 @@ describe('numbers', () => {
     const used = new Set<bigint>();
     for (let i = 0; i < 4096; i++) used.add(craft.takeNext(17));
     expect(craft.reserveLeft(17)).toBe(0);
+    expect(code(() => craft.takeNext(17))).toBe('RESERVE_USED');
     const again = SaTable.restore(saved, copyKeys(craft));
+    // The old snapshot covers no more numbers, so a second crash cannot repeat one either.
+    expect(code(() => again.takeNext(17))).toBe('RESERVE_USED');
+    again.snapshot({ reserve: 10 });
     const sent = applySecurity(again, { ...f, data });
     expect(used.has(sent.counter)).toBe(false);
     expect(processSecurity(ground, { ...f, ...sent }).status).toBe('ok');
@@ -121,16 +128,114 @@ describe('numbers', () => {
     const craft = mission('craft');
     craft.create(20, { link: 'tm' }); craft.delete(20);
     craft.takeNext(18); craft.stop(18); craft.expire(18); craft.stop(4); craft.setWindow(2, 9);
-    const back = SaTable.restore(wire(craft.snapshot()), copyKeys(craft));
+    const back = SaTable.restore(wire(craft.snapshot({ reserve: 0 })), copyKeys(craft));
     expect(back.list()).toEqual(craft.list());
-    expect(back.snapshot()).toEqual(craft.snapshot());
+    expect(back.snapshot({ reserve: 0 })).toEqual(craft.snapshot({ reserve: 0 }));
     expect(back.status(20)).toBe(4);
     expect(code(() => back.rekey(18, { keyId: 132, counter: 0n }))).toBe('IV_REUSE');
-    const broken = (change: (s: Record<string, any>) => void) => { const s = JSON.parse(JSON.stringify(craft.snapshot())); change(s); return code(() => SaTable.restore(s, copyKeys(craft))); };
+    const broken = (change: (s: Record<string, any>) => void) => { const s = JSON.parse(JSON.stringify(craft.snapshot({ reserve: 0 }))); change(s); return code(() => SaTable.restore(s, copyKeys(craft))); };
     expect(broken((s) => { s.side = 'x'; })).toBe('MALFORMED');
     expect(broken((s) => { s.sas[0].next = '-1'; })).toBe('MALFORMED');
     expect(broken((s) => { s.sas[0].keyId = null; })).toBe('MALFORMED');
     expect(broken((s) => { s.sas[0].keyId = 999; })).toBe('UNKNOWN_KEY');
+    expect(broken((s) => { s.version = 1; })).toBe('MALFORMED');
+    expect(broken((s) => { delete s.keyUse[0].fingerprint; })).toBe('MALFORMED');
+    expect(broken((s) => { s.keyUse.shift(); })).toBe('MALFORMED');
+  });
+});
+
+describe('restarts never repeat a number', () => {
+  it('stops at the reserve instead of passing it', () => {
+    const t = single('craft', 'tm', key(1));
+    expect(t.reserveLeft(9)).toBeNull();
+    const saved = wire(t.snapshot({ reserve: 5 }));
+    const sent = Array.from({ length: 5 }, () => t.takeNext(9));
+    expect(sent).toEqual([1n, 2n, 3n, 4n, 5n]);
+    for (let i = 0; i < 5; i++) expect(code(() => t.takeNext(9))).toBe('RESERVE_USED');
+    const back = SaTable.restore(saved, copyKeys(t));
+    back.snapshot({ reserve: 1 });
+    expect(back.takeNext(9)).toBe(6n);
+  });
+  it('asks for a snapshot after a rekey and after a jump past the reserve', () => {
+    const t = single('craft', 'tm', key(1));
+    t.snapshot({ reserve: 5 });
+    t.setCounter(9, 100n);
+    expect(code(() => t.takeNext(9))).toBe('RESERVE_USED');
+    t.snapshot({ reserve: 5 });
+    expect(t.takeNext(9)).toBe(101n);
+    t.keys.put(201, key(2), { state: 'active' });
+    t.stop(9); t.expire(9); t.rekey(9, { keyId: 201 }); t.start(9, [tm(0)]);
+    expect(t.reserveLeft(9)).toBe(0);
+    expect(code(() => t.takeNext(9))).toBe('RESERVE_USED');
+    // An SA that is made again under the old SPI meets the bound of the old key.
+    t.stop(9); t.expire(9); t.delete(9);
+    const saved = wire(t.snapshot({ reserve: 5 }));
+    t.create(9, { link: 'tm' }); t.rekey(9, { keyId: 200, counter: 200n }); t.start(9, [tm(0)]);
+    expect(code(() => t.takeNext(9))).toBe('RESERVE_USED');
+    expect(saved.keyUse.map((k) => [k.keyId, k.next])).toEqual([[200, '106'], [201, '1']]);
+  });
+  it('never repeats a (key, number) pair in a random run of sends, saves, crashes and key changes', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const random = seeded(seed);
+      const pick = (n: number) => ((random(1)[0] << 8) | random(1)[0]) % n;
+      const seen = new Set<string>();
+      let t = single('craft', 'tm', random(32));
+      let disk = { sas: wire(t.snapshot({ reserve: pick(8) })), file: exportSecretKeyFile(t.keys) };
+      let crashes = 0;
+      for (let step = 0; step < 1500; step++) {
+        const what = pick(20);
+        if (what < 12) {
+          try {
+            const n = t.takeNext(9);
+            const pair = `${t.keys.fingerprint(t.list()[0].keyId!)} ${n}`;
+            expect(seen.has(pair), `seed ${seed} step ${step}`).toBe(false);
+            seen.add(pair);
+          } catch (e) { if (!(e instanceof SecurityError) || e.code !== 'RESERVE_USED') throw e; }
+        } else if (what < 16) disk = { sas: wire(t.snapshot({ reserve: pick(8) })), file: exportSecretKeyFile(t.keys) };
+        else if (what < 18) { t = SaTable.restore(disk.sas, KeyStore.fromFile(KeyFile.parse(disk.file))); crashes++; }
+        else if (what === 18) t.setCounter(9, t.counter(9) + BigInt(pick(5)));
+        else {
+          // Also back to an old key, which has to go on from its highest number.
+          const id = 200 + pick(3);
+          if (!t.keys.has(id)) t.keys.put(id, random(32), { state: 'active' });
+          t.stop(9); t.expire(9); t.rekey(9, { keyId: id, counter: t.keys.usage(id)?.highest ?? 0n }); t.start(9, [tm(0)]);
+        }
+      }
+      expect(seen.size).toBeGreaterThan(200);
+      expect(crashes).toBeGreaterThan(50);
+    }
+  });
+  it('refuses a key file that is not the one of the snapshot', () => {
+    const craft = mission('craft');
+    applySecurity(craft, { link: 'tm', primaryHeader: tmHeader(0), data });
+    const saved = wire(craft.snapshot({ reserve: 9 }));
+    const other = (change: (k: { id: number; hex: string }[]) => void) => {
+      const f = JSON.parse(exportSecretKeyFile(craft.keys)) as { keys: { id: number; hex: string }[] };
+      change(f.keys);
+      return KeyStore.fromFile(KeyFile.parse(f));
+    };
+    const at = (k: { id: number }[], id: number) => k.findIndex((x) => x.id === id);
+    expect(code(() => SaTable.restore(saved, other((k) => { k[at(k, 131)].hex = 'ab'.repeat(32); })))).toBe('KEY_MISMATCH');
+    expect(code(() => SaTable.restore(saved, other((k) => { const [a, b] = [k[at(k, 131)], k[at(k, 132)]]; [a.hex, b.hex] = [b.hex, a.hex]; })))).toBe('KEY_MISMATCH');
+    expect(code(() => SaTable.restore(saved, other((k) => { k.splice(at(k, 131), 1); })))).toBe('KEY_MISMATCH');
+    expect(code(() => SaTable.restore(saved, other(() => undefined)))).toBe('no error');
+  });
+  it('keeps out destroyed keys and replaced used keys, also after a restart', () => {
+    const craft = mission('craft');
+    const old = [131, 132].map((id) => craft.keys.use(id, ['active'], (b) => b.slice()));
+    const file = exportSecretKeyFile(craft.keys);
+    craft.keys.deactivate(131); craft.keys.destroy(131);
+    craft.stop(18); craft.expire(18);
+    craft.keys.put(132, key(9), { state: 'active' });
+    // SA 17 still holds the destroyed key, and comes back like that.
+    const saved = wire(craft.snapshot({ reserve: 0 }));
+    const back = SaTable.restore(saved, copyKeys(craft));
+    expect(back.keys.state(131)).toBe('destroyed');
+    expect(back.list()).toEqual(craft.list());
+    for (const t of [craft, back]) for (const bytes of old) for (const id of [131, 300]) expect(code(() => t.keys.put(id, bytes))).toBe('DUPLICATE_KEY');
+    expect(code(() => SaTable.restore(saved, KeyStore.fromFile(KeyFile.parse(file))))).toBe('KEY_MISMATCH');
+    // A key that was never used may come back.
+    craft.keys.put(400, key(11)); craft.keys.put(400, key(12)); craft.keys.put(401, key(11));
   });
 });
 
@@ -181,7 +286,7 @@ describe('resynchronize', () => {
     processSecurity(craft, { ...up, ...old[4] });
     // SA 1 is gone from the ground's table, but its numbers are still known.
     ground.stop(1); ground.expire(1); ground.delete(1);
-    const highestTc = highestTcNumbers(ground.snapshot(), craft.snapshot());
+    const highestTc = highestTcNumbers(ground.snapshot(), craft.snapshot({ reserve: 8 }));
     expect(highestTc.get(1)).toBe(20n);
     const next = resynchronize({ file: trainingKeyFile(), plan: PLAN, highestTc, margin: 10, oldKeys: [ground.keys, craft.keys], random: seeded(8) });
     expect(next.ground.counter(1)).toBe(30n);

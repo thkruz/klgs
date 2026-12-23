@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { sameBytes } from './bytes';
 import { KEY_BYTES } from './crypto';
 import { SecurityError } from './errors';
@@ -9,8 +10,8 @@ export type KeyState = 'pre-active' | 'active' | 'deactivated' | 'destroyed';
 
 export interface KeyView { readonly id: number; readonly kind: KeyKind; readonly state: KeyState; readonly publicTraining: boolean }
 
-/** The SA a session key belongs to, and the highest counter seen with it. */
-export interface KeyUse { readonly spi: number; readonly highest: bigint }
+/** The SA a session key belongs to, and the highest counter seen with it. `reserved` is the last number a snapshot covers. */
+export interface KeyUse { readonly spi: number; readonly highest: bigint; readonly reserved: bigint | null }
 
 interface Entry { kind: KeyKind; state: KeyState; bytes: Uint8Array; publicTraining: boolean; used: KeyUse | null }
 
@@ -26,9 +27,14 @@ export function keyKind(id: number): KeyKind {
 /** 355.1 sections 3.2.3.2 to 3.2.3.4: each procedure has one state it starts from and one it ends in. */
 const NEXT: Partial<Record<KeyState, KeyState>> = { 'pre-active': 'active', active: 'deactivated', deactivated: 'destroyed' };
 
+/** One-way: tells whether two keys are the same without showing either. The prefix keeps it apart from any other hash of a key. */
+function digest(bytes: Uint8Array): string { return createHash('sha256').update('klgs/link-security/key-digest/1\0').update(bytes).digest('hex'); }
+
 /** Keys live in a private field: JSON.stringify and console output show IDs and states only. */
 export class KeyStore {
   readonly #keys = new Map<number, Entry>();
+  /** Digests of keys that must not come back: destroyed ones, and used ones that were replaced. */
+  readonly #retired = new Set<string>();
 
   static fromFile(file: KeyFile): KeyStore {
     const store = new KeyStore();
@@ -42,7 +48,10 @@ export class KeyStore {
     if (bytes.length !== KEY_BYTES) throw new SecurityError('BAD_KEY_ID', `key ${id}: a key has ${KEY_BYTES} octets`);
     const twin = this.holderOf(bytes);
     if (twin !== null) throw new SecurityError('DUPLICATE_KEY', `key ${id} has the same bytes as key ${twin}`);
-    this.#keys.get(id)?.bytes.fill(0);
+    if (this.isRetired(bytes)) throw new SecurityError('DUPLICATE_KEY', `key ${id} has the bytes of a key that was destroyed or replaced`);
+    const old = this.#keys.get(id);
+    if (old && old.state !== 'destroyed' && old.used) this.#retired.add(digest(old.bytes));
+    old?.bytes.fill(0);
     this.#keys.set(id, { kind, state: options.state ?? 'pre-active', bytes: bytes.slice(), publicTraining: options.publicTraining ?? false, used: null });
   }
 
@@ -52,15 +61,20 @@ export class KeyStore {
     return null;
   }
 
+  /** True for the bytes of a destroyed key, or of a used key that was replaced. With them a TM SA would repeat its IVs. */
+  isRetired(bytes: Uint8Array): boolean { return this.#retired.has(digest(bytes)); }
+
   has(id: number): boolean { return this.#keys.has(id); }
   state(id: number): KeyState | null { return this.#keys.get(id)?.state ?? null; }
 
   activate(id: number): void { this.#step(id, 'active'); }
   deactivate(id: number): void { this.#step(id, 'deactivated'); }
-  /** Wipes the bytes. The ID and the state stay, because a key inventory reports destroyed keys (355.1 section 5.4.2.6.3.4). */
+  /** Wipes the bytes and keeps their digest. The ID and the state stay, because a key inventory reports destroyed keys (355.1 section 5.4.2.6.3.4). */
   destroy(id: number): void {
     this.#step(id, 'destroyed');
-    this.#entry(id).bytes.fill(0);
+    const { bytes } = this.#entry(id);
+    this.#retired.add(digest(bytes));
+    bytes.fill(0);
   }
 
   /** Throws unless the key can go to this state. Lets a caller check a whole set before it changes one key. */
@@ -84,7 +98,31 @@ export class KeyStore {
   noteUse(id: number, spi: number, counter: bigint): void {
     const k = this.#entry(id);
     if (k.used && k.used.spi !== spi) throw new SecurityError('KEY_IN_USE', `key ${id} belongs to SA ${k.used.spi}`);
-    k.used = { spi, highest: k.used && k.used.highest > counter ? k.used.highest : counter };
+    k.used = { spi, highest: k.used && k.used.highest > counter ? k.used.highest : counter, reserved: k.used?.reserved ?? null };
+  }
+  /** Moves the reserve of a used key forward, never back, and returns it. */
+  noteReserve(id: number, upTo: bigint): bigint {
+    const k = this.#entry(id);
+    if (!k.used) throw new SecurityError('KEY_STATE', `key ${id} was never used`);
+    const reserved = k.used.reserved !== null && k.used.reserved > upTo ? k.used.reserved : upTo;
+    k.used = { ...k.used, reserved };
+    return reserved;
+  }
+
+  /** For the snapshot only: neither digests nor fingerprints belong in a view, a log or a state message. */
+  fingerprint(id: number): string { return this.use(id, ['pre-active', 'active', 'deactivated'], digest); }
+  /** For the snapshot only. */
+  retiredDigests(): string[] { return [...this.#retired]; }
+  /**
+   * Takes over what a snapshot says about keys that are gone. Refuses a store that still holds one of them:
+   * its key file is older than the snapshot.
+   */
+  restoreRetired(digests: readonly string[], destroyed: readonly number[]): void {
+    for (const [id, k] of this.#keys) {
+      if (k.state !== 'destroyed' && (destroyed.includes(id) || digests.includes(digest(k.bytes)))) throw new SecurityError('KEY_MISMATCH', `key ${id} was destroyed or replaced before the snapshot`);
+    }
+    for (const d of digests) this.#retired.add(d);
+    for (const id of destroyed) this.#keys.set(id, { kind: keyKind(id), state: 'destroyed', bytes: new Uint8Array(KEY_BYTES), publicTraining: false, used: null });
   }
 
   list(): KeyView[] {

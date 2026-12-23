@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { EpInitiator, EpRecipient, KeyFile, KeyStore, SecurityError, applySecurity, cryptoSelfTest, exportSecretKeyFile, gcmOpen, gcmSeal, trainingKeyFile } from '../src';
+import { EpInitiator, EpRecipient, KeyFile, KeyStore, SaTable, SecurityError, applySecurity, cryptoSelfTest, exportSecretKeyFile, gcmOpen, gcmSeal, trainingKeyFile } from '../src';
 import { hex, mission, seeded, tcHeader, unhex } from './helpers';
 
 const FILE = JSON.parse(readFileSync(new URL('../src/link-keys.training.json', import.meta.url), 'utf8')) as { keys: { id: number; kind: string; state: string; hex: string }[] } & Record<string, unknown>;
@@ -101,19 +101,28 @@ describe('no key bytes come out', () => {
     const craft = new EpRecipient(mission('craft'));
     craft.receive(ground.otar(1, [140]), 2);
     const secrets = [...FILE.keys.map((k) => k.hex), sas.keys.use(140, ['pre-active'], hex)];
+    sas.keys.deactivate(133); sas.keys.destroy(133);
+    const saved = mission('craft').snapshot({ reserve: 5 });
+    const wrong = { ...saved, keyUse: saved.keyUse.map((u) => ({ ...u, fingerprint: '0'.repeat(64) })) };
+    const digests = [...saved.keyUse.map((u) => u.fingerprint), ...sas.keys.retiredDigests()];
+    expect(digests).toHaveLength(7);
     const errors: unknown[] = [];
     for (const fn of [
       () => sas.keys.put(200, unhex(FILE.keys[1].hex)), () => sas.keys.put(200, unhex(FILE.keys[1].hex).slice(1)), () => sas.keys.use(1, ['destroyed'], () => 0),
-      () => sas.rekey(11, { keyId: 128 }), () => ground.otar(128, [150]), () => new EpInitiator(sas, { random: () => unhex(FILE.keys[1].hex) }).otar(1, [151]),
+      () => sas.rekey(11, { keyId: 128 }), () => sas.keys.put(201, unhex(FILE.keys[6].hex)), () => SaTable.restore(wrong, KeyStore.fromFile(trainingKeyFile())), () => ground.otar(128, [150]), () => new EpInitiator(sas, { random: () => unhex(FILE.keys[1].hex) }).otar(1, [151]),
       () => applySecurity(sas, { link: 'tc', primaryHeader: tcHeader(9), data: key(1) }),
     ]) try { fn(); } catch (e) { errors.push(e); }
-    expect(errors).toHaveLength(7);
-    for (const o of [sas, sas.keys, ground, craft, craft.monitor, trainingKeyFile(), sas.snapshot({ reserve: 5 }), sas.list(), ...errors]) {
+    expect(errors).toHaveLength(9);
+    const snapshots = [saved, sas.snapshot({ reserve: 5 })];
+    for (const o of [sas, sas.keys, ground, craft, craft.monitor, trainingKeyFile(), ...snapshots, sas.list(), ...errors]) {
       const shown = JSON.stringify(o) + inspect(o, { depth: 9, showHidden: false }) + String(o) + (o instanceof Error ? o.stack : '');
       for (const s of secrets) {
         expect(shown.toLowerCase()).not.toContain(s.slice(0, 12));
+        expect(shown).not.toContain(Buffer.from(unhex(s)).toString('base64').slice(0, 12));
         expect(shown.replace(/\s/g, '')).not.toContain([...unhex(s)].slice(0, 6).join(','));
       }
+      // Digests are in the snapshot and nowhere else.
+      if (!snapshots.includes(o as never)) for (const d of digests) expect(shown).not.toContain(d.slice(0, 12));
     }
   });
 });
