@@ -48,9 +48,9 @@ describe('the link of the first station, against the anchors of the bare link bu
     jitter: -pointingLossDb(DISH, 0, frequencyHz),
     polarization: -circularPolarizationLossDb({ axialRatio: axialRatioFromOppositeHandLossDb(DISH.xpdDb!), hand: 'matched' }),
   });
-  /** Gas at 40 degrees instead of the 1 dB of the bare budget, and 86.37 K instead of its 150 K (worked out below). */
+  /** Gas at 40 degrees instead of the 1 dB of the bare budget, and 86.37 K with 0.035 K of low ground instead of its 150 K (worked out below). */
   const gas = { down: 1 - 0.05518, up: 1 - 0.05471 };
-  const noise = 10 * Math.log10(150 / 86.370);
+  const noise = 10 * Math.log10(150 / 86.405);
   const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b);
 
   it('has the overall efficiency of the ground radio, with blockage and surface error counted once', () => {
@@ -62,8 +62,8 @@ describe('the link of the first station, against the anchors of the bare link bu
     expect(t.jitter).toBeCloseTo(-0.0047, 3); expect(t.polarization).toBeCloseTo(-0.0137, 3);
     expect(now.down!.carrierDbw - bare.down!.carrierDbw).toBeCloseTo(sum(t) + gas.down, 4);
     expect(now.down!.cn0DbHz - bare.down!.cn0DbHz).toBeCloseTo(sum(t) + gas.down + noise, 3);
-    // 83.5256 with 1 dB and 150 K, then 0.9448 dB less path loss and 2.3974 dB less noise
-    expect(now.down!.cn0DbHz).toBeCloseTo(86.8679, 3);
+    // 83.5256 with 1 dB and 150 K, then 0.9448 dB less path loss and 2.3956 dB less noise
+    expect(now.down!.cn0DbHz).toBeCloseTo(86.8661, 3);
   });
   it('differs on the uplink by the same but the noise, with no feed loss: the power is given at the feed', () => {
     const t = terms(craft.uplink.frequencyHz);
@@ -91,8 +91,8 @@ describe('gas, rain and noise over elevation', () => {
   /** P.676-13 Annex 1 at 2.245 and 2.067 GHz, 7.5 g/m3, sea level, computed with rftk from the published line data, dB. */
   const GAS = [[5, 0.38156, 0.37821], [10, 0.20081, 0.19908], [40, 0.05518, 0.05471], [90, 0.0355, 0.0352]] as const;
   const loss = (db: number) => 10 ** (-db / 10);
-  /** Ground noise above the 5 K of the zenith, at the LNA input, K. */
-  const LOW_GROUND_K = { 5: 9.3, 10: 4.35, 40: 0, 90: 0 };
+  /** Ground noise above the 5 K of the zenith, at the LNA input, K: the pattern summed point by point over the sphere, apart from the engine's rings. */
+  const LOW_GROUND_K = { 5: 9.374, 10: 4.432, 40: 0.035, 90: 0 };
 
   it('charges the gas loss of each elevation once in each direction', () => {
     const zenith = at(90);
@@ -112,7 +112,7 @@ describe('gas, rain and noise over elevation', () => {
       const systemK = (skyK + 5) * loss(0.5) + 290 * (1 - loss(0.5)) + lnaK;
       const { noise, down: link } = at(el);
       // The pattern picks up more ground at a low elevation than at the zenith.
-      expect(noise.skyK).toBeCloseTo(skyK, 2); expect(noise.systemK).toBeCloseTo(systemK + LOW_GROUND_K[el], 1);
+      expect(noise.skyK).toBeCloseTo(skyK, 2); expect(noise.systemK).toBeCloseTo(systemK + LOW_GROUND_K[el], 2);
       expect(link!.carrierDbw - link!.cn0DbHz).toBeCloseTo(10 * Math.log10(1.380649e-23 * noise.systemK), 3);
       return systemK;
     });
