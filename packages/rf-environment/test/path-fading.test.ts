@@ -227,3 +227,22 @@ describe('PathFading in PathEnvironment', () => {
     expect(Object.keys(env.snapshot().fading ?? {})).toHaveLength(1);
   });
 });
+
+describe('several dishes at one station', () => {
+  const small = { diameterM: 1.2, efficiency: 0.6 }; const large = { diameterM: 9, efficiency: 0.6 };
+  const { antenna: _, ...shared } = fading;
+  it('they see the same fade, the larger one less of it, on the way down and up', () => {
+    const { ctx } = rig();
+    const env = new PathEnvironment(ctx, { ...base, fading: shared }); const sigma = new PathFading(rig().ctx, shared);
+    const fades = [small, large].map((antenna) => { env.update({ rainRateMmH: 0, sources: [source('sat', 20, [12e9])], antenna }); return env.arrivals[0].fadeDb!; });
+    expect(Math.abs(fades[1])).toBeLessThan(Math.abs(fades[0]));
+    expect(fades[1] / fades[0]).toBeCloseTo(sigma.sigmaDb(12e9, 20, large) / sigma.sigmaDb(12e9, 20, small), 12);
+    const up = [small, large].map((antenna) => env.uplink([carrier(14e9)], { ...target, id: 'sat', antenna })[0].power as number);
+    const at = target.direction.elDeg;
+    expect(up[1] - up[0]).toBeCloseTo(env.fadeDb('sat', 14e9, at, small)! - env.fadeDb('sat', 14e9, at, large)!, 9);
+  });
+  it('a call without a dish throws when the config has none either', () => {
+    const env = new PathEnvironment(rig().ctx, { ...base, fading: shared });
+    expect(() => env.update({ rainRateMmH: 0, sources: [source('sat', 20, [12e9])] })).toThrow(/needs the dish/u);
+  });
+});

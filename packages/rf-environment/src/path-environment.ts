@@ -4,7 +4,7 @@
  */
 import type { AntennaArrival, AntennaNoiseInput, Direction, EquipmentContext, RfCarrier } from '@klgs/equipment';
 import { type PathGeometry, type PathLoss, type PathModel, pathLoss, rainLossDb, rainTiltDeg } from './path';
-import { PathFading, type PathFadingConfig, type PathFadingSaved } from './path-fading';
+import { type FadingAntenna, PathFading, type PathFadingConfig, type PathFadingSaved } from './path-fading';
 
 export interface PathEnvironmentConfig extends PathModel {
   /** Scintillation fading per path. Without it nothing fades and no random number is drawn. */
@@ -29,11 +29,15 @@ export interface PathArrival extends Omit<AntennaArrival, 'offAxisDeg'> {
 }
 
 export interface PathEnvironmentInput {
+  /** The dish at the station, for fading. Without it, the one in the fading config. */
+  antenna?: FadingAntenna;
   rainRateMmH: number;
   sources: readonly PathSource[];
 }
 
 export interface UplinkTarget extends Omit<PathSource, 'carriers' | 'kind'> {
+  /** The dish at the station, for fading. Without it, the one in the fading config. */
+  antenna?: FadingAntenna;
   /** Station feed frame to satellite port frame, degrees. */
   rotationShiftDeg?: number;
   /** `Antenna.pointingLossDb` toward this target. */
@@ -61,8 +65,8 @@ export class PathEnvironment {
     if (saved) this.restore(saved);
   }
 
-  /** Once per step. */
-  update({ rainRateMmH, sources }: PathEnvironmentInput): void {
+  /** Once per step, or once per step and dish at a station where each dish has its own sources. */
+  update({ rainRateMmH, sources, antenna }: PathEnvironmentInput): void {
     this.rainRateMmH = rainRateMmH;
     this.fading?.prune();
     this.arrivals = sources
@@ -70,7 +74,7 @@ export class PathEnvironment {
       .flatMap((source) =>
         source.carriers.map((carrier) => {
           const loss = this.pathLoss(source, carrier.frequency, rainTiltDeg(carrier.polarization, carrier.rotation));
-          const fadeDb = source.kind === 'space' ? this.fading?.step(source.id, carrier.frequency, source.direction.elDeg) : undefined;
+          const fadeDb = source.kind === 'space' ? this.fading?.step(source.id, carrier.frequency, source.direction.elDeg, antenna) : undefined;
           return {
             sourceId: source.id,
             direction: { ...source.direction },
@@ -95,8 +99,8 @@ export class PathEnvironment {
    * The fade on the path to a source at this frequency as of the last step or uplink, dB, for displays. Undefined with
    * fading off or before the path has been stepped. Changes nothing.
    */
-  fadeDb(sourceId: string, frequencyHz: number, elevationDeg: number): number | undefined {
-    return this.fading?.fadeDb(sourceId, frequencyHz, elevationDeg);
+  fadeDb(sourceId: string, frequencyHz: number, elevationDeg: number, antenna?: FadingAntenna): number | undefined {
+    return this.fading?.fadeDb(sourceId, frequencyHz, elevationDeg, antenna);
   }
 
   /** Gas and rain along boresight, for `Antenna.systemNoise`. The host adds `receiverK` and `aggregateK`. */
@@ -120,7 +124,7 @@ export class PathEnvironment {
     const shift = target.rotationShiftDeg;
     return txOutputs.map((carrier) => {
       const loss = this.pathLoss(path, carrier.frequency, rainTiltDeg(carrier.polarization, carrier.rotation));
-      const fadeDb = this.fading?.step(target.id, carrier.frequency, target.direction.elDeg) ?? 0;
+      const fadeDb = this.fading?.step(target.id, carrier.frequency, target.direction.elDeg, target.antenna) ?? 0;
       return {
         ...carrier,
         frequency: (carrier.frequency * target.dopplerFactor) as RfCarrier['frequency'],

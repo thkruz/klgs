@@ -19,4 +19,4 @@ Path losses for a ground station, and contracts for a composable RF environment:
 - A carrier with no polarization is charged rain at a tilt of 45 degrees.
 - `authoredRainCellFactor` is an authored single rain cell model, not a published method. A host may pass it as `rainPathFactor`.
 - `FeedIce` builds up and melts the ice on one antenna's feed from the load and heater the host gives it.
-- `PathFading` is off unless `PathEnvironmentConfig.fading` is given. It then fades each space path, downlink and uplink, with the size of P.618 scintillation from `rftk` and an authored first-order rate. The host saves and restores the random streams and the clock along with `snapshot()`. It is the only fading here.
+- `PathFading` is off unless `PathEnvironmentConfig.fading` is given. It then fades each space path, downlink and uplink, with the size of P.618 scintillation from `rftk` and an authored first-order rate. The host saves and restores the random streams and the clock along with `snapshot()`. Dishes that share a station share the fade; each call can name its dish, and a larger one averages more of it out. It is the only fading here.
