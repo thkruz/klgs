@@ -24,9 +24,9 @@ function rig() {
     g.flightText('sim', JSON.stringify(hello));
     schedules.length = 0;
   };
-  const hk = (linkMode: 0 | 1, soc: number) => {
+  const hk = (linkMode: 0 | 1, soc: number, utcMs = NOW, missionElapsedS = 0, seq = 0) => {
     const ch = { physical: null, simulated: soc, effective: soc, source: 2, policy: 1, quality: 0, sampleAgeMs: 0 };
-    g.flightBinary('sim', encode({ kind: 'housekeeping', utcMs: NOW, playback: false, seq: 0, mode: 1, missionElapsedS: 0, contact: 1, sun: 2, linkMode, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, captureState: 0, recorderDepth: 0, bootCount: 1 } as never));
+    g.flightBinary('sim', encode({ kind: 'housekeeping', utcMs, playback: false, seq, mode: 1, missionElapsedS, contact: 1, sun: 2, linkMode, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, captureState: 0, recorderDepth: 0, bootCount: 1 } as never));
   };
   const say = (m: ClientMessage, role: Role = 'instructor') => g.handleMessage(role, m, 'FLIGHT');
   return { g, at, connect, hk, say, schedules };
@@ -61,15 +61,41 @@ describe('the instructor sets the time', () => {
     expect(r.say({ type: 'schedule_generate', options: { rate: 30 } } as never)).toBeNull(); expect(r.say({ type: 'time_set', utcMs: NOW })).toBeNull();
     expect(r.say({ type: 'schedule_send' })).toBeNull(); expect(r.schedules.map((s) => [s.rate, !!s.keepState, s.linkMode])).toEqual([[1, true, 'ENGINEERING'], [30, false, 'MISSION']]);
   });
-  it('gives a picture the mission time of its capture, and none from before the clock was set', () => {
-    const r = rig(); r.connect(); r.hk(0, 80); const utcMs = NOW + 47 * 60_000;
-    r.say({ type: 'time_set', utcMs, rate: 10 }); r.at.ms = NOW + 60_000;
+  describe('gives a picture the mission time of its capture', () => {
+    const start = NOW + 47 * 60_000;
     const image = (imageId: number, capturedUtcMs: number) => ({ imageId, length: 5, crc32: imageId, capturedUtcMs });
-    expect(r.say({ type: 'command', target: 'sim', name: 'LIST_IMAGES' } as never)).toBeNull();
-    const { commandId } = r.g.snapshot('instructor', 0).view!.commands[0];
-    const answer = (stage: number, payload: object) => r.g.flightBinary('sim', encode({ kind: 'verification', seq: stage, utcMs: NOW, playback: false, commandId, stage, reason: 0, payload } as never));
-    answer(1, { type: 'none' }); answer(2, { type: 'list', images: [image(1, NOW - 1000), image(2, NOW + 20_000)] });
-    expect(r.g.snapshot('instructor', 0).view!.imageCatalog.map((e) => [e.imageId, e.capturedMissionMs])).toEqual([[2, utcMs + 200_000], [1, null]]);
+    /** Time set to [start] at rate 10; the clock of the craft is [ahead] ms ahead of the ground's. */
+    const flown = (ahead = 0) => {
+      const r = rig(); r.connect(); r.hk(0, 80); r.say({ type: 'time_set', utcMs: start, rate: 10 }); let seq = 100;
+      const ack = () => r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId }));
+      const hk = (missionElapsedS: number) => { r.at.ms += 100; r.hk(0, 80, r.at.ms + ahead, missionElapsedS, seq++); };
+      const list = (...images: ReturnType<typeof image>[]) => {
+        expect(r.say({ type: 'command', target: 'sim', name: 'LIST_IMAGES' } as never)).toBeNull();
+        const { commandId } = r.g.snapshot('instructor', 0).view!.commands.filter((c) => c.name === 'LIST_IMAGES').sort((x, y) => y.commandId - x.commandId)[0];
+        for (const stage of [1, 2]) r.g.flightBinary('sim', encode({ kind: 'verification', seq: seq++, utcMs: r.at.ms + ahead, playback: false, commandId, stage, reason: 0, payload: stage === 2 ? { type: 'list', images } : { type: 'none' } } as never));
+        return Object.fromEntries(r.g.snapshot('instructor', 0).view!.imageCatalog.map((e) => [e.imageId, e.capturedMissionMs]));
+      };
+      return { ...r, ack, hk, list };
+    };
+    it('also when the clock of the craft is off, and none from before the clock was set', () => {
+      for (const ahead of [0, 5000, -5000]) {
+        const f = flown(ahead); f.ack(); f.at.ms = NOW + 59_900; f.hk(600);
+        expect(f.list(image(1, NOW - 1000 + ahead), image(2, NOW + 20_000 + ahead))).toEqual({ 1: null, 2: start + 200_000 });
+      }
+    });
+    it('none while the craft has not confirmed the schedule, and the right one after that', () => {
+      const f = flown(); f.at.ms = NOW + 20_000; f.hk(3020); expect(f.list(image(1, NOW + 5000))).toEqual({ 1: null });
+      f.ack(); f.hk(202); expect(f.list(image(1, NOW + 5000))).toEqual({ 1: start + 202_000 - (f.at.ms - NOW - 5000) * 10 });
+    });
+    it('none once the craft has lost the schedule', () => {
+      const f = flown(); f.ack(); f.at.ms = NOW + 160_000; f.hk(0); expect(f.list(image(1, NOW + 40_000), image(2, f.at.ms))).toEqual({ 1: null, 2: null });
+    });
+    it('also for a picture from before the schedule was extended', () => {
+      const f = flown(); f.ack(); f.at.ms = NOW + 59_900; f.hk(600);
+      f.at.ms = NOW + (f.schedules[0].validForS / 10 - 20) * 1000; f.g.timeTick(); expect(f.schedules).toHaveLength(2);
+      f.ack(); f.at.ms += 9900; f.hk(100);
+      expect(f.list(image(1, NOW - 5000), image(2, NOW + 60_000))).toEqual({ 1: null, 2: start + 600_000 });
+    });
   });
   it('refuses an operator, a bad value and a craft that is not connected', () => {
     const r = rig();

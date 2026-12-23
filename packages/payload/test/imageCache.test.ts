@@ -60,7 +60,11 @@ describe('ImageCache', () => {
     expect(c.catalog()[0]).toMatchObject({ capturedUtcMs: 1000, capturedMissionMs: 5_001_000 });
     const again = new ImageCache(dir, 'sim'); again.setList([], 1500);
     expect(again.catalog()[0]).toMatchObject({ onBoard: false, capturedMissionMs: 5_001_000 });
+    again.setList([entry(1000)], 1550, (ms) => ms + 9_000_000);
+    expect(again.catalog()[0]).toMatchObject({ onBoard: true, capturedMissionMs: 5_001_000 });
     again.setList([entry(2000)], 1600);
     expect(again.catalog()[0]).toMatchObject({ capturedUtcMs: 2000, capturedMissionMs: null });
+    again.setList([entry(2000)], 1700, (ms) => ms + 1);
+    expect(again.catalog()[0]).toMatchObject({ capturedMissionMs: 2001 });
   });
 });

@@ -63,12 +63,12 @@ export class ImageCache {
     im.attitude = a; this.save();
   }
 
-  /** [missionMs] gives the mission time of a capture, or null when unknown. What an earlier list found stays: the clock may have been moved since. */
+  /** [missionMs] gives the mission time of a capture, or null when unknown. What was found before stays: the clock may have been moved since. */
   setList(images: ListedImage[], nowMs: number, missionMs: (capturedUtcMs: number) => number | null = () => null) {
     const before = this.idx.list;
     this.idx.list = images.map((e) => {
-      const known = before.find((b) => b.imageId === e.imageId && b.crc32 === e.crc32 && b.capturedUtcMs === e.capturedUtcMs);
-      const capturedMissionMs = known ? known.capturedMissionMs : missionMs(e.capturedUtcMs) ?? undefined;
+      const same = (b: ListedImage | CachedImage) => b.imageId === e.imageId && b.crc32 === e.crc32 && b.capturedUtcMs === e.capturedUtcMs;
+      const capturedMissionMs = before.find(same)?.capturedMissionMs ?? this.idx.images.find(same)?.capturedMissionMs ?? missionMs(e.capturedUtcMs) ?? undefined;
       return { imageId: e.imageId, length: e.length, crc32: e.crc32, capturedUtcMs: e.capturedUtcMs, ...(capturedMissionMs === undefined ? {} : { capturedMissionMs }) };
     });
     this.idx.listedAtMs = nowMs;

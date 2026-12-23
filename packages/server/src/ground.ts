@@ -368,7 +368,7 @@ export class Ground implements ReplayHost {
     for (const id of ['sim', 'phone'] as const) {
       const rec = r.sent[id];
       if (!rec) continue;
-      this.t[id].scheduleSent = { sentAtMs: rec.sentAtMs, ackAtMs: rec.ackAtMs, missionId: rec.missionId, schedule: rec.schedule, contactsBefore: rec.contactsBefore };
+      this.t[id].scheduleSent = { sentAtMs: rec.sentAtMs, ackAtMs: rec.ackAtMs, missionId: rec.missionId, schedule: rec.schedule, contactsBefore: rec.contactsBefore, runningSinceUtcMs: rec.runningSinceUtcMs };
       // The craft's mission clock started when it received the schedule; the first housekeeping packet after the reconnect replaces this estimate.
       this.t[id].clockAnchor = { realMs: rec.sentAtMs, missionS: 0 };
     }
@@ -1103,7 +1103,7 @@ export class Ground implements ReplayHost {
     }
     if (v.payload.type === 'list') {
       for (const e of v.payload.images) s.imageList.set(e.imageId, e);
-      this.imageCaches[s.id].setList(v.payload.images, this.now(), (ms) => this.missionTimeAt(s, ms));
+      this.imageCaches[s.id].setList(v.payload.images, this.now(), (ms) => captureMissionMs(s, ms));
       void this.resolveAttitudes(s.id);
     }
     this.event('verification', s.id, { commandId: v.commandId, stage: rec.stage, reason: rec.reason });
@@ -1357,7 +1357,10 @@ export class Ground implements ReplayHost {
       made.schedule.keepState = true;
     } catch (e) { return `the time cannot be set: ${(e as Error).message}`; }
     this.event(renewal ? 'time_extended' : 'time_set', target, { utcMs, rate });
-    return this.sendSchedule(target, made) ? null : 'no connected target selected';
+    const before = s.scheduleSent;
+    if (!this.sendSchedule(target, made)) return 'no connected target selected';
+    if (renewal && before) s.scheduleSent!.runningSinceUtcMs = before.runningSinceUtcMs ?? before.schedule.startUtcMs;
+    return null;
   }
 
   /** A schedule that set the time is extended shortly before it ends (at rate 60 after 12 minutes), or the craft would refuse commands. */
@@ -1646,12 +1649,6 @@ export class Ground implements ReplayHost {
   }
 
   // ---------- snapshots ----------
-  /** Mission time at the moment [realMs], from the schedule in use. Null without a schedule, or for a moment before it was sent. */
-  private missionTimeAt(s: TargetState, realMs: number): number | null {
-    const sent = s.scheduleSent, clockS = this.estClockS(s).s;
-    if (!sent || clockS === null || realMs < sent.sentAtMs) return null;
-    return Math.round(sent.schedule.startUtcMs + clockS * 1000 - (this.now() - realMs) * sent.schedule.rate);
-  }
   private estClockS(s: TargetState): { s: number | null; estimated: boolean } {
     if (!s.clockAnchor) return { s: null, estimated: true };
     const fresh = !s.tm.stale();
@@ -2023,6 +2020,17 @@ function missionMs(s: TargetState, packetUtcMs: number): number | null {
   const sent = s.scheduleSent;
   if (sent && (sent.ackAtMs === null || (s.tm.receivedAt('housekeeping') ?? 0) < sent.ackAtMs)) return null;
   return missionTimeMs(packetUtcMs, s.tm.last('housekeeping'), sent?.schedule ?? null);
+}
+
+/**
+ * Mission time of a picture taken at [capturedUtcMs] on the craft's clock. Null without a schedule, while the craft runs none
+ * (it reports 0 then), and for a picture from before the clock was set: that one belongs to a timeline that is over.
+ */
+function captureMissionMs(s: TargetState, capturedUtcMs: number): number | null {
+  const sent = s.scheduleSent;
+  if (!sent || !s.tm.last('housekeeping')?.missionElapsedS) return null;
+  const at = missionMs(s, capturedUtcMs);
+  return at === null || at < (sent.runningSinceUtcMs ?? sent.schedule.startUtcMs) ? null : Math.round(at);
 }
 
 /** Keep the two latest reported positions, at mission time. */
