@@ -47,6 +47,7 @@ Integers above 2^53 - 1 are a `bigint`, all others are a `number`.
 ## Choices to know about
 
 - **Primary block as an integrity target.** RFC 9173 Appendix A.3 computes this HMAC with an extra byte string head that section 3.7 does not have. Erratum 9192 reports the difference and is not yet verified. The default follows section 3.7. Set `wrapPrimaryTarget` to match the published example.
+- **Order of signatures.** Signing the primary block removes its CRC, which breaks an earlier signature whose scope covers the primary block. `addBib` refuses that order. Sign the primary block first, or in the same integrity block.
 - **Creation time zero.** Such a bundle needs a bundle age block. The first published examples A.1, A.2 and A.4 lack it (verified erratum 9291), so `decodeBundle` refuses them.
 - **Primary block without a CRC.** RFC 9171 allows it only when an integrity block targets the primary block. The package does not check this, because the RFC 9173 examples do not follow it.
 - **Key length.** RFC 9173 asks for a key as long as the HMAC output. The package accepts any length above zero, because the RFC examples use 16 bytes.
@@ -62,4 +63,4 @@ Integers above 2^53 - 1 are a `bigint`, all others are a `number`.
 
 ## Tests
 
-`npx vitest run packages/bundle-protocol`. The integrity examples of RFC 9173 Appendix A.1, A.3 and A.4 are compared byte for byte. The TCPCL and LTP bytes were written by hand from the figures in the RFCs, because those RFCs have no complete example messages. The output has not been checked with Wireshark.
+`npx vitest run packages/bundle-protocol`. The integrity examples of RFC 9173 Appendix A.1, A.3 and A.4 are compared byte for byte. The TCPCL and LTP bytes were written by hand from the figures in the RFCs, because those RFCs have no complete example messages. Simulated TCPCLv4, LTP and bundle traffic was also opened with `tshark` 5.0.1, which decoded it without errors. That traffic had no TCPCL refusals or rejections, no LTP cancellation, no repair after loss and no LTP green data. `tshark` does not check the HMAC values.

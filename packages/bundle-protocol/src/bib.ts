@@ -83,12 +83,18 @@ export function addBib(bundle: Bundle, o: BibOptions): Bundle {
   if (used.has(number)) throw new RangeError(`block number ${number} is taken`);
   // An encrypted integrity block cannot be read, so its targets are not known here.
   const locked = securityBlocks(bundle, BlockType.confidentiality).flatMap((s) => s.asb.targets);
-  const signed = bundle.blocks.filter((b) => b.type === BlockType.integrity && !locked.includes(b.number)).flatMap((b) => decodeSecurityBlock(b.data).targets);
+  const readable = bundle.blocks.filter((b) => b.type === BlockType.integrity && !locked.includes(b.number)).map((b) => decodeSecurityBlock(b.data));
+  const signed = readable.flatMap((s) => s.targets);
   for (const t of o.targets) {
     const type = bundle.blocks.find((b) => b.number === t)?.type;
     if (t !== 0 && type === undefined) throw new RangeError(`the bundle has no block ${t}`);
     if (type === BlockType.integrity || type === BlockType.confidentiality) throw new RangeError(`block ${t} is a security block and cannot be a target`);
     if (locked.includes(t) || signed.includes(t)) throw new RangeError(`block ${t} already has a security block`);
+  }
+  // Signing the primary block removes its CRC, which changes the input of every earlier HMAC that covers the primary block.
+  const coversPrimary = (s: SecurityBlock) => s.contextId === BIB_HMAC_SHA2 && (Number(new Map(s.parameters).get(PARAM.scope) ?? ALL_SCOPE) & ScopeFlag.primaryBlock) !== 0;
+  if (o.targets.includes(0) && bundle.primary.crcType !== 0 && readable.some(coversPrimary)) {
+    throw new RangeError('an earlier integrity block covers the primary block with its CRC: sign the primary block first, or in the same integrity block');
   }
   const strip = <T extends Bundle['primary'] | Block>(x: T, n: number): T => (o.targets.includes(n) ? { ...x, crcType: 0 } : x);
   const clean: Bundle = { primary: strip(bundle.primary, 0), blocks: bundle.blocks.map((b) => strip(b, b.number)) };

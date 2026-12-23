@@ -122,6 +122,19 @@ describe('integrity blocks', () => {
     expect([verifyBib(both, 3, KEY).ok, verifyBib(both, 4, KEY).ok]).toEqual([true, true]);
   });
 
+  it('does not break an earlier signature when it signs the primary block', () => {
+    const o = { key: KEY, source: 'ipn:2.1' };
+    const withCrc: Bundle = { ...plainBundle(2), primary: { ...primary, crcType: 2 } };
+    // The first HMAC covers the primary block with its CRC. Signing the primary block removes that CRC.
+    expect(() => addBib(addBib(withCrc, { ...o, targets: [1] }), { ...o, targets: [0] })).toThrow(/sign the primary block first/);
+    const unscoped = addBib(addBib(withCrc, { ...o, targets: [1], scopeFlags: 0 }), { ...o, targets: [0] });
+    const primaryFirst = addBib(addBib(withCrc, { ...o, targets: [0] }), { ...o, targets: [1] });
+    const noCrc = addBib(addBib(plainBundle(2), { ...o, targets: [1] }), { ...o, targets: [0] });
+    for (const b of [unscoped, primaryFirst, noCrc]) expect(b.blocks.filter((x) => x.type === BlockType.integrity).map((x) => verifyBib(b, x.number, KEY).ok)).toEqual([true, true]);
+    const together = addBib(withCrc, { ...o, targets: [0, 1] });
+    expect(verifyBib(together, together.blocks[0].number, KEY).ok).toBe(true);
+  });
+
   it('refuses a security block with repeated targets', () => {
     expect(() => decodeSecurityBlock(unhex('8201010100820282020182 8080'))).toThrow(WireError);
   });
