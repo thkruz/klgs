@@ -36,9 +36,9 @@ export class CommandNetwork {
   private readonly net: GroundNetwork;
   private readonly recorder: NetworkCapture;
   private readonly ops;
-  /** Time of the network, and the time of the computer when it was set. */
   /** When the network started, in computer time. There is no traffic from before. */
   readonly startMs: number;
+  /** Time of the network, and the time of the computer when it was set. */
   private atMs: number;
   private clockMs: number;
   private readonly recent: NetworkView['bundles'] = [];
