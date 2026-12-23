@@ -1,0 +1,2092 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SpaceSystem xmlns="http://www.omg.org/spec/XTCE/20180204" name="KLSAT" shortDescription="KLSAT protocol 2. Generated from the mission dictionary; do not edit.">
+  <Header version="2" validationStatus="Working"/>
+  <TelemetryMetaData>
+    <ParameterTypeSet>
+      <IntegerParameterType name="u3" signed="false" sizeInBits="3">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="3"/>
+      </IntegerParameterType>
+      <IntegerParameterType name="u1" signed="false" sizeInBits="1">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="1"/>
+      </IntegerParameterType>
+      <IntegerParameterType name="u11" signed="false" sizeInBits="11">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="11"/>
+      </IntegerParameterType>
+      <IntegerParameterType name="u2" signed="false" sizeInBits="2">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="2"/>
+      </IntegerParameterType>
+      <IntegerParameterType name="u14" signed="false" sizeInBits="14">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="14"/>
+      </IntegerParameterType>
+      <IntegerParameterType name="u16" signed="false" sizeInBits="16">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="16"/>
+      </IntegerParameterType>
+      <AbsoluteTimeParameterType name="unix_ms">
+        <Encoding units="seconds" scale="0.001">
+          <IntegerDataEncoding encoding="unsigned" sizeInBits="64"/>
+        </Encoding>
+        <ReferenceTime>
+          <Epoch>UNIX</Epoch>
+        </ReferenceTime>
+      </AbsoluteTimeParameterType>
+      <BooleanParameterType name="bool_1">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="1"/>
+      </BooleanParameterType>
+      <EnumeratedParameterType name="enum_mode">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="SAFE"/>
+          <Enumeration value="1" label="NOMINAL"/>
+          <Enumeration value="2" label="POWER_SAVE"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <IntegerParameterType name="u32_s" signed="false" sizeInBits="32">
+        <UnitSet>
+          <Unit>s</Unit>
+        </UnitSet>
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="32"/>
+      </IntegerParameterType>
+      <EnumeratedParameterType name="enum_contact">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="NO"/>
+          <Enumeration value="1" label="YES"/>
+          <Enumeration value="2" label="UNKNOWN"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <EnumeratedParameterType name="enum_sun">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="UMBRA"/>
+          <Enumeration value="1" label="PENUMBRA"/>
+          <Enumeration value="2" label="SUNLIT"/>
+          <Enumeration value="3" label="UNKNOWN"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <EnumeratedParameterType name="enum_linkMode">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="ENGINEERING"/>
+          <Enumeration value="1" label="MISSION"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <FloatParameterType name="f32_percent" sizeInBits="32">
+        <UnitSet>
+          <Unit>%</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_BATT_SOC_limits" sizeInBits="32">
+        <UnitSet>
+          <Unit>%</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+        <DefaultAlarm>
+          <StaticAlarmRanges>
+            <WarningRange minInclusive="30"/>
+            <CriticalRange minInclusive="15"/>
+          </StaticAlarmRanges>
+        </DefaultAlarm>
+      </FloatParameterType>
+      <EnumeratedParameterType name="enum_source">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="NONE"/>
+          <Enumeration value="1" label="PHYSICAL"/>
+          <Enumeration value="2" label="SIMULATED"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <EnumeratedParameterType name="enum_policy">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="PHYSICAL"/>
+          <Enumeration value="1" label="SIMULATED"/>
+          <Enumeration value="2" label="AUTO"/>
+          <Enumeration value="3" label="OVERRIDE"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <EnumeratedParameterType name="enum_quality">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="GOOD"/>
+          <Enumeration value="1" label="STALE"/>
+          <Enumeration value="2" label="UNAVAILABLE"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <IntegerParameterType name="u32_ms" signed="false" sizeInBits="32">
+        <UnitSet>
+          <Unit>ms</Unit>
+        </UnitSet>
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="32"/>
+      </IntegerParameterType>
+      <FloatParameterType name="f32_V" sizeInBits="32">
+        <UnitSet>
+          <Unit>V</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_BATT_V_limits" sizeInBits="32">
+        <UnitSet>
+          <Unit>V</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+        <DefaultAlarm>
+          <StaticAlarmRanges>
+            <WarningRange minInclusive="3.5" maxInclusive="4.3"/>
+            <CriticalRange minInclusive="3.3" maxInclusive="4.4"/>
+          </StaticAlarmRanges>
+        </DefaultAlarm>
+      </FloatParameterType>
+      <FloatParameterType name="f32_A" sizeInBits="32">
+        <UnitSet>
+          <Unit>A</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_BATT_I_limits" sizeInBits="32">
+        <UnitSet>
+          <Unit>A</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+        <DefaultAlarm>
+          <StaticAlarmRanges>
+            <WarningRange minInclusive="-1.2" maxInclusive="1.8"/>
+            <CriticalRange minInclusive="-2" maxInclusive="2.4"/>
+          </StaticAlarmRanges>
+        </DefaultAlarm>
+      </FloatParameterType>
+      <FloatParameterType name="f32_degC" sizeInBits="32">
+        <UnitSet>
+          <Unit>°C</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_BATT_T_limits" sizeInBits="32">
+        <UnitSet>
+          <Unit>°C</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+        <DefaultAlarm>
+          <StaticAlarmRanges>
+            <WarningRange minInclusive="5" maxInclusive="40"/>
+            <CriticalRange minInclusive="0" maxInclusive="45"/>
+          </StaticAlarmRanges>
+        </DefaultAlarm>
+      </FloatParameterType>
+      <FloatParameterType name="f32_W" sizeInBits="32">
+        <UnitSet>
+          <Unit>W</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_EPS_LOAD_limits" sizeInBits="32">
+        <UnitSet>
+          <Unit>W</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+        <DefaultAlarm>
+          <StaticAlarmRanges>
+            <WarningRange maxInclusive="3"/>
+            <CriticalRange maxInclusive="4"/>
+          </StaticAlarmRanges>
+        </DefaultAlarm>
+      </FloatParameterType>
+      <FloatParameterType name="f32_lx" sizeInBits="32">
+        <UnitSet>
+          <Unit>lx</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <IntegerParameterType name="u8" signed="false" sizeInBits="8">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+      </IntegerParameterType>
+      <EnumeratedParameterType name="enum_captureState">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="IDLE"/>
+          <Enumeration value="1" label="CAPTURING"/>
+          <Enumeration value="2" label="STORED"/>
+          <Enumeration value="3" label="FAILED"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <IntegerParameterType name="u16_frames" signed="false" sizeInBits="16">
+        <UnitSet>
+          <Unit>frames</Unit>
+        </UnitSet>
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="16"/>
+      </IntegerParameterType>
+      <FloatParameterType name="f32_hPa" sizeInBits="32">
+        <UnitSet>
+          <Unit>hPa</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_cm" sizeInBits="32">
+        <UnitSet>
+          <Unit>cm</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_m_s2" sizeInBits="32">
+        <UnitSet>
+          <Unit>m/s2</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_rad_s" sizeInBits="32">
+        <UnitSet>
+          <Unit>rad/s</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_uT" sizeInBits="32">
+        <UnitSet>
+          <Unit>uT</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32" sizeInBits="32">
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <IntegerParameterType name="u32_bytes" signed="false" sizeInBits="32">
+        <UnitSet>
+          <Unit>bytes</Unit>
+        </UnitSet>
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="32"/>
+      </IntegerParameterType>
+      <IntegerParameterType name="u32" signed="false" sizeInBits="32">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="32"/>
+      </IntegerParameterType>
+      <BinaryParameterType name="rest_of_packet">
+        <BinaryDataEncoding>
+          <SizeInBits>
+            <DynamicValue>
+              <ParameterInstanceRef parameterRef="CCSDS_PKT_LEN"/>
+              <LinearAdjustment slope="8" intercept="-176"/>
+            </DynamicValue>
+          </SizeInBits>
+        </BinaryDataEncoding>
+      </BinaryParameterType>
+      <EnumeratedParameterType name="enum_stage">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="1" label="ACCEPTED"/>
+          <Enumeration value="2" label="COMPLETED"/>
+          <Enumeration value="3" label="REJECTED"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <EnumeratedParameterType name="enum_reason">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="NONE"/>
+          <Enumeration value="1" label="UNKNOWN_OPCODE"/>
+          <Enumeration value="2" label="BAD_ARGUMENTS"/>
+          <Enumeration value="3" label="WRONG_MODE"/>
+          <Enumeration value="4" label="NO_CONTACT"/>
+          <Enumeration value="5" label="DUPLICATE"/>
+          <Enumeration value="6" label="BUSY"/>
+          <Enumeration value="7" label="NOT_FOUND"/>
+          <Enumeration value="8" label="ENVIRONMENT_UNKNOWN"/>
+          <Enumeration value="9" label="HARDWARE_FAILURE"/>
+          <Enumeration value="10" label="LOW_BATTERY"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <FloatParameterType name="f32_deg" sizeInBits="32">
+        <UnitSet>
+          <Unit>deg</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_km" sizeInBits="32">
+        <UnitSet>
+          <Unit>km</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_km_s" sizeInBits="32">
+        <UnitSet>
+          <Unit>km/s</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <EnumeratedParameterType name="enum_gpsState">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="OFF"/>
+          <Enumeration value="1" label="PERMISSION_DENIED"/>
+          <Enumeration value="2" label="NO_FIX"/>
+          <Enumeration value="3" label="FIX_2D"/>
+          <Enumeration value="4" label="FIX_3D"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <FloatParameterType name="f32_dB-Hz" sizeInBits="32">
+        <UnitSet>
+          <Unit>dB-Hz</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_m" sizeInBits="32">
+        <UnitSet>
+          <Unit>m</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_s" sizeInBits="32">
+        <UnitSet>
+          <Unit>s</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <EnumeratedParameterType name="enum_netPosState">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="OFF"/>
+          <Enumeration value="1" label="NO_POSITION"/>
+          <Enumeration value="2" label="POSITION"/>
+          <Enumeration value="3" label="PERMISSION_DENIED"/>
+          <Enumeration value="4" label="UNAVAILABLE"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <FloatParameterType name="f32_rpm" sizeInBits="32">
+        <UnitSet>
+          <Unit>rpm</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <FloatParameterType name="f32_A_m_2" sizeInBits="32">
+        <UnitSet>
+          <Unit>A m^2</Unit>
+        </UnitSet>
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatParameterType>
+      <EnumeratedParameterType name="enum_controlMode">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="OFF"/>
+          <Enumeration value="1" label="DETUMBLE"/>
+          <Enumeration value="2" label="SUN_POINTING"/>
+          <Enumeration value="3" label="WAIT_FOR_SUN"/>
+          <Enumeration value="4" label="NADIR_POINTING"/>
+          <Enumeration value="5" label="DRIFT"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <EnumeratedParameterType name="enum_modeReason">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="START"/>
+          <Enumeration value="1" label="COMMAND"/>
+          <Enumeration value="2" label="LOW_BATTERY"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <BooleanParameterType name="bool_8">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+      </BooleanParameterType>
+      <EnumeratedParameterType name="enum_pointing">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="OFF"/>
+          <Enumeration value="1" label="SUN"/>
+          <Enumeration value="2" label="NADIR"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <EnumeratedParameterType name="enum_heaterSetting">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="AUTO"/>
+          <Enumeration value="1" label="ON"/>
+          <Enumeration value="2" label="OFF"/>
+          <Enumeration value="255" label="NOT_FITTED"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <EnumeratedParameterType name="enum_gyroSetting">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="MAIN"/>
+          <Enumeration value="1" label="SPARE"/>
+          <Enumeration value="255" label="NOT_FITTED"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <EnumeratedParameterType name="enum_downlinkRateSetting">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="HIGH"/>
+          <Enumeration value="1" label="LOW"/>
+          <Enumeration value="255" label="NOT_FITTED"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+      <EnumeratedParameterType name="enum_cameraCoverSetting">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="OPEN"/>
+          <Enumeration value="1" label="CLOSED"/>
+          <Enumeration value="255" label="NOT_FITTED"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
+    </ParameterTypeSet>
+    <ParameterSet>
+      <Parameter name="CCSDS_VERSION" parameterTypeRef="u3" shortDescription="Packet version number, 0."/>
+      <Parameter name="CCSDS_TYPE" parameterTypeRef="u1" shortDescription="0 telemetry, 1 telecommand."/>
+      <Parameter name="CCSDS_SEC_HDR" parameterTypeRef="u1" shortDescription="Secondary header flag, 1."/>
+      <Parameter name="CCSDS_APID" parameterTypeRef="u11" shortDescription="Application process identifier."/>
+      <Parameter name="CCSDS_SEQ_FLAGS" parameterTypeRef="u2" shortDescription="3: unsegmented."/>
+      <Parameter name="CCSDS_SEQ_COUNT" parameterTypeRef="u14" shortDescription="Per APID and sender, wraps 16383 to 0."/>
+      <Parameter name="CCSDS_PKT_LEN" parameterTypeRef="u16" shortDescription="Bytes of the data field minus one."/>
+      <Parameter name="TM_UTC_MS" parameterTypeRef="unix_ms" shortDescription="Time the content was sampled, sent as Unix epoch milliseconds."/>
+      <Parameter name="TM_PLAYBACK" parameterTypeRef="bool_1" shortDescription="Recorded during loss of contact and sent later."/>
+      <Parameter name="HK_mode" parameterTypeRef="enum_mode" shortDescription="Operating mode of the craft. SAFE skips scheduled captures; POWER_SAVE sleeps between contacts. Set by SET_MODE.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="mode"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="HK_missionElapsedS" parameterTypeRef="u32_s" shortDescription="Scaled mission seconds since the schedule started. 0 when no schedule is loaded.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="missionElapsedS"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="HK_contact" parameterTypeRef="enum_contact" shortDescription="Whether the schedule says the craft is in contact with the ground station (AOS to LOS).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="contact"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="HK_sun" parameterTypeRef="enum_sun" shortDescription="Sun state from the schedule: umbra, penumbra or sunlit. Penumbra counts as sunlit for power generation.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="sun"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="HK_linkMode" parameterTypeRef="enum_linkMode" shortDescription="ENGINEERING: packets flow regardless of contact. MISSION: no live packets without contact; frames are recorded and played back after the next AOS.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="linkMode"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_SOC_physical" parameterTypeRef="f32_percent" shortDescription="Physical sample of BATT_SOC from the phone, when one exists. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_SOC.physical"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_SOC_simulated" parameterTypeRef="f32_percent" shortDescription="Simulated value of BATT_SOC from the ground-supplied schedule and the flight power model. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_SOC.simulated"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_SOC" parameterTypeRef="f32_BATT_SOC_limits" shortDescription="Effective value of channel BATT_SOC: the value the policy selects (physical, simulated or an instructor override). NaN means no sample.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_SOC"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_SOC_source" parameterTypeRef="enum_source" shortDescription="Where the effective value of BATT_SOC came from: none, physical or simulated.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_SOC.source"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_SOC_policy" parameterTypeRef="enum_policy" shortDescription="Source policy of BATT_SOC: PHYSICAL, SIMULATED, AUTO (physical while fresh, else simulated) or OVERRIDE (an injected value until it expires).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_SOC.policy"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_SOC_quality" parameterTypeRef="enum_quality" shortDescription="Quality of the effective value of BATT_SOC: good, stale (older than 5 s) or unavailable.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_SOC.quality"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_SOC_sampleAgeMs" parameterTypeRef="u32_ms" shortDescription="Age of the effective sample of BATT_SOC. A stale sample keeps its last value and its age.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_SOC.sampleAgeMs"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_V_physical" parameterTypeRef="f32_V" shortDescription="Physical sample of BATT_V from the phone, when one exists. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_V.physical"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_V_simulated" parameterTypeRef="f32_V" shortDescription="Simulated value of BATT_V from the ground-supplied schedule and the flight power model. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_V.simulated"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_V" parameterTypeRef="f32_BATT_V_limits" shortDescription="Effective value of channel BATT_V: the value the policy selects (physical, simulated or an instructor override). NaN means no sample.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_V"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_V_source" parameterTypeRef="enum_source" shortDescription="Where the effective value of BATT_V came from: none, physical or simulated.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_V.source"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_V_policy" parameterTypeRef="enum_policy" shortDescription="Source policy of BATT_V: PHYSICAL, SIMULATED, AUTO (physical while fresh, else simulated) or OVERRIDE (an injected value until it expires).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_V.policy"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_V_quality" parameterTypeRef="enum_quality" shortDescription="Quality of the effective value of BATT_V: good, stale (older than 5 s) or unavailable.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_V.quality"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_V_sampleAgeMs" parameterTypeRef="u32_ms" shortDescription="Age of the effective sample of BATT_V. A stale sample keeps its last value and its age.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_V.sampleAgeMs"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_I_physical" parameterTypeRef="f32_A" shortDescription="Physical sample of BATT_I from the phone, when one exists. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_I.physical"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_I_simulated" parameterTypeRef="f32_A" shortDescription="Simulated value of BATT_I from the ground-supplied schedule and the flight power model. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_I.simulated"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_I" parameterTypeRef="f32_BATT_I_limits" shortDescription="Effective value of channel BATT_I: the value the policy selects (physical, simulated or an instructor override). NaN means no sample.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_I"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_I_source" parameterTypeRef="enum_source" shortDescription="Where the effective value of BATT_I came from: none, physical or simulated.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_I.source"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_I_policy" parameterTypeRef="enum_policy" shortDescription="Source policy of BATT_I: PHYSICAL, SIMULATED, AUTO (physical while fresh, else simulated) or OVERRIDE (an injected value until it expires).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_I.policy"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_I_quality" parameterTypeRef="enum_quality" shortDescription="Quality of the effective value of BATT_I: good, stale (older than 5 s) or unavailable.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_I.quality"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_I_sampleAgeMs" parameterTypeRef="u32_ms" shortDescription="Age of the effective sample of BATT_I. A stale sample keeps its last value and its age.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_I.sampleAgeMs"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_T_physical" parameterTypeRef="f32_degC" shortDescription="Physical sample of BATT_T from the phone, when one exists. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_T.physical"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_T_simulated" parameterTypeRef="f32_degC" shortDescription="Simulated value of BATT_T from the ground-supplied schedule and the flight power model. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_T.simulated"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_T" parameterTypeRef="f32_BATT_T_limits" shortDescription="Effective value of channel BATT_T: the value the policy selects (physical, simulated or an instructor override). NaN means no sample.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_T"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_T_source" parameterTypeRef="enum_source" shortDescription="Where the effective value of BATT_T came from: none, physical or simulated.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_T.source"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_T_policy" parameterTypeRef="enum_policy" shortDescription="Source policy of BATT_T: PHYSICAL, SIMULATED, AUTO (physical while fresh, else simulated) or OVERRIDE (an injected value until it expires).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_T.policy"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_T_quality" parameterTypeRef="enum_quality" shortDescription="Quality of the effective value of BATT_T: good, stale (older than 5 s) or unavailable.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_T.quality"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_T_sampleAgeMs" parameterTypeRef="u32_ms" shortDescription="Age of the effective sample of BATT_T. A stale sample keeps its last value and its age.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_T.sampleAgeMs"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_GEN_physical" parameterTypeRef="f32_W" shortDescription="Physical sample of EPS_GEN from the phone, when one exists. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_GEN.physical"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_GEN_simulated" parameterTypeRef="f32_W" shortDescription="Simulated value of EPS_GEN from the ground-supplied schedule and the flight power model. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_GEN.simulated"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_GEN" parameterTypeRef="f32_W" shortDescription="Effective value of channel EPS_GEN: the value the policy selects (physical, simulated or an instructor override). NaN means no sample.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_GEN"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_GEN_source" parameterTypeRef="enum_source" shortDescription="Where the effective value of EPS_GEN came from: none, physical or simulated.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_GEN.source"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_GEN_policy" parameterTypeRef="enum_policy" shortDescription="Source policy of EPS_GEN: PHYSICAL, SIMULATED, AUTO (physical while fresh, else simulated) or OVERRIDE (an injected value until it expires).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_GEN.policy"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_GEN_quality" parameterTypeRef="enum_quality" shortDescription="Quality of the effective value of EPS_GEN: good, stale (older than 5 s) or unavailable.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_GEN.quality"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_GEN_sampleAgeMs" parameterTypeRef="u32_ms" shortDescription="Age of the effective sample of EPS_GEN. A stale sample keeps its last value and its age.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_GEN.sampleAgeMs"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_LOAD_physical" parameterTypeRef="f32_W" shortDescription="Physical sample of EPS_LOAD from the phone, when one exists. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_LOAD.physical"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_LOAD_simulated" parameterTypeRef="f32_W" shortDescription="Simulated value of EPS_LOAD from the ground-supplied schedule and the flight power model. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_LOAD.simulated"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_LOAD" parameterTypeRef="f32_EPS_LOAD_limits" shortDescription="Effective value of channel EPS_LOAD: the value the policy selects (physical, simulated or an instructor override). NaN means no sample.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_LOAD"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_LOAD_source" parameterTypeRef="enum_source" shortDescription="Where the effective value of EPS_LOAD came from: none, physical or simulated.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_LOAD.source"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_LOAD_policy" parameterTypeRef="enum_policy" shortDescription="Source policy of EPS_LOAD: PHYSICAL, SIMULATED, AUTO (physical while fresh, else simulated) or OVERRIDE (an injected value until it expires).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_LOAD.policy"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_LOAD_quality" parameterTypeRef="enum_quality" shortDescription="Quality of the effective value of EPS_LOAD: good, stale (older than 5 s) or unavailable.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_LOAD.quality"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="EPS_LOAD_sampleAgeMs" parameterTypeRef="u32_ms" shortDescription="Age of the effective sample of EPS_LOAD. A stale sample keeps its last value and its age.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="EPS_LOAD.sampleAgeMs"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SUN_ILLUM_physical" parameterTypeRef="f32_lx" shortDescription="Physical sample of SUN_ILLUM from the phone, when one exists. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SUN_ILLUM.physical"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SUN_ILLUM_simulated" parameterTypeRef="f32_lx" shortDescription="Simulated value of SUN_ILLUM from the ground-supplied schedule and the flight power model. NaN means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SUN_ILLUM.simulated"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SUN_ILLUM" parameterTypeRef="f32_lx" shortDescription="Effective value of channel SUN_ILLUM: the value the policy selects (physical, simulated or an instructor override). NaN means no sample.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SUN_ILLUM"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SUN_ILLUM_source" parameterTypeRef="enum_source" shortDescription="Where the effective value of SUN_ILLUM came from: none, physical or simulated.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SUN_ILLUM.source"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SUN_ILLUM_policy" parameterTypeRef="enum_policy" shortDescription="Source policy of SUN_ILLUM: PHYSICAL, SIMULATED, AUTO (physical while fresh, else simulated) or OVERRIDE (an injected value until it expires).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SUN_ILLUM.policy"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SUN_ILLUM_quality" parameterTypeRef="enum_quality" shortDescription="Quality of the effective value of SUN_ILLUM: good, stale (older than 5 s) or unavailable.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SUN_ILLUM.quality"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SUN_ILLUM_sampleAgeMs" parameterTypeRef="u32_ms" shortDescription="Age of the effective sample of SUN_ILLUM. A stale sample keeps its last value and its age.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SUN_ILLUM.sampleAgeMs"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="HK_imageCount" parameterTypeRef="u8" shortDescription="Number of images stored on board.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="imageCount"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="HK_lastImageId" parameterTypeRef="u16" shortDescription="Id of the newest stored image. 0 means none.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="lastImageId"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="HK_captureState" parameterTypeRef="enum_captureState" shortDescription="State of the camera: idle, capturing, stored or failed.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="captureState"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="HK_recorderDepth" parameterTypeRef="u16_frames" shortDescription="Housekeeping frames held in the on-board recorder for playback after loss of signal. At most 600.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="recorderDepth"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="HK_bootCount" parameterTypeRef="u16" shortDescription="Number of times the flight program has started.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="bootCount"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_LIGHT" parameterTypeRef="f32_lx" shortDescription="Ambient light.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_LIGHT"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_PRESS" parameterTypeRef="f32_hPa" shortDescription="Barometric pressure.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_PRESS"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_PROX" parameterTypeRef="f32_cm" shortDescription="Proximity. The Nexus 5 reports only 0 (near) or 5 (far).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_PROX"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_ACC_X" parameterTypeRef="f32_m_s2" shortDescription="Accelerometer x, phone frame, includes gravity.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_ACC_X"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_ACC_Y" parameterTypeRef="f32_m_s2" shortDescription="Accelerometer y, phone frame, includes gravity.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_ACC_Y"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_ACC_Z" parameterTypeRef="f32_m_s2" shortDescription="Accelerometer z, phone frame, includes gravity.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_ACC_Z"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_GYRO_X" parameterTypeRef="f32_rad_s" shortDescription="Gyroscope x, phone frame.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_GYRO_X"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_GYRO_Y" parameterTypeRef="f32_rad_s" shortDescription="Gyroscope y, phone frame.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_GYRO_Y"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_GYRO_Z" parameterTypeRef="f32_rad_s" shortDescription="Gyroscope z, phone frame.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_GYRO_Z"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_MAG_X" parameterTypeRef="f32_uT" shortDescription="Magnetometer x, phone frame.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_MAG_X"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_MAG_Y" parameterTypeRef="f32_uT" shortDescription="Magnetometer y, phone frame.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_MAG_Y"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_MAG_Z" parameterTypeRef="f32_uT" shortDescription="Magnetometer z, phone frame.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SENS_MAG_Z"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_source" parameterTypeRef="enum_source" shortDescription="Source of the whole packet: 1 physical (phone sensors), 2 simulated (desktop simulator).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="source"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_sampleAgeMs" parameterTypeRef="u32_ms" shortDescription="Age of the oldest field that has a sample; 0 when no field has one.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="sampleAgeMs"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_source_light" parameterTypeRef="enum_source" shortDescription="Source of the light reading. In a packet with this block, source is 1 only when every fitted sensor is physical.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="source.light"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_source_pressure" parameterTypeRef="enum_source" shortDescription="Source of the pressure reading. In a packet with this block, source is 1 only when every fitted sensor is physical.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="source.pressure"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_source_proximity" parameterTypeRef="enum_source" shortDescription="Source of the proximity reading. In a packet with this block, source is 1 only when every fitted sensor is physical.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="source.proximity"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_source_accel" parameterTypeRef="enum_source" shortDescription="Source of the accel reading. In a packet with this block, source is 1 only when every fitted sensor is physical.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="source.accel"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_source_gyro" parameterTypeRef="enum_source" shortDescription="Source of the gyro reading. In a packet with this block, source is 1 only when every fitted sensor is physical.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="source.gyro"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SENS_source_mag" parameterTypeRef="enum_source" shortDescription="Source of the mag reading. In a packet with this block, source is 1 only when every fitted sensor is physical.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="source.mag"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="ATT_qx" parameterTypeRef="f32" shortDescription="Quaternion component x (body to bench reference, unit quaternion).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="qx"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="ATT_qy" parameterTypeRef="f32" shortDescription="Quaternion component y (body to bench reference, unit quaternion).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="qy"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="ATT_qz" parameterTypeRef="f32" shortDescription="Quaternion component z (body to bench reference, unit quaternion).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="qz"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="ATT_qw" parameterTypeRef="f32" shortDescription="Quaternion component w (body to bench reference, unit quaternion).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="qw"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="ATT_source" parameterTypeRef="enum_source" shortDescription="Where the orientation came from: 1 physical (phone rotation sensor), 2 simulated.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="source"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="ATT_quality" parameterTypeRef="enum_quality" shortDescription="Quality of the orientation sample: good, stale or unavailable.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="quality"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="ATT_sampleAgeMs" parameterTypeRef="u32_ms" shortDescription="Age of the orientation sample.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="sampleAgeMs"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="IMG_imageId" parameterTypeRef="u16" shortDescription="Image this chunk belongs to.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="imageId"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="IMG_chunkIndex" parameterTypeRef="u16" shortDescription="Position of this chunk, counting from 0.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="chunkIndex"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="IMG_chunkCount" parameterTypeRef="u16" shortDescription="Number of chunks in the image.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="chunkCount"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="IMG_totalLength" parameterTypeRef="u32_bytes" shortDescription="Length of the whole image.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="totalLength"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="IMG_crc32" parameterTypeRef="u32" shortDescription="IEEE CRC-32 of the whole image.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="crc32"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="IMG_data" parameterTypeRef="rest_of_packet" shortDescription="Image bytes of this chunk, up to 4096.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="data"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_commandId" parameterTypeRef="u32" shortDescription="Id the ground gave the command.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="commandId"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_stage" parameterTypeRef="enum_stage" shortDescription="Accepted, completed or rejected.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="stage"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_reason" parameterTypeRef="enum_reason" shortDescription="Why a command was rejected; NONE otherwise. DUPLICATE replays the stored final stage of a repeated commandId.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="reason"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_capture_imageId" parameterTypeRef="u16" shortDescription="Payload of a completed CAPTURE: id of the new image.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="capture.imageId"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_getImage_imageId" parameterTypeRef="u16" shortDescription="Payload of a completed GET_IMAGE: the image sent.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="getImage.imageId"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_list_count" parameterTypeRef="u8" shortDescription="Payload of a completed LIST_IMAGES: number of entries that follow (each 18 bytes: u16 imageId, u32 length, u32 crc32, u64 capturedUtcMs).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="list.count"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_getImage_chunkCount" parameterTypeRef="u16" shortDescription="Number of chunks sent for the image.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="getImage.chunkCount"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_list_entry_imageId" parameterTypeRef="u16" shortDescription="Id of the stored image.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="list.entry.imageId"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_list_entry_length" parameterTypeRef="u32_bytes" shortDescription="Length of the image.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="list.entry.length"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_list_entry_crc32" parameterTypeRef="u32" shortDescription="CRC-32 of the image.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="list.entry.crc32"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="VER_list_entry_capturedUtcMs" parameterTypeRef="unix_ms" shortDescription="Capture time, sent as Unix epoch milliseconds.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="list.entry.capturedUtcMs"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_SIM_LAT" parameterTypeRef="f32_deg" shortDescription="Simulated sub-satellite latitude from the schedule track. NaN without a track.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_SIM_LAT"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_SIM_LON" parameterTypeRef="f32_deg" shortDescription="Simulated sub-satellite longitude.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_SIM_LON"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_SIM_ALT" parameterTypeRef="f32_km" shortDescription="Simulated altitude above the ellipsoid.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_SIM_ALT"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_SIM_SPEED" parameterTypeRef="f32_km_s" shortDescription="Simulated inertial speed.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_SIM_SPEED"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_FIX" parameterTypeRef="enum_gpsState" shortDescription="State of the phone GPS receiver: off, permission denied, no fix, 2D fix or 3D fix.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_FIX"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_realSent" parameterTypeRef="bool_1" shortDescription="Flag bit 0: the real-coordinates switch is on (set by SET_GPS). When off, the real position fields are NaN.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="realSent"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_receiverEnabled" parameterTypeRef="bool_1" shortDescription="Flag bit 1: the receiver switch is on (set by SET_GPS).">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="receiverEnabled"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_receiverSimulated" parameterTypeRef="bool_1" shortDescription="Flag bit 2: the receiver itself is simulated.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="receiverSimulated"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_SATS_VIEW" parameterTypeRef="u8" shortDescription="Satellites in view of the phone receiver.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_SATS_VIEW"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_SATS_USED" parameterTypeRef="u8" shortDescription="Satellites used in the fix.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_SATS_USED"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_CN0" parameterTypeRef="f32_dB-Hz" shortDescription="Mean carrier-to-noise density of the satellites used. NaN without a fix.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_CN0"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_HACC" parameterTypeRef="f32_m" shortDescription="Horizontal accuracy of the fix. NaN without a fix.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_HACC"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_FIX_AGE" parameterTypeRef="f32_s" shortDescription="Age of the last fix. NaN when never fixed.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_FIX_AGE"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_REAL_LAT" parameterTypeRef="f32_deg" shortDescription="Real latitude of the phone. NaN unless the real-coordinates switch is on and the receiver has a fix.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_REAL_LAT"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_REAL_LON" parameterTypeRef="f32_deg" shortDescription="Real longitude of the phone, same rule.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_REAL_LON"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_REAL_ALT" parameterTypeRef="f32_m" shortDescription="Real altitude of the phone, same rule.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="GPS_REAL_ALT"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="NETPOS_STATE" parameterTypeRef="enum_netPosState" shortDescription="State of the phone network (Wi-Fi) positioning, a different sensor from the GPS receiver. Optional block: absent in packets from an older flight side.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="NETPOS_STATE"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="NETPOS_ACC" parameterTypeRef="f32_m" shortDescription="Accuracy of the network position. NaN without a position.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="NETPOS_ACC"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="NETPOS_AGE" parameterTypeRef="f32_s" shortDescription="Age of the network position. NaN without a position.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="NETPOS_AGE"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_netLatDeg" parameterTypeRef="f32_deg" shortDescription="Network position latitude. NaN unless the real-coordinates switch is on and the state is POSITION.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="netLatDeg"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_netLonDeg" parameterTypeRef="f32_deg" shortDescription="Network position longitude, same rule.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="netLonDeg"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="GPS_netAltM" parameterTypeRef="f32_m" shortDescription="Network position altitude, same rule.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="netAltM"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="WHEEL_X" parameterTypeRef="f32_rpm" shortDescription="Reaction wheel speed, body x. Positive turns about the positive axis.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="WHEEL_X"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="WHEEL_Y" parameterTypeRef="f32_rpm" shortDescription="Reaction wheel speed, body y. Positive turns about the positive axis.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="WHEEL_Y"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="WHEEL_Z" parameterTypeRef="f32_rpm" shortDescription="Reaction wheel speed, body z. Positive turns about the positive axis.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="WHEEL_Z"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="MTQ_X" parameterTypeRef="f32_A_m_2" shortDescription="Magnetorquer dipole, body x.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="MTQ_X"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="MTQ_Y" parameterTypeRef="f32_A_m_2" shortDescription="Magnetorquer dipole, body y.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="MTQ_Y"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="MTQ_Z" parameterTypeRef="f32_A_m_2" shortDescription="Magnetorquer dipole, body z.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="MTQ_Z"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="PANEL_PX" parameterTypeRef="f32_W" shortDescription="Power the solar panel on face +X can give.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="PANEL_PX"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="PANEL_NX" parameterTypeRef="f32_W" shortDescription="Power the solar panel on face -X can give.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="PANEL_NX"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="PANEL_PY" parameterTypeRef="f32_W" shortDescription="Power the solar panel on face +Y can give.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="PANEL_PY"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="PANEL_NY" parameterTypeRef="f32_W" shortDescription="Power the solar panel on face -Y can give.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="PANEL_NY"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="PANEL_PZ" parameterTypeRef="f32_W" shortDescription="Power the solar panel on face +Z can give.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="PANEL_PZ"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="PANEL_NZ" parameterTypeRef="f32_W" shortDescription="Power the solar panel on face -Z can give.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="PANEL_NZ"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="CRAFT_source" parameterTypeRef="enum_source" shortDescription="Source of the whole packet: 1 physical, 2 simulated.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="source"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="CRAFT_controlMode" parameterTypeRef="enum_controlMode" shortDescription="What the onboard attitude control is doing.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="controlMode"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="CRAFT_modeReason" parameterTypeRef="enum_modeReason" shortDescription="Why the operating mode last changed.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="modeReason"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="SUN_ANGLE" parameterTypeRef="f32_deg" shortDescription="Angle between the pointing axis and the Sun as the craft's own sensors give it. NaN while not known.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="SUN_ANGLE"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="TEMP_PX" parameterTypeRef="f32_degC" shortDescription="Temperature of face +X.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="TEMP_PX"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="TEMP_NX" parameterTypeRef="f32_degC" shortDescription="Temperature of face -X.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="TEMP_NX"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="TEMP_PY" parameterTypeRef="f32_degC" shortDescription="Temperature of face +Y.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="TEMP_PY"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="TEMP_NY" parameterTypeRef="f32_degC" shortDescription="Temperature of face -Y.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="TEMP_NY"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="TEMP_PZ" parameterTypeRef="f32_degC" shortDescription="Temperature of face +Z.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="TEMP_PZ"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="TEMP_NZ" parameterTypeRef="f32_degC" shortDescription="Temperature of face -Z.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="TEMP_NZ"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="TEMP_INSIDE" parameterTypeRef="f32_degC" shortDescription="Temperature inside the body.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="TEMP_INSIDE"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="BATT_HEATER" parameterTypeRef="bool_8" shortDescription="Battery heater: 0 off, 1 on.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="BATT_HEATER"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="CRAFT_pointingTarget" parameterTypeRef="enum_pointing" shortDescription="What the craft was told to point at.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="pointingTarget"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="NADIR_ANGLE" parameterTypeRef="f32_deg" shortDescription="Angle between the camera side and the center of the Earth as the craft works it out from its sensors. NaN while not known.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="NADIR_ANGLE"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="CRAFT_heaterSetting" parameterTypeRef="enum_heaterSetting" shortDescription="What the battery heater was told to do. BATT_HEATER shows whether it is on.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="heaterSetting"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="CRAFT_gyroSetting" parameterTypeRef="enum_gyroSetting" shortDescription="Which gyro the craft uses.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="gyroSetting"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="CRAFT_downlinkRateSetting" parameterTypeRef="enum_downlinkRateSetting" shortDescription="Bit rate of the transmitter: high or low.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="downlinkRateSetting"/>
+        </AliasSet>
+      </Parameter>
+      <Parameter name="CRAFT_cameraCoverSetting" parameterTypeRef="enum_cameraCoverSetting" shortDescription="Cover in front of the camera.">
+        <AliasSet>
+          <Alias nameSpace="dictionary" alias="cameraCoverSetting"/>
+        </AliasSet>
+      </Parameter>
+    </ParameterSet>
+    <ContainerSet>
+      <SequenceContainer name="CCSDS_SpacePacket" abstract="true">
+        <EntryList>
+          <ParameterRefEntry parameterRef="CCSDS_VERSION"/>
+          <ParameterRefEntry parameterRef="CCSDS_TYPE"/>
+          <ParameterRefEntry parameterRef="CCSDS_SEC_HDR"/>
+          <ParameterRefEntry parameterRef="CCSDS_APID"/>
+          <ParameterRefEntry parameterRef="CCSDS_SEQ_FLAGS"/>
+          <ParameterRefEntry parameterRef="CCSDS_SEQ_COUNT"/>
+          <ParameterRefEntry parameterRef="CCSDS_PKT_LEN"/>
+        </EntryList>
+      </SequenceContainer>
+      <SequenceContainer name="TM_Packet" abstract="true" shortDescription="A telemetry packet with its secondary header.">
+        <EntryList>
+          <ParameterRefEntry parameterRef="TM_UTC_MS"/>
+          <ParameterRefEntry parameterRef="TM_PLAYBACK">
+            <LocationInContainerInBits referenceLocation="previousEntry">
+              <FixedValue>7</FixedValue>
+            </LocationInContainerInBits>
+          </ParameterRefEntry>
+        </EntryList>
+        <BaseContainer containerRef="CCSDS_SpacePacket">
+          <RestrictionCriteria>
+            <ComparisonList>
+              <Comparison parameterRef="CCSDS_VERSION" value="0" comparisonOperator="=="/>
+              <Comparison parameterRef="CCSDS_TYPE" value="0" comparisonOperator="=="/>
+              <Comparison parameterRef="CCSDS_SEC_HDR" value="1" comparisonOperator="=="/>
+            </ComparisonList>
+          </RestrictionCriteria>
+        </BaseContainer>
+      </SequenceContainer>
+      <SequenceContainer name="Housekeeping" shortDescription="APID 1, 1 Hz.">
+        <LongDescription>Housekeeping: the craft state once a second. Mode, mission time, contact, sun, link mode, the seven channel records and the payload and recorder counters.</LongDescription>
+        <EntryList>
+          <ParameterRefEntry parameterRef="HK_mode"/>
+          <ParameterRefEntry parameterRef="HK_missionElapsedS"/>
+          <ParameterRefEntry parameterRef="HK_contact"/>
+          <ParameterRefEntry parameterRef="HK_sun"/>
+          <ParameterRefEntry parameterRef="HK_linkMode"/>
+          <ParameterRefEntry parameterRef="BATT_SOC_physical"/>
+          <ParameterRefEntry parameterRef="BATT_SOC_simulated"/>
+          <ParameterRefEntry parameterRef="BATT_SOC"/>
+          <ParameterRefEntry parameterRef="BATT_SOC_source"/>
+          <ParameterRefEntry parameterRef="BATT_SOC_policy"/>
+          <ParameterRefEntry parameterRef="BATT_SOC_quality"/>
+          <ParameterRefEntry parameterRef="BATT_SOC_sampleAgeMs"/>
+          <ParameterRefEntry parameterRef="BATT_V_physical"/>
+          <ParameterRefEntry parameterRef="BATT_V_simulated"/>
+          <ParameterRefEntry parameterRef="BATT_V"/>
+          <ParameterRefEntry parameterRef="BATT_V_source"/>
+          <ParameterRefEntry parameterRef="BATT_V_policy"/>
+          <ParameterRefEntry parameterRef="BATT_V_quality"/>
+          <ParameterRefEntry parameterRef="BATT_V_sampleAgeMs"/>
+          <ParameterRefEntry parameterRef="BATT_I_physical"/>
+          <ParameterRefEntry parameterRef="BATT_I_simulated"/>
+          <ParameterRefEntry parameterRef="BATT_I"/>
+          <ParameterRefEntry parameterRef="BATT_I_source"/>
+          <ParameterRefEntry parameterRef="BATT_I_policy"/>
+          <ParameterRefEntry parameterRef="BATT_I_quality"/>
+          <ParameterRefEntry parameterRef="BATT_I_sampleAgeMs"/>
+          <ParameterRefEntry parameterRef="BATT_T_physical"/>
+          <ParameterRefEntry parameterRef="BATT_T_simulated"/>
+          <ParameterRefEntry parameterRef="BATT_T"/>
+          <ParameterRefEntry parameterRef="BATT_T_source"/>
+          <ParameterRefEntry parameterRef="BATT_T_policy"/>
+          <ParameterRefEntry parameterRef="BATT_T_quality"/>
+          <ParameterRefEntry parameterRef="BATT_T_sampleAgeMs"/>
+          <ParameterRefEntry parameterRef="EPS_GEN_physical"/>
+          <ParameterRefEntry parameterRef="EPS_GEN_simulated"/>
+          <ParameterRefEntry parameterRef="EPS_GEN"/>
+          <ParameterRefEntry parameterRef="EPS_GEN_source"/>
+          <ParameterRefEntry parameterRef="EPS_GEN_policy"/>
+          <ParameterRefEntry parameterRef="EPS_GEN_quality"/>
+          <ParameterRefEntry parameterRef="EPS_GEN_sampleAgeMs"/>
+          <ParameterRefEntry parameterRef="EPS_LOAD_physical"/>
+          <ParameterRefEntry parameterRef="EPS_LOAD_simulated"/>
+          <ParameterRefEntry parameterRef="EPS_LOAD"/>
+          <ParameterRefEntry parameterRef="EPS_LOAD_source"/>
+          <ParameterRefEntry parameterRef="EPS_LOAD_policy"/>
+          <ParameterRefEntry parameterRef="EPS_LOAD_quality"/>
+          <ParameterRefEntry parameterRef="EPS_LOAD_sampleAgeMs"/>
+          <ParameterRefEntry parameterRef="SUN_ILLUM_physical">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="157" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SUN_ILLUM_simulated">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="157" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SUN_ILLUM">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="157" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SUN_ILLUM_source">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="157" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SUN_ILLUM_policy">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="157" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SUN_ILLUM_quality">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="157" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SUN_ILLUM_sampleAgeMs">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="157" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="HK_imageCount"/>
+          <ParameterRefEntry parameterRef="HK_lastImageId"/>
+          <ParameterRefEntry parameterRef="HK_captureState"/>
+          <ParameterRefEntry parameterRef="HK_recorderDepth"/>
+          <ParameterRefEntry parameterRef="HK_bootCount"/>
+        </EntryList>
+        <BaseContainer containerRef="TM_Packet">
+          <RestrictionCriteria>
+            <Comparison parameterRef="CCSDS_APID" value="1" comparisonOperator="=="/>
+          </RestrictionCriteria>
+        </BaseContainer>
+      </SequenceContainer>
+      <SequenceContainer name="Sensors" shortDescription="APID 2, 1 Hz.">
+        <LongDescription>Sensors: raw phone sensor readings once a second (light, pressure, proximity, accelerometer, gyroscope, magnetometer). A float NaN means no sample for that field.</LongDescription>
+        <EntryList>
+          <ParameterRefEntry parameterRef="SENS_LIGHT"/>
+          <ParameterRefEntry parameterRef="SENS_PRESS"/>
+          <ParameterRefEntry parameterRef="SENS_PROX"/>
+          <ParameterRefEntry parameterRef="SENS_ACC_X"/>
+          <ParameterRefEntry parameterRef="SENS_ACC_Y"/>
+          <ParameterRefEntry parameterRef="SENS_ACC_Z"/>
+          <ParameterRefEntry parameterRef="SENS_GYRO_X"/>
+          <ParameterRefEntry parameterRef="SENS_GYRO_Y"/>
+          <ParameterRefEntry parameterRef="SENS_GYRO_Z"/>
+          <ParameterRefEntry parameterRef="SENS_MAG_X"/>
+          <ParameterRefEntry parameterRef="SENS_MAG_Y"/>
+          <ParameterRefEntry parameterRef="SENS_MAG_Z"/>
+          <ParameterRefEntry parameterRef="SENS_source"/>
+          <ParameterRefEntry parameterRef="SENS_sampleAgeMs"/>
+          <ParameterRefEntry parameterRef="SENS_source_light">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="67" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SENS_source_pressure">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="67" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SENS_source_proximity">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="67" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SENS_source_accel">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="67" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SENS_source_gyro">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="67" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SENS_source_mag">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="67" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+        </EntryList>
+        <BaseContainer containerRef="TM_Packet">
+          <RestrictionCriteria>
+            <Comparison parameterRef="CCSDS_APID" value="2" comparisonOperator="=="/>
+          </RestrictionCriteria>
+        </BaseContainer>
+      </SequenceContainer>
+      <SequenceContainer name="Attitude" shortDescription="APID 3, 5 Hz.">
+        <LongDescription>Attitude: orientation of the craft body relative to the bench reference, five times a second. Bench-relative, not orbital attitude.</LongDescription>
+        <EntryList>
+          <ParameterRefEntry parameterRef="ATT_qx"/>
+          <ParameterRefEntry parameterRef="ATT_qy"/>
+          <ParameterRefEntry parameterRef="ATT_qz"/>
+          <ParameterRefEntry parameterRef="ATT_qw"/>
+          <ParameterRefEntry parameterRef="ATT_source"/>
+          <ParameterRefEntry parameterRef="ATT_quality"/>
+          <ParameterRefEntry parameterRef="ATT_sampleAgeMs"/>
+        </EntryList>
+        <BaseContainer containerRef="TM_Packet">
+          <RestrictionCriteria>
+            <Comparison parameterRef="CCSDS_APID" value="3" comparisonOperator="=="/>
+          </RestrictionCriteria>
+        </BaseContainer>
+      </SequenceContainer>
+      <SequenceContainer name="Image_chunk" shortDescription="APID 8, on demand.">
+        <LongDescription>Image chunk: one piece of a stored image sent in answer to GET_IMAGE. The ground reassembles by imageId and checks the length and CRC-32 before showing the image.</LongDescription>
+        <EntryList>
+          <ParameterRefEntry parameterRef="IMG_imageId"/>
+          <ParameterRefEntry parameterRef="IMG_chunkIndex"/>
+          <ParameterRefEntry parameterRef="IMG_chunkCount"/>
+          <ParameterRefEntry parameterRef="IMG_totalLength"/>
+          <ParameterRefEntry parameterRef="IMG_crc32"/>
+          <ParameterRefEntry parameterRef="IMG_data"/>
+        </EntryList>
+        <BaseContainer containerRef="TM_Packet">
+          <RestrictionCriteria>
+            <Comparison parameterRef="CCSDS_APID" value="8" comparisonOperator="=="/>
+          </RestrictionCriteria>
+        </BaseContainer>
+      </SequenceContainer>
+      <SequenceContainer name="ListImagesEntry" shortDescription="One stored image of a LIST_IMAGES answer.">
+        <EntryList>
+          <ParameterRefEntry parameterRef="VER_list_entry_imageId"/>
+          <ParameterRefEntry parameterRef="VER_list_entry_length"/>
+          <ParameterRefEntry parameterRef="VER_list_entry_crc32"/>
+          <ParameterRefEntry parameterRef="VER_list_entry_capturedUtcMs"/>
+        </EntryList>
+      </SequenceContainer>
+      <SequenceContainer name="Verification" shortDescription="APID 9, on demand.">
+        <LongDescription>Verification: the flight answer to a command. Every command gets accepted then completed, or one rejected. The payload depends on the command.</LongDescription>
+        <EntryList>
+          <ParameterRefEntry parameterRef="VER_commandId"/>
+          <ParameterRefEntry parameterRef="VER_stage"/>
+          <ParameterRefEntry parameterRef="VER_reason"/>
+          <ParameterRefEntry parameterRef="VER_capture_imageId">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="16" comparisonOperator="=="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="VER_getImage_imageId">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="18" comparisonOperator="=="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="VER_list_count">
+            <IncludeCondition>
+              <BooleanExpression>
+                <ORedConditions>
+                  <Condition>
+                    <ParameterInstanceRef parameterRef="CCSDS_PKT_LEN"/>
+                    <ComparisonOperator>==</ComparisonOperator>
+                    <Value>15</Value>
+                  </Condition>
+                  <Condition>
+                    <ParameterInstanceRef parameterRef="CCSDS_PKT_LEN"/>
+                    <ComparisonOperator>&gt;=</ComparisonOperator>
+                    <Value>33</Value>
+                  </Condition>
+                </ORedConditions>
+              </BooleanExpression>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="VER_getImage_chunkCount">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="18" comparisonOperator="=="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ContainerRefEntry containerRef="ListImagesEntry">
+            <RepeatEntry>
+              <Count>
+                <DynamicValue>
+                  <ParameterInstanceRef parameterRef="VER_list_count"/>
+                </DynamicValue>
+              </Count>
+            </RepeatEntry>
+            <IncludeCondition>
+              <BooleanExpression>
+                <ORedConditions>
+                  <Condition>
+                    <ParameterInstanceRef parameterRef="CCSDS_PKT_LEN"/>
+                    <ComparisonOperator>==</ComparisonOperator>
+                    <Value>15</Value>
+                  </Condition>
+                  <Condition>
+                    <ParameterInstanceRef parameterRef="CCSDS_PKT_LEN"/>
+                    <ComparisonOperator>&gt;=</ComparisonOperator>
+                    <Value>33</Value>
+                  </Condition>
+                </ORedConditions>
+              </BooleanExpression>
+            </IncludeCondition>
+          </ContainerRefEntry>
+        </EntryList>
+        <BaseContainer containerRef="TM_Packet">
+          <RestrictionCriteria>
+            <Comparison parameterRef="CCSDS_APID" value="9" comparisonOperator="=="/>
+          </RestrictionCriteria>
+        </BaseContainer>
+      </SequenceContainer>
+      <SequenceContainer name="GPS" shortDescription="APID 10, 0.2 Hz.">
+        <LongDescription>GPS: simulated orbit position (from the schedule), the phone GPS receiver state, and an optional network (Wi-Fi) position block. One packet every 5 s while the link is live; not recorded during loss of signal.</LongDescription>
+        <EntryList>
+          <ParameterRefEntry parameterRef="GPS_SIM_LAT"/>
+          <ParameterRefEntry parameterRef="GPS_SIM_LON"/>
+          <ParameterRefEntry parameterRef="GPS_SIM_ALT"/>
+          <ParameterRefEntry parameterRef="GPS_SIM_SPEED"/>
+          <ParameterRefEntry parameterRef="GPS_FIX"/>
+          <ParameterRefEntry parameterRef="GPS_receiverSimulated">
+            <LocationInContainerInBits referenceLocation="previousEntry">
+              <FixedValue>5</FixedValue>
+            </LocationInContainerInBits>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="GPS_receiverEnabled"/>
+          <ParameterRefEntry parameterRef="GPS_realSent"/>
+          <ParameterRefEntry parameterRef="GPS_SATS_VIEW"/>
+          <ParameterRefEntry parameterRef="GPS_SATS_USED"/>
+          <ParameterRefEntry parameterRef="GPS_CN0"/>
+          <ParameterRefEntry parameterRef="GPS_HACC"/>
+          <ParameterRefEntry parameterRef="GPS_FIX_AGE"/>
+          <ParameterRefEntry parameterRef="GPS_REAL_LAT"/>
+          <ParameterRefEntry parameterRef="GPS_REAL_LON"/>
+          <ParameterRefEntry parameterRef="GPS_REAL_ALT"/>
+          <ParameterRefEntry parameterRef="NETPOS_STATE">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="73" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="NETPOS_ACC">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="73" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="NETPOS_AGE">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="73" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="GPS_netLatDeg">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="73" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="GPS_netLonDeg">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="73" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="GPS_netAltM">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="73" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+        </EntryList>
+        <BaseContainer containerRef="TM_Packet">
+          <RestrictionCriteria>
+            <Comparison parameterRef="CCSDS_APID" value="10" comparisonOperator="=="/>
+          </RestrictionCriteria>
+        </BaseContainer>
+      </SequenceContainer>
+      <SequenceContainer name="Craft_status" shortDescription="APID 11, 1 Hz.">
+        <LongDescription>Craft status: reaction wheels, magnetorquers and solar panels of a craft that models them. Once a second while the link is live; not recorded during loss of signal.</LongDescription>
+        <EntryList>
+          <ParameterRefEntry parameterRef="WHEEL_X"/>
+          <ParameterRefEntry parameterRef="WHEEL_Y"/>
+          <ParameterRefEntry parameterRef="WHEEL_Z"/>
+          <ParameterRefEntry parameterRef="MTQ_X"/>
+          <ParameterRefEntry parameterRef="MTQ_Y"/>
+          <ParameterRefEntry parameterRef="MTQ_Z"/>
+          <ParameterRefEntry parameterRef="PANEL_PX"/>
+          <ParameterRefEntry parameterRef="PANEL_NX"/>
+          <ParameterRefEntry parameterRef="PANEL_PY"/>
+          <ParameterRefEntry parameterRef="PANEL_NY"/>
+          <ParameterRefEntry parameterRef="PANEL_PZ"/>
+          <ParameterRefEntry parameterRef="PANEL_NZ"/>
+          <ParameterRefEntry parameterRef="CRAFT_source"/>
+          <ParameterRefEntry parameterRef="CRAFT_controlMode">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="63" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="CRAFT_modeReason">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="63" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="SUN_ANGLE">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="63" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="TEMP_PX">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="92" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="TEMP_NX">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="92" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="TEMP_PY">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="92" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="TEMP_NY">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="92" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="TEMP_PZ">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="92" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="TEMP_NZ">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="92" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="TEMP_INSIDE">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="92" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="BATT_HEATER">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="92" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="CRAFT_pointingTarget">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="97" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="NADIR_ANGLE">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="97" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="CRAFT_heaterSetting">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="101" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="CRAFT_gyroSetting">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="101" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="CRAFT_downlinkRateSetting">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="101" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+          <ParameterRefEntry parameterRef="CRAFT_cameraCoverSetting">
+            <IncludeCondition>
+              <Comparison parameterRef="CCSDS_PKT_LEN" value="101" comparisonOperator="&gt;="/>
+            </IncludeCondition>
+          </ParameterRefEntry>
+        </EntryList>
+        <BaseContainer containerRef="TM_Packet">
+          <RestrictionCriteria>
+            <Comparison parameterRef="CCSDS_APID" value="11" comparisonOperator="=="/>
+          </RestrictionCriteria>
+        </BaseContainer>
+      </SequenceContainer>
+    </ContainerSet>
+  </TelemetryMetaData>
+  <CommandMetaData>
+    <ArgumentTypeSet>
+      <IntegerArgumentType name="tc_u14" signed="false" sizeInBits="14">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="14"/>
+      </IntegerArgumentType>
+      <IntegerArgumentType name="tc_u16" signed="false" sizeInBits="16">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="16"/>
+      </IntegerArgumentType>
+      <AbsoluteTimeArgumentType name="unix_ms">
+        <Encoding units="seconds" scale="0.001">
+          <IntegerDataEncoding encoding="unsigned" sizeInBits="64"/>
+        </Encoding>
+        <ReferenceTime>
+          <Epoch>UNIX</Epoch>
+        </ReferenceTime>
+      </AbsoluteTimeArgumentType>
+      <IntegerArgumentType name="tc_u32" signed="false" sizeInBits="32">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="32"/>
+      </IntegerArgumentType>
+      <EnumeratedArgumentType name="enum_mode">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="SAFE"/>
+          <Enumeration value="1" label="NOMINAL"/>
+          <Enumeration value="2" label="POWER_SAVE"/>
+        </EnumerationList>
+      </EnumeratedArgumentType>
+      <IntegerArgumentType name="SET_MODE_engineeringIntervalS" signed="false" sizeInBits="16">
+        <UnitSet>
+          <Unit>s</Unit>
+        </UnitSet>
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="16"/>
+        <ValidRangeSet>
+          <ValidRange minInclusive="0" maxInclusive="65535"/>
+        </ValidRangeSet>
+      </IntegerArgumentType>
+      <IntegerArgumentType name="GET_IMAGE_imageId" signed="false" sizeInBits="16">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="16"/>
+        <ValidRangeSet>
+          <ValidRange minInclusive="1" maxInclusive="65535"/>
+        </ValidRangeSet>
+      </IntegerArgumentType>
+      <IntegerArgumentType name="tc_chunk" signed="false" sizeInBits="16">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="16"/>
+      </IntegerArgumentType>
+      <AggregateArgumentType name="chunk_range">
+        <MemberList>
+          <Member name="firstChunk" typeRef="tc_chunk"/>
+          <Member name="chunks" typeRef="tc_chunk"/>
+        </MemberList>
+      </AggregateArgumentType>
+      <ArrayArgumentType name="chunk_ranges" arrayTypeRef="chunk_range">
+        <DimensionList>
+          <Dimension>
+            <StartingIndex>
+              <FixedValue>0</FixedValue>
+            </StartingIndex>
+            <EndingIndex>
+              <DynamicValue>
+                <ArgumentInstanceRef argumentRef="rangeCount"/>
+                <LinearAdjustment slope="1" intercept="-1"/>
+              </DynamicValue>
+            </EndingIndex>
+          </Dimension>
+        </DimensionList>
+      </ArrayArgumentType>
+      <IntegerArgumentType name="range_count" signed="false" sizeInBits="8">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <ValidRangeSet>
+          <ValidRange minInclusive="1" maxInclusive="32"/>
+        </ValidRangeSet>
+      </IntegerArgumentType>
+      <IntegerArgumentType name="SET_OVERRIDE_channel" signed="false" sizeInBits="8">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <ValidRangeSet>
+          <ValidRange minInclusive="0" maxInclusive="6"/>
+        </ValidRangeSet>
+      </IntegerArgumentType>
+      <FloatArgumentType name="SET_OVERRIDE_value" sizeInBits="32">
+        <FloatDataEncoding encoding="IEEE754_1985" sizeInBits="32"/>
+      </FloatArgumentType>
+      <IntegerArgumentType name="SET_OVERRIDE_durationS" signed="false" sizeInBits="16">
+        <UnitSet>
+          <Unit>s</Unit>
+        </UnitSet>
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="16"/>
+        <ValidRangeSet>
+          <ValidRange minInclusive="1" maxInclusive="600"/>
+        </ValidRangeSet>
+      </IntegerArgumentType>
+      <IntegerArgumentType name="CLEAR_OVERRIDE_channel" signed="false" sizeInBits="8">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <ValidRangeSet>
+          <ValidRange minInclusive="0" maxInclusive="6"/>
+        </ValidRangeSet>
+      </IntegerArgumentType>
+      <EnumeratedArgumentType name="enum_receiver">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="off"/>
+          <Enumeration value="1" label="on"/>
+        </EnumerationList>
+      </EnumeratedArgumentType>
+      <EnumeratedArgumentType name="enum_realCoordinates">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="not sent"/>
+          <Enumeration value="1" label="sent"/>
+        </EnumerationList>
+      </EnumeratedArgumentType>
+      <EnumeratedArgumentType name="enum_fault">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="1" label="WHEEL_X"/>
+          <Enumeration value="2" label="WHEEL_Y"/>
+          <Enumeration value="3" label="WHEEL_Z"/>
+          <Enumeration value="4" label="TORQUERS"/>
+          <Enumeration value="5" label="PANEL_PX"/>
+          <Enumeration value="6" label="PANEL_PY"/>
+          <Enumeration value="7" label="HEATER_STUCK_OFF"/>
+          <Enumeration value="8" label="HEATER_STUCK_ON"/>
+          <Enumeration value="9" label="GYRO_DRIFT"/>
+          <Enumeration value="10" label="BATTERY_HALF"/>
+          <Enumeration value="11" label="POWER_LEAK"/>
+        </EnumerationList>
+      </EnumeratedArgumentType>
+      <EnumeratedArgumentType name="enum_active">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="repair"/>
+          <Enumeration value="1" label="break"/>
+        </EnumerationList>
+      </EnumeratedArgumentType>
+      <EnumeratedArgumentType name="enum_target">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="0" label="OFF"/>
+          <Enumeration value="1" label="SUN"/>
+          <Enumeration value="2" label="NADIR"/>
+        </EnumerationList>
+      </EnumeratedArgumentType>
+      <EnumeratedArgumentType name="enum_item">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <EnumerationList>
+          <Enumeration value="1" label="HEATER"/>
+          <Enumeration value="2" label="GYRO"/>
+          <Enumeration value="3" label="DOWNLINK_RATE"/>
+          <Enumeration value="4" label="CAMERA_COVER"/>
+        </EnumerationList>
+      </EnumeratedArgumentType>
+      <IntegerArgumentType name="SET_EQUIPMENT_setting" signed="false" sizeInBits="8">
+        <IntegerDataEncoding encoding="unsigned" sizeInBits="8"/>
+        <ValidRangeSet>
+          <ValidRange minInclusive="0" maxInclusive="2"/>
+        </ValidRangeSet>
+      </IntegerArgumentType>
+    </ArgumentTypeSet>
+    <MetaCommandSet>
+      <MetaCommand name="TC_Command" abstract="true" shortDescription="The header of every command packet.">
+        <ArgumentList>
+          <Argument name="CCSDS_SEQ_COUNT" argumentTypeRef="tc_u14" shortDescription="Sequence count, set by the sender."/>
+          <Argument name="CCSDS_PKT_LEN" argumentTypeRef="tc_u16" shortDescription="Bytes of the data field minus one. Assigned by each command of fixed length, else set by the sender."/>
+          <Argument name="TC_UTC_MS" argumentTypeRef="unix_ms" shortDescription="Time of issue, sent as Unix epoch milliseconds."/>
+          <Argument name="commandId" argumentTypeRef="tc_u32" shortDescription="Chosen by the ground, unique per mission."/>
+        </ArgumentList>
+        <CommandContainer name="TC_Command">
+          <EntryList>
+            <FixedValueEntry name="CCSDS_VERSION" binaryValue="00" sizeInBits="3"/>
+            <FixedValueEntry name="CCSDS_TYPE" binaryValue="01" sizeInBits="1"/>
+            <FixedValueEntry name="CCSDS_SEC_HDR" binaryValue="01" sizeInBits="1"/>
+            <FixedValueEntry name="CCSDS_APID" binaryValue="0005" sizeInBits="11"/>
+            <FixedValueEntry name="CCSDS_SEQ_FLAGS" binaryValue="03" sizeInBits="2"/>
+            <ArgumentRefEntry argumentRef="CCSDS_SEQ_COUNT"/>
+            <ArgumentRefEntry argumentRef="CCSDS_PKT_LEN"/>
+            <ArgumentRefEntry argumentRef="TC_UTC_MS"/>
+            <ArgumentRefEntry argumentRef="commandId"/>
+          </EntryList>
+        </CommandContainer>
+      </MetaCommand>
+      <MetaCommand name="PING" shortDescription="Asks the craft to answer. Changes nothing on board.">
+        <LongDescription>Always allowed by the flight program; in MISSION link mode without contact it is rejected (reason NO_CONTACT) and the ground refuses to send it. Sent on the operator channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="12"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <CommandContainer name="PING_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="01" sizeInBits="8"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+      </MetaCommand>
+      <MetaCommand name="SET_MODE" shortDescription="Sets the operating mode of the craft.">
+        <LongDescription>Mode 0, 1 or 2. The interval form is valid for mode 2 only. The mode 2 flag and the interval are kept across restarts. A craft with a battery rule refuses NOMINAL with LOW_BATTERY until the battery has recovered. Sent on the operator channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="13"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <ArgumentList>
+          <Argument name="mode" argumentTypeRef="enum_mode" shortDescription="New mode: 0 SAFE, 1 NOMINAL, 2 POWER_SAVE."/>
+        </ArgumentList>
+        <CommandContainer name="SET_MODE_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="02" sizeInBits="8"/>
+            <ArgumentRefEntry argumentRef="mode"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+        <DefaultSignificance consequenceLevel="critical" reasonForWarning="SAFE (skips scheduled captures) and POWER_SAVE (stops live telemetry between contacts) are hazardous and need the typed confirmation word; NOMINAL is not."/>
+      </MetaCommand>
+      <MetaCommand name="SET_MODE_POWER_SAVE_INTERVAL" shortDescription="SET_MODE to POWER_SAVE with the engineering sample interval.">
+        <LongDescription>Mode 0, 1 or 2. The interval form is valid for mode 2 only. The mode 2 flag and the interval are kept across restarts. A craft with a battery rule refuses NOMINAL with LOW_BATTERY until the battery has recovered. Sent on the operator channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="15"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <ArgumentList>
+          <Argument name="engineeringIntervalS" argumentTypeRef="SET_MODE_engineeringIntervalS" shortDescription="POWER_SAVE only: seconds between engineering samples recorded while asleep. 0 means none. Default 600 when omitted."/>
+        </ArgumentList>
+        <CommandContainer name="SET_MODE_POWER_SAVE_INTERVAL_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="02" sizeInBits="8"/>
+            <FixedValueEntry name="mode" binaryValue="02" sizeInBits="8"/>
+            <ArgumentRefEntry argumentRef="engineeringIntervalS"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+        <DefaultSignificance consequenceLevel="critical" reasonForWarning="SAFE (skips scheduled captures) and POWER_SAVE (stops live telemetry between contacts) are hazardous and need the typed confirmation word; NOMINAL is not."/>
+      </MetaCommand>
+      <MetaCommand name="CAPTURE" shortDescription="Takes one picture now and stores it on board.">
+        <LongDescription>Requires NOMINAL (rejected WRONG_MODE in SAFE and POWER_SAVE). Asynchronous: accepted at once, completed with the image id or rejected HARDWARE_FAILURE (also after a 10 s timeout). A second CAPTURE while one runs is rejected BUSY. Sent on the operator channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="12"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <CommandContainer name="CAPTURE_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="03" sizeInBits="8"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+      </MetaCommand>
+      <MetaCommand name="LIST_IMAGES" shortDescription="Asks the craft for the list of stored images. Changes nothing on board.">
+        <LongDescription>Completes with the last 255 images (id, length, CRC-32, capture time). Sent on the operator channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="12"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <CommandContainer name="LIST_IMAGES_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="04" sizeInBits="8"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+      </MetaCommand>
+      <MetaCommand name="GET_IMAGE" shortDescription="Downloads one stored image, or only some of its chunks, as image chunk packets (APID 8).">
+        <LongDescription>The ground reassembles the chunks and checks length and CRC-32. It may reissue GET_IMAGE with a new commandId after an interruption; a craft with the imageRanges capability then takes up to 32 ranges (u16 firstChunk, u16 chunks) after the image id and sends only those chunks. An unknown id is rejected NOT_FOUND. A craft with a radio sends the chunks at its downlink rate; it rejects a fifth picture BUSY, and one that contact cuts off NO_CONTACT. Sent on the operator channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="14"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <ArgumentList>
+          <Argument name="imageId" argumentTypeRef="GET_IMAGE_imageId" shortDescription="Id of the stored image."/>
+        </ArgumentList>
+        <CommandContainer name="GET_IMAGE_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="05" sizeInBits="8"/>
+            <ArgumentRefEntry argumentRef="imageId"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+      </MetaCommand>
+      <MetaCommand name="GET_IMAGE_RANGES" shortDescription="GET_IMAGE for some chunks of an image only.">
+        <LongDescription>The ground reassembles the chunks and checks length and CRC-32. It may reissue GET_IMAGE with a new commandId after an interruption; a craft with the imageRanges capability then takes up to 32 ranges (u16 firstChunk, u16 chunks) after the image id and sends only those chunks. An unknown id is rejected NOT_FOUND. A craft with a radio sends the chunks at its downlink rate; it rejects a fifth picture BUSY, and one that contact cuts off NO_CONTACT. Sent on the operator channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <ArgumentList>
+          <Argument name="imageId" argumentTypeRef="GET_IMAGE_imageId" shortDescription="Id of the stored image."/>
+          <Argument name="rangeCount" argumentTypeRef="range_count" shortDescription="Number of ranges. Not sent: the packet length tells it."/>
+          <Argument name="imageRanges" argumentTypeRef="chunk_ranges" shortDescription="First chunk and number of chunks of each range."/>
+        </ArgumentList>
+        <CommandContainer name="GET_IMAGE_RANGES_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="05" sizeInBits="8"/>
+            <ArgumentRefEntry argumentRef="imageId"/>
+            <ArrayArgumentRefEntry argumentRef="imageRanges"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+      </MetaCommand>
+      <MetaCommand name="SET_OVERRIDE" shortDescription="Injects a value into a housekeeping channel for a limited time (a simulated failure or condition). The channel reports the injected value with source simulated until it expires, then the previous policy returns.">
+        <LongDescription>Instructor channel only; ignores contact. Duration 1 to 600 s. Sent on the instructor channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="19"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <ArgumentList>
+          <Argument name="channel" argumentTypeRef="SET_OVERRIDE_channel" shortDescription="Housekeeping channel index (see the telemetry channels in the handbook: 0 BATT_SOC to 6 SUN_ILLUM)."/>
+          <Argument name="value" argumentTypeRef="SET_OVERRIDE_value" shortDescription="Value to inject, in the unit of the channel."/>
+          <Argument name="durationS" argumentTypeRef="SET_OVERRIDE_durationS" shortDescription="How long the override lasts."/>
+        </ArgumentList>
+        <CommandContainer name="SET_OVERRIDE_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="06" sizeInBits="8"/>
+            <ArgumentRefEntry argumentRef="channel"/>
+            <ArgumentRefEntry argumentRef="value"/>
+            <ArgumentRefEntry argumentRef="durationS"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+      </MetaCommand>
+      <MetaCommand name="CLEAR_OVERRIDE" shortDescription="Ends an override on a channel at once.">
+        <LongDescription>Instructor channel only; ignores contact. Sent on the instructor channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="13"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <ArgumentList>
+          <Argument name="channel" argumentTypeRef="CLEAR_OVERRIDE_channel" shortDescription="Housekeeping channel index."/>
+        </ArgumentList>
+        <CommandContainer name="CLEAR_OVERRIDE_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="07" sizeInBits="8"/>
+            <ArgumentRefEntry argumentRef="channel"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+      </MetaCommand>
+      <MetaCommand name="SET_GPS" shortDescription="Switches the phone GPS receiver (and the network position provider) on or off, and chooses whether real coordinates are sent.">
+        <LongDescription>Both values persist across restart. Defaults: receiver 1, real coordinates 0. Real coordinates are the location of the phone owner and are kept in the session packet log when the switch is on. Sent on the instructor channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="14"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <ArgumentList>
+          <Argument name="receiver" argumentTypeRef="enum_receiver" shortDescription="Receiver switch."/>
+          <Argument name="realCoordinates" argumentTypeRef="enum_realCoordinates" shortDescription="Whether real coordinates are put into the GPS packet."/>
+        </ArgumentList>
+        <CommandContainer name="SET_GPS_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="08" sizeInBits="8"/>
+            <ArgumentRefEntry argumentRef="receiver"/>
+            <ArgumentRefEntry argumentRef="realCoordinates"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+        <DefaultSignificance consequenceLevel="critical" reasonForWarning="Switching the GPS receiver off stops GPS packets from reporting a fix until it is switched on again; it needs the typed confirmation word."/>
+      </MetaCommand>
+      <MetaCommand name="SET_FAULT" shortDescription="Breaks or repairs one part of the simulated hardware. The craft does not report the fault; it shows only through its effects.">
+        <LongDescription>Instructor channel only; ignores contact. Only a craft that models its hardware knows it; others reject it as unknown. A fault stays until it is switched off or the flight program restarts. Sent on the instructor channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="14"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <ArgumentList>
+          <Argument name="fault" argumentTypeRef="enum_fault" shortDescription="Which failure."/>
+          <Argument name="active" argumentTypeRef="enum_active" shortDescription="Whether it is switched on."/>
+        </ArgumentList>
+        <CommandContainer name="SET_FAULT_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="09" sizeInBits="8"/>
+            <ArgumentRefEntry argumentRef="fault"/>
+            <ArgumentRefEntry argumentRef="active"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+      </MetaCommand>
+      <MetaCommand name="SET_POINTING" shortDescription="Chooses what the craft points at: the Sun, the Earth below it, or nothing.">
+        <LongDescription>Only a craft with the pointing capability knows it. It completes when the target is set; the turn itself takes minutes and shows in SUN_ANGLE and NADIR_ANGLE. After a low battery put the craft into SAFE, off and nadir are rejected LOW_BATTERY until the battery has recovered. A restarted craft points at the Sun. Sent on the operator channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="13"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <ArgumentList>
+          <Argument name="target" argumentTypeRef="enum_target" shortDescription="What to point at."/>
+        </ArgumentList>
+        <CommandContainer name="SET_POINTING_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="0A" sizeInBits="8"/>
+            <ArgumentRefEntry argumentRef="target"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+      </MetaCommand>
+      <MetaCommand name="SET_EQUIPMENT" shortDescription="Sets one piece of equipment: the battery heater, which gyro is used, the downlink rate or the camera cover.">
+        <LongDescription>The equipment capability lists the items a craft has; another item or setting is rejected BAD_ARGUMENTS. It completes when the setting is made; whether the equipment follows shows in the telemetry. After a low battery put the craft into SAFE the heater is back at AUTO, and ON is rejected LOW_BATTERY until the battery has recovered. A restarted craft has setting 0 everywhere. Sent on the operator channel.</LongDescription>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="14"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
+        <ArgumentList>
+          <Argument name="item" argumentTypeRef="enum_item" shortDescription="Which equipment."/>
+          <Argument name="setting" argumentTypeRef="SET_EQUIPMENT_setting" shortDescription="HEATER: 0 automatic, 1 on, 2 off. GYRO: 0 main, 1 spare. DOWNLINK_RATE: 0 high, 1 low. CAMERA_COVER: 0 open, 1 closed."/>
+        </ArgumentList>
+        <CommandContainer name="SET_EQUIPMENT_Container">
+          <EntryList>
+            <FixedValueEntry name="opcode" binaryValue="0B" sizeInBits="8"/>
+            <ArgumentRefEntry argumentRef="item"/>
+            <ArgumentRefEntry argumentRef="setting"/>
+          </EntryList>
+          <BaseContainer containerRef="TC_Command"/>
+        </CommandContainer>
+      </MetaCommand>
+    </MetaCommandSet>
+  </CommandMetaData>
+</SpaceSystem>
