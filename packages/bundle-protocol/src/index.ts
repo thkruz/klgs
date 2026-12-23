@@ -11,3 +11,5 @@ export type { Primary } from './primary';
 export { BlockFlag, BlockType, bundleAgeBlock, encodeBlock, hopCountBlock, payloadBlock, previousNodeBlock, readBundleAge, readHopCount, readPreviousNode } from './blocks';
 export type { Block, BlockOptions, HopCount } from './blocks';
 export * from './bundle';
+export * from './bpsec';
+export * from './bib';
