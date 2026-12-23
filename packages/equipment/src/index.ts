@@ -17,6 +17,7 @@ export * from './if-filter';
 export * from './lnb';
 export * from './lo-reference';
 export * from './modcod';
+export * from './modulator';
 export * from './noise';
 export * from './notch-filter';
 export * from './omt';
