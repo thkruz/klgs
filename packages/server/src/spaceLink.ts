@@ -22,6 +22,8 @@ const FOP_DEFAULTS: FopParameters = { window: 10, t1Ms: 3000, limit: 3, timeoutT
 const FARM_PW = 10;
 /** The craft sends at least one frame a second, so this long without one means that the signal is gone. */
 const SYNC_LOST_MS = 3000;
+/** A report that comes this long after a frame tells what became of that frame. The timer T1 counts instead when it is longer. */
+const SETTLE_MS = 3000;
 const RECENT_KEPT = 200;
 const RECENT_SHOWN = 30;
 const DOWN_NAMES: Readonly<Record<number, string>> = { 0: 'live telemetry', 1: 'playback', 2: 'images', 7: 'idle' };
@@ -30,8 +32,12 @@ const UP_CHANNELS = [{ vc: UP.sequenced, name: 'commands', service: 'AD' }, { vc
 export interface TcParts { securityHeader: Uint8Array; data: Uint8Array; securityTrailer: Uint8Array }
 /** Frame security (SDLS). Without it, frames go out and come in with no security fields. */
 export interface LinkProtection {
-  /** Why nothing can go out on this channel now, or null. */
-  refusal(vc: number, mapId: number): string | null;
+  /** Why nothing can go out on this channel now, or null. `safe`: for the SAFE command, which is tried in more cases. */
+  refusal(vc: number, mapId: number, safe?: boolean): string | null;
+  /** New keys are on their way to the craft. A frame would come out with keys that the craft may not have any more. */
+  readonly resetting: boolean;
+  /** The same with the new keys of a resynchronization that the craft did not answer, or null when there was none. */
+  protectAgain(vc: number, segmentHeader: SegmentHeader, data: Uint8Array): TcParts | null;
   /** Runs once per segment, before the frame enters COP-1, so a repeated frame is the same frame. */
   protect(vc: number, segmentHeader: SegmentHeader, data: Uint8Array): TcParts;
   /** The frame without its error control field; the same frame in clear, or null when it is refused. */
@@ -102,6 +108,7 @@ export function filterCadus(filters: Iterable<CaduFilter>, cadu: Uint8Array): re
   return all;
 }
 
+export const whole = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 const NONE = new Uint8Array(0);
 const NOT_STORED = 'the server can not store the numbers of the space link, so only SAFE goes out';
 const sameStart = (a: Uint8Array, b: Uint8Array): boolean => a.length >= b.length && b.every((v, i) => a[i] === v);
@@ -135,6 +142,10 @@ export class SpaceLink {
   private readonly caduFilters = new Set<CaduFilter>();
   /** Set while the ground itself ends the service, so that the purged commands get the right reason. */
   private ending: string | null = null;
+  /** The last sequence-controlled frame that went out: the number after it, and whether a CLCW came since. */
+  private lastAd: { next: number; atMs: number; heard: boolean } | null = null;
+  /** SAFE commands that wait for the end of a resynchronization. */
+  private held: UplinkUnit[] = [];
 
   constructor(private readonly o: SpaceLinkOptions) {
     this.autoStart = o.saved?.autoStart ?? true;
@@ -148,18 +159,19 @@ export class SpaceLink {
     this.disconnected('the connection of the craft was replaced');
     this.socket = send;
     this.shouldStart = true; this.stoppedByOperator = false;
-    this.clcw = null; this.lastGoodAt = null; this.wasSynced = false;
+    this.clcw = null; this.lastAd = null; this.lastGoodAt = null; this.wasSynced = false;
   }
   /** Nothing that waits may run on a later connection. */
   disconnected(reason: string) {
     if (this.socket) this.end(reason);
+    for (const unit of this.held.splice(0)) unit.outcome('not-sent', reason);
     this.socket = null;
     this.shouldStart = true;
   }
   /** Gives up what waits and starts the service again with the next CLCW. */
   restart(reason: string) {
     this.end(reason);
-    this.clcw = null;
+    this.clcw = null; this.lastAd = null;
     this.shouldStart = true; this.stoppedByOperator = false;
   }
   private stored = true;
@@ -174,13 +186,14 @@ export class SpaceLink {
   }
   expeditedRefusal(always = false): string | null {
     if (!this.socket) return 'the space link is not connected';
-    return this.o.protection?.refusal(UP.expedited, MAP.commands) ?? (always ? null : this.unstored());
+    return this.o.protection?.refusal(UP.expedited, MAP.commands, always) ?? (always ? null : this.unstored());
   }
   /** A number that is not stored could go out twice after a restart, and the craft would refuse the second frame. */
   private unstored(): string | null { return this.stored || this.store() ? null : NOT_STORED; }
   private store(): boolean { return (this.stored = this.o.save()); }
   /** Sequence-controlled (Type-AD) on VC 0. Returns why not, or null when COP-1 has it. */
   sendSequenced(unit: UplinkUnit): string | null {
+    this.expire();
     const refused = this.expired(unit) ?? this.refusal(unit.mapId);
     if (refused) return refused;
     const job = this.open(unit);
@@ -192,19 +205,51 @@ export class SpaceLink {
   sendExpedited(unit: UplinkUnit): string | null {
     const refused = this.expired(unit) ?? this.expeditedRefusal(unit.always);
     if (refused) return refused;
-    for (const { header, data } of this.split({ unit, waiting: 0, unsent: true, open: false }, false)) {
-      const fdu = this.protect(UP.expedited, header, data);
-      if (!this.store() && !unit.always) { unit.outcome('unknown', NOT_STORED); return null; }
-      this.radiate(UP.expedited, 'BD', 0, this.frame(UP.expedited, true, 0, fdu), []);
+    if (unit.always) {
+      // COP-1 would repeat an older command after SAFE and undo it.
+      if (this.jobs.size) { this.end('SAFE went out before it was confirmed'); this.shouldStart = !this.stoppedByOperator; }
+      if (this.o.protection?.resetting) { this.held.push(unit); return null; }
+    }
+    return this.expedite(unit);
+  }
+  private expedite(unit: UplinkUnit): string | null {
+    const pieces = this.split({ unit, waiting: 0, unsent: true, open: false }, false);
+    const air = (fdu: Fdu) => this.radiate(UP.expedited, 'BD', 0, this.frame(UP.expedited, true, 0, fdu), []);
+    let sent = false;
+    try {
+      for (const { header, data } of pieces) {
+        const fdu = this.protect(UP.expedited, header, data);
+        if (!this.store() && !unit.always) { if (!sent) return NOT_STORED; unit.outcome('unknown', NOT_STORED); return null; }
+        air(fdu); sent = true;
+      }
+      // The craft takes the one or the other.
+      if (unit.always) for (const { header, data } of pieces) { const parts = this.o.protection?.protectAgain(UP.expedited, header, data); if (parts) air({ header, ...parts }); }
+    } catch (e) {
+      const why = `frame security refused it: ${(e as Error).message}`;
+      if (!sent) return why;
+      unit.outcome('unknown', why); return null;
     }
     unit.outcome('sent', null);
     return null;
+  }
+  /** Sends the SAFE commands that waited for the end of a resynchronization. */
+  release() {
+    if (this.o.protection?.resetting) return;
+    for (const unit of this.held.splice(0)) {
+      const refused = this.expired(unit) ?? this.expeditedRefusal(true) ?? this.expedite(unit);
+      if (refused) unit.outcome('not-sent', refused);
+    }
   }
   /** Commands that COP-1 has and the craft did not confirm yet. */
   get pending(): number { return [...this.jobs].filter((j) => j.unit.commandId !== null).length; }
   /** Whether anything still waits for its confirmation. */
   get busy(): boolean { return this.jobs.size > 0; }
 
+  /** No frame of a command goes out after its deadline, so this runs before everything that could repeat one. */
+  private expire() {
+    const now = this.o.now();
+    if ([...this.jobs].some((j) => now >= j.unit.deadlineMs)) { this.end('no confirmation before the deadline'); this.shouldStart = !this.stoppedByOperator; }
+  }
   private expired(unit: UplinkUnit): string | null { return this.o.now() >= unit.deadlineMs ? 'it reached the transmitter after its time' : null; }
   private open(unit: UplinkUnit): Job {
     const job: Job = { unit, waiting: 0, unsent: true, open: true };
@@ -272,6 +317,7 @@ export class SpaceLink {
       this.radiate(UP.sequenced, 'BC', null, encodeControlFrame(command, { scid: this.o.scid, vcid: UP.sequenced }, { fecf: true }), [...flags, t.control.type]);
     } else {
       const ns = t.type === 'AD' ? t.ns : 0, piece = typeof t.id === 'number' ? this.pieces.get(t.id) : undefined;
+      if (t.type === 'AD') this.lastAd = { next: t.retransmission && this.lastAd ? this.lastAd.next : (ns + 1) & 0xff, atMs: now, heard: false };
       if (piece?.job.unsent) { piece.job.unsent = false; piece.job.unit.outcome('sent', null); }
       this.radiate(UP.sequenced, t.type, ns, this.frame(UP.sequenced, t.type === 'BD', ns, t.fdu), flags);
     }
@@ -313,6 +359,14 @@ export class SpaceLink {
     // The path was the trouble, not the protocol: try again when the craft is heard. The others need an operator's decision.
     if (n.code === 'T1' || n.code === 'limit' || n.code === 'LLIF') this.shouldStart = !this.stoppedByOperator;
   }
+  /**
+   * Whether the last CLCW tells what became of every frame sent so far. Before that, a frame on its way could take the number that
+   * the next command gets, and the craft's report would confirm the wrong one.
+   */
+  private get settled(): boolean {
+    const { lastAd, clcw } = this;
+    return !lastAd || (!!clcw && lastAd.heard && (clcw.value.reportValue === lastAd.next || clcw.at - lastAd.atMs >= Math.max(SETTLE_MS, this.fop.view().t1Ms)));
+  }
   /** V(S) stays behind after a purge, so it goes to the number the craft expects before the service starts again. */
   private align() {
     if (this.clcw && this.fop.state === 6) this.fop.directive({ type: 'set-vs', value: this.clcw.value.reportValue }, this.o.now());
@@ -329,6 +383,8 @@ export class SpaceLink {
     const directive = toDirective(name, value);
     if (!directive) return 'bad arguments';
     if (!this.socket) return 'the space link is not connected';
+    this.expire();
+    if (directive.type.startsWith('init-ad') && this.fop.state === 6 && (!this.settled || (directive.type === 'init-ad' && !this.clcw))) return 'the spacecraft did not report yet which command frames it has: try again in a few seconds';
     if (directive.type === 'set-window' && directive.value > FARM_PW) return `the window is at most ${FARM_PW}, the window of the craft`;
     if (directive.type === 'init-ad-set-vr' && this.clcw?.value.lockout) return 'the craft is in lockout and ignores Set V(R): start with Unlock';
     if (directive.type === 'terminate' && this.fop.view().suspended) this.fop.directive({ type: 'resume' }, this.o.now());
@@ -348,9 +404,8 @@ export class SpaceLink {
 
   /** Called by the server's timer: T1, the deadlines and the loss of the signal. */
   tick() {
-    const now = this.o.now();
-    if ([...this.jobs].some((j) => now >= j.unit.deadlineMs)) { this.end('no confirmation before the deadline'); this.shouldStart = !this.stoppedByOperator; }
-    this.fop.tick(now);
+    this.expire(); this.release();
+    this.fop.tick(this.o.now());
     if (this.wasSynced && !this.synced()) this.wasSynced = false;
   }
 
@@ -416,9 +471,11 @@ export class SpaceLink {
     if (c.vcid !== UP.sequenced || c.copInEffect !== 1) return;
     const now = this.o.now(), hadLockout = this.clcw?.value.lockout ?? false;
     this.clcw = { at: now, value: c };
+    if (this.lastAd) this.lastAd.heard = true;
     if (c.lockout !== hadLockout) this.o.event('cop1_lockout', { active: c.lockout, text: c.lockout ? 'The craft is in lockout: it refuses every sequence-controlled command until Unlock. SAFE still goes out.' : 'The craft left lockout.' });
+    this.expire();
     this.fop.clcw(reportOf(c), now);
-    if (this.shouldStart && this.autoStart && this.socket && this.fop.state === 6 && !c.lockout) {
+    if (this.shouldStart && this.autoStart && this.socket && this.settled && this.fop.state === 6 && !c.lockout) {
       this.shouldStart = false;
       this.align();
       this.fop.directive({ type: 'init-ad-clcw' }, now);
@@ -480,8 +537,10 @@ function toDirective(name: Exclude<Cop1Directive, 'auto-start'>, value: number |
   switch (name) {
     case 'init-ad': case 'init-ad-clcw': case 'init-ad-unlock': case 'terminate': case 'resume': return { type: name };
     case 'set-timeout-type': return value === 0 || value === 1 ? { type: name, value } : null;
-    case 'init-ad-set-vr': case 'set-vs': case 'set-window': case 'set-t1': case 'set-limit':
-      return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? { type: name, value } : null;
+    case 'init-ad-set-vr': case 'set-vs': return whole(value, 0, 255) ? { type: name, value } : null;
+    case 'set-window': return whole(value, 0, 255) ? { type: name, value } : null;
+    case 'set-t1': return whole(value, 100, 600_000) ? { type: name, value } : null;
+    case 'set-limit': return whole(value, 1, 255) ? { type: name, value } : null;
     default: return null;
   }
 }

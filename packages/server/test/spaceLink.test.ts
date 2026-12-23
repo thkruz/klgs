@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -6,7 +6,7 @@ import { encodeSpacePacket } from '@klgs/link-frames';
 import { exportSecretKeyFile, trainingKeyFileFor } from '@klgs/link-security';
 import { NO_RESPONSE_MS } from '@klgs/mission/systems/timeline';
 import type { LinkProcedure, LinkProcedureArgs } from '@klgs/mission/api';
-import { linkFileName, readLinkFiles, writeLinkFile } from '../src/linkFile';
+import { LINK_FOLDER, LinkStore, linkFileName } from '../src/linkFile';
 import { LinkSecurity, PROCEDURE_APID } from '../src/linkSecurity';
 import type { LinkSecuritySaved } from '../src/linkSecurity';
 import { MAP, SpaceLink, isCadu } from '../src/spaceLink';
@@ -41,14 +41,16 @@ class Bench {
   /** Whether the disk takes the numbers. */
   disk = true;
   private bytes = seeded(11);
-  constructor(public craft = new LinkCraft(SCID)) { this.boot(); this.connect(); }
+  constructor(public craft = new LinkCraft(SCID), readonly resettable = true) { this.boot(); this.connect(); }
+  /** Starts resynchronizations as the ground does, with what the craft does with the message. */
+  repair: ((m: ReturnType<LinkSecurity['reset']>) => void) | null = null;
   /** A ground, new or after a restart. */
-  boot(saved?: Saved) {
+  boot(saved?: Saved, damaged = false) {
     const ready = () => !!this.link && !!this.security;
     const save = () => { if (ready() && this.disk) this.saved = structuredClone({ link: this.link.snapshot(), security: this.security.snapshot(), keys: this.security.keyText() }); return this.disk; };
     const security = new LinkSecurity({
-      scid: SCID, now: () => this.t, random: (n) => Uint8Array.from({ length: n }, () => this.bytes() * 256), file: trainingKeyFileFor(SCID), save,
-      resetEnded: (problem) => { this.resets.push(problem); if (!problem) this.link.restart('reset'); },
+      scid: SCID, now: () => this.t, random: (n) => Uint8Array.from({ length: n }, () => this.bytes() * 256), file: trainingKeyFileFor(SCID), save, damaged, resettable: this.resettable,
+      resetEnded: (problem) => { this.resets.push(problem); if (!problem) this.link.restart('reset'); this.link.release(); },
       uplink: { refusal: () => this.link.refusal(MAP.security), send: (u) => this.link.sendSequenced(u) },
       report: (_kind, _level, text) => { this.reports.push(text); }, saved: saved && { state: saved.security, keys: saved.keys },
     });
@@ -71,6 +73,10 @@ class Bench {
   safe(id: number) {
     return this.link.sendExpedited({ data: packet(id), mapId: MAP.commands, deadlineMs: this.t + NO_RESPONSE_MS, commandId: id, outcome: (o, r) => { this.outcomes.push([id, o, r]); } });
   }
+  /** The real SAFE command. */
+  always(id: number) {
+    return this.link.sendExpedited({ data: packet(id), mapId: MAP.commands, deadlineMs: this.t + NO_RESPONSE_MS, commandId: id, always: true, outcome: (o, r) => { this.outcomes.push([id, o, r]); } });
+  }
   /** Seconds with an idle frame and a telemetry frame each. */
   run(seconds = 1) {
     for (let i = 0; i < seconds * 4; i++) {
@@ -78,6 +84,7 @@ class Bench {
       if (i % 4 === 0) this.craft.idle();
       if (i % 4 === 2) this.craft.telemetry(0, tm(i & 0xff));
       this.link.tick(); this.security.tick();
+      if (this.repair && this.security.needsRepair()) this.repair(this.security.reset('repair', true));
     }
   }
   start(name: LinkProcedure, args: LinkProcedureArgs = {}) { return this.security.start(name, args, 'operator at CYBER'); }
@@ -228,14 +235,15 @@ describe('after a restart of the server', () => {
     for (const c of old) b.link.receive(c);
     expect(b.delivered).toEqual([]);
   });
-  it('asks for a resynchronization when keys and numbers do not fit, sends nothing, and works after the reset', () => {
+  it('asks for a resynchronization when keys and numbers do not fit, sends SAFE only, and works after the reset', () => {
     const b = new Bench().up;
     b.command(1); b.safe(2); b.run();
     b.boot({ ...b.saved!, keys: 'not a key file' }); b.connect(); b.run();
-    expect(b.reports.at(-1)).toMatch(/resynchronize/);
-    expect(b.security.view().problem).toMatch(/resynchronize/);
-    expect(b.command(3)).toMatch(/resynchronize/);
-    expect(b.safe(4)).toMatch(/resynchronize/);
+    expect(b.reports.at(-1)).toMatch(/resynchronized/);
+    expect(b.security.view().problem).toMatch(/resynchronized/);
+    expect(b.command(3)).toMatch(/resynchronized/);
+    expect(b.safe(4)).toMatch(/resynchronized/);
+    expect(b.always(6)).toBeNull();
     expect(b.reports.filter((r) => /rejected a telemetry/.test(r))).toEqual([]);
     b.resync(); b.run(2);
     expect(b.security.view().problem).toBeUndefined();
@@ -274,7 +282,8 @@ describe('resynchronization', () => {
     const b = new Bench().up, before = b.security.keyText();
     b.security.reset('reset');
     expect(b.command(1)).toMatch(/being replaced/);
-    expect(b.safe(2)).toBeNull();
+    expect(b.safe(9)).toMatch(/being replaced/);
+    expect(b.always(2)).toBeNull(); expect(b.ids()).toEqual([]);
     if (answer) b.security.resetAnswer(answer); else b.run(6);
     expect(b.resets).toHaveLength(1); expect(b.resets[0]).toMatch(why);
     expect(b.security.keyText()).toBe(before);
@@ -341,19 +350,22 @@ describe('restart of either side', () => {
     const dir = mkdtempSync(join(tmpdir(), 'klgs-link-'));
     try {
       const b = new Bench().up;
-      const write = () => writeLinkFile(dir, 'sim', SCID, JSON.stringify({ scid: SCID, ...b.saved! }));
+      const folder = join(dir, LINK_FOLDER), store = new LinkStore(dir);
+      const write = () => { const saved = { scid: SCID, ...b.saved! }; store.save('sim', saved, JSON.stringify(saved)); };
       const LINK_FILE = linkFileName('sim', SCID);
       write();
-      expect(readdirSync(dir)).toEqual([LINK_FILE]);
-      const before = readFileSync(join(dir, LINK_FILE), 'utf8');
+      expect(readdirSync(folder)).toEqual([LINK_FILE]);
+      const before = readFileSync(join(folder, LINK_FILE), 'utf8');
       b.start('change-key', { spi: 4 }); b.run(40); b.safe(1);
       // Keys and numbers are one file: the state after a stop is all old or all new.
       write();
-      const after = readFileSync(join(dir, LINK_FILE), 'utf8');
-      writeFileSync(join(dir, LINK_FILE), before); writeFileSync(join(dir, `${LINK_FILE}.tmp`), after.slice(0, 700));
+      const after = readFileSync(join(folder, LINK_FILE), 'utf8');
+      expect(readFileSync(join(folder, `${LINK_FILE}.bak`), 'utf8')).toBe(before);
+      writeFileSync(join(folder, `${LINK_FILE}.tmp`), after.slice(0, 700));
       for (const text of [before, after]) {
-        writeFileSync(join(dir, LINK_FILE), text);
-        const read = readLinkFiles(dir).get(LINK_FILE)!.saved!;
+        writeFileSync(join(folder, LINK_FILE), text);
+        const read = new LinkStore(dir).find('sim', SCID)![0].saved;
+        expect(existsSync(join(folder, `${LINK_FILE}.tmp`))).toBe(false);
         b.boot(read); b.connect();
         expect(b.security.view().problem).toBeUndefined();
       }
@@ -454,5 +466,120 @@ describe('simulation hooks and records', () => {
     expect(recent).toHaveLength(30);
     expect(recent[0].atMs).toBeGreaterThanOrEqual(recent[29].atMs);
     expect(Object.keys(recent[0]).sort()).toEqual(['atMs', 'count', 'direction', 'flags', 'length', 'result', 'type', 'vc']);
+  });
+});
+
+describe('SAFE before everything else', () => {
+  it('is not undone by a repetition of an older command that got lost', () => {
+    const b = new Bench().up;
+    b.rate.up = 0.5; expect(b.command(1)).toBeNull(); b.run();
+    b.rate.up = 0; expect(b.always(2)).toBeNull();
+    b.run(10);
+    expect(b.ids()).toEqual([2]);
+    expect(b.outcomes.filter(([id]) => id === 1).at(-1)).toEqual([1, 'unknown', expect.stringMatching(/SAFE went out/)]);
+    // The service comes back by itself.
+    expect(b.link.view().fop.state).toBe(1);
+    expect(b.command(3)).toBeNull(); b.run(); expect(b.last(3)).toBe('confirmed');
+  });
+  it('leaves the service off when an operator stopped the automatic start, and other expedited commands purge nothing', () => {
+    const b = new Bench().up;
+    b.rate.up = 0.5; b.command(1); b.rate.up = 0; expect(b.safe(2)).toBeNull(); b.run(6);
+    expect(b.ids()).toEqual([2, 1]); expect(b.last(1)).toBe('confirmed');
+    b.link.directive('auto-start', false);
+    b.rate.up = 0.5; b.command(3); b.rate.up = 0; b.always(4); b.run(10);
+    expect(b.ids()).toEqual([2, 1, 4]); expect(b.link.view().fop.state).toBe(6);
+  });
+  it('waits for the end of a resynchronization and goes out with the new keys', () => {
+    const b = new Bench().up, answer = b.craft.reset(b.security.reset('reset')), before = b.onAir.length;
+    expect(b.always(1)).toBeNull(); expect(b.onAir).toHaveLength(before);
+    b.security.resetAnswer(answer);
+    expect(b.ids()).toEqual([1]); expect(b.last(1)).toBe('sent');
+  });
+  it.each([true, false])('reaches a craft that did not answer the resynchronization, new keys on board %s', (took) => {
+    const b = new Bench().up, message = b.security.reset('reset');
+    if (took) b.craft.reset(message);
+    b.always(1); b.run(4); expect(b.ids()).toEqual([]);
+    b.run(2); expect(b.ids()).toEqual([1]);
+  });
+  it('is not sent when the connection ends first', () => {
+    const b = new Bench().up; b.security.reset('reset'); b.always(1);
+    b.link.disconnected('gone'); expect(b.last(1)).toBe('not-sent');
+  });
+  it('is tried with the first keys when a craft that takes no reset lost the file of the ground', () => {
+    const b = new Bench(new LinkCraft(SCID), false); b.boot(undefined, true); b.connect(); b.run(2);
+    expect(b.command(1)).toMatch(/link_plain/); expect(b.safe(2)).toMatch(/link_plain/); expect(b.start('ping')).toMatch(/link_plain/);
+    expect(b.always(3)).toBeNull(); expect(b.ids()).toEqual([3]);
+    expect(b.security.needsRepair()).toBe(false);
+  });
+});
+
+describe('a mismatch of keys', () => {
+  it('is repaired by itself when the craft took the new keys and the answer got lost', () => {
+    const b = new Bench().up; let tries = 0;
+    b.repair = (m) => { tries++; b.security.resetAnswer(b.craft.reset(m)); };
+    b.craft.reset(b.security.reset('reset'));
+    b.run(40);
+    expect(b.resets[0]).toMatch(/did not answer/); expect(b.resets.at(-1)).toBeNull(); expect(tries).toBe(1);
+    expect(b.command(1)).toBeNull(); b.run(); expect(b.last(1)).toBe('confirmed');
+  });
+  it('is shown again after a failed reset, and the ground stops trying after three', () => {
+    const b = new Bench().up; let tries = 0;
+    b.repair = () => { tries++; };
+    b.craft.reset(b.security.reset('reset'));
+    b.run(120);
+    expect(tries).toBe(3);
+    expect(b.security.view().problem).toMatch(/do not pass with the keys/);
+    expect(b.reports.filter((r) => /do not pass with the keys/.test(r))).toHaveLength(1);
+  });
+  it('names the plain packets for a craft that takes no reset', () => {
+    const craft = new LinkCraft(SCID), b = new Bench(craft, false).up;
+    const other = new Bench(craft); other.resync(); b.connect(); b.security.connected(); b.run(40);
+    expect(b.security.view().problem).toMatch(/link_plain/);
+  });
+});
+
+describe('the start of COP-1', () => {
+  it('waits for a report about the last frame, so no command is confirmed by the frame of another', () => {
+    const b = new Bench().up;
+    b.command(1); // The craft has it, and no report came yet.
+    expect(b.link.directive('terminate', undefined)).toBeNull();
+    for (const d of ['init-ad', 'init-ad-clcw', 'init-ad-unlock'] as const) expect(b.link.directive(d, undefined)).toMatch(/did not report yet/);
+    b.run(2);
+    expect(b.link.directive('init-ad-clcw', undefined)).toBeNull(); b.run(2);
+    expect(b.command(2)).toBeNull(); b.run();
+    expect(b.ids()).toEqual([1, 2]); expect(b.last(2)).toBe('confirmed');
+  });
+  it('goes on some seconds after a frame that got lost', () => {
+    const b = new Bench().up;
+    b.rate.up = 0.5; b.command(1); b.link.directive('terminate', undefined); b.rate.up = 0;
+    b.run(1); expect(b.link.directive('init-ad', undefined)).toMatch(/did not report yet/);
+    b.run(4); expect(b.link.directive('init-ad', undefined)).toBeNull();
+    b.command(2); b.run(); expect(b.ids()).toEqual([2]); expect(b.last(2)).toBe('confirmed');
+  });
+});
+
+describe('arguments and errors', () => {
+  const bad: [LinkProcedure, unknown][] = [
+    ['change-key', { spi: 1, keyIds: 'abc' }], ['verify-keys', { keyIds: Array.from({ length: 12_000 }, (_, i) => i) }], ['verify-keys', { keyIds: [1.5] }], ['ping', { keyIds: {} }],
+    ['key-inventory', { keyId: '1' }], ['set-arsn', { spi: 1, counter: -1 }], ['set-arsn-window', { spi: 1, window: 1e12 }], ['start-sa', { spi: null }], ['otar', { masterKeyId: 128, keyIds: [140] }], ['nothing' as LinkProcedure, {}], ['__proto__' as LinkProcedure, {}],
+  ];
+  it.each(bad)('refuses %s %#', (name, args) => {
+    const b = new Bench().up; expect(b.start(name, args as LinkProcedureArgs)).toBe('bad arguments');
+  });
+  it('refuses COP-1 values out of range', () => {
+    const b = new Bench().up; b.link.directive('terminate', undefined); b.run(4);
+    for (const [name, value] of [['set-vs', 256], ['set-vs', '1'], ['set-window', 1.5], ['set-t1', 1e12], ['set-limit', 0], ['auto-start', 1], ['nothing', 1]]) expect(b.link.directive(name as 'set-vs', value as number)).toEqual(expect.any(String));
+  });
+  it('answers an error of frame security to an expedited command', () => {
+    const b = new Bench().up; b.security.protect = () => { throw new Error('no key'); };
+    expect(b.safe(1)).toMatch(/no key/); expect(b.always(2)).toMatch(/no key/);
+  });
+  it('repeats no frame after the deadline, also when a report asks for it first', () => {
+    const b = new Bench().up;
+    b.rate.up = 0.5; b.command(1); b.rate.up = 0;
+    const send = b.craft.send; b.craft.send = () => undefined;
+    b.t += NO_RESPONSE_MS; b.craft.send = send; const before = b.onAir.length;
+    b.craft.farm.receive({ type: 'AD', ns: 5 }, true); b.craft.idle(); b.craft.idle();
+    expect(b.onAir).toHaveLength(before); expect(b.last(1)).toBe('unknown');
   });
 });

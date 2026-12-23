@@ -9,7 +9,7 @@ import { decodeEp, exportSecretKeyFile } from '@klgs/link-security';
 import { decodeSpacePacket } from '@klgs/link-frames';
 import { startServer } from '../src/app';
 import { Ground } from '../src/ground';
-import { linkFileName } from '../src/linkFile';
+import { LINK_FOLDER, LinkStore, linkFileName } from '../src/linkFile';
 import { LinkCraft } from './linkCraft';
 
 const fixture = JSON.parse(JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')).find((f: { name: string }) => f.name === 'hello-sim-klsat-2').text);
@@ -18,13 +18,13 @@ const folder = () => { const d = mkdtempSync(join(tmpdir(), 'klgs-link-')); dirs
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const PING = { type: 'command', name: 'PING' } as ClientMessage, SAFE = { type: 'command', name: 'SET_MODE', mode: 0, confirmed: true } as ClientMessage;
 
-interface RigOptions { framed?: boolean; network?: boolean; radio?: boolean; dir?: string; resume?: string; craft?: LinkCraft; t?: number; keyFile?: string }
+interface RigOptions { framed?: boolean; network?: boolean; radio?: boolean; dir?: string; resume?: string; craft?: LinkCraft; t?: number; keyFile?: string; target?: 'sim' | 'phone'; fresh?: boolean }
 function rig(o: RigOptions = {}) {
-  const framed = o.framed ?? true, dir = o.dir ?? folder();
+  const target = o.target ?? 'sim', framed = o.framed ?? true, dir = o.dir ?? folder();
   let t = o.t ?? START;
   const g = new Ground({
     sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test',
-    now: () => t, network: o.network, resumeSession: o.resume, random: () => 0.25, linkKeyFile: o.keyFile,
+    now: () => t, network: o.network, resumeSession: o.resume, newSession: o.fresh, random: () => 0.25, linkKeyFile: o.keyFile,
   });
   const craft = o.craft ?? new LinkCraft(SCID), seq = new SequenceCounter();
   const texts: any[] = [], raw: Uint8Array[] = [], ran: Command[] = [], plain: Command[] = [];
@@ -34,24 +34,26 @@ function rig(o: RigOptions = {}) {
     for (const stage of [1, 2]) send(encode({ kind: 'verification', seq: seq.next(9), utcMs: t, playback: false, commandId: c.commandId, stage, reason: 0, payload: c.opcode === OPCODE.LIST_IMAGES && stage === 2 ? { type: 'list', images: [] } : { type: 'none' } }));
   };
   craft.onCommand = (data) => { const c = decode(data) as Command; ran.push(c); answer(c, (b) => craft.telemetry(0, b)); };
-  craft.send = (b) => { if (connected) g.flightBinary('sim', b); };
+  craft.send = (b) => { if (connected) g.flightBinary(target, b); };
+  // The phone ignores the message.
+  let resets: 'answered' | 'answer lost' | 'ignored' = target === 'sim' ? 'answered' : 'ignored', closed = 0;
   const newLink = () => ({
     send: (d: any) => {
-      if (typeof d === 'string') { const m = JSON.parse(d); texts.push(m); if (m.type === 'link_reset') g.flightText('sim', JSON.stringify(craft.reset(m))); return; }
+      if (typeof d === 'string') { const m = JSON.parse(d); texts.push(m); if (m.type === 'link_reset' && resets !== 'ignored') { const a = craft.reset(m); if (resets === 'answered') g.flightText(target, JSON.stringify(a)); } return; }
       const bytes = Uint8Array.from(d); raw.push(bytes);
       if (bytes[0] === 0xeb) craft.receive(bytes);
-      else { const c = decode(bytes) as Command; plain.push(c); answer(c, (b) => g.flightBinary('sim', b)); }
-    }, close: () => undefined,
+      else { const c = decode(bytes) as Command; plain.push(c); answer(c, (b) => g.flightBinary(target, b)); }
+    }, close: () => { closed++; },
   });
   const link = newLink();
-  const hello = structuredClone(fixture);
+  const hello = structuredClone(fixture); hello.target = target;
   if (!o.radio) delete hello.craft.radio;
   if (framed) hello.capabilities = { ...hello.capabilities, link: { version: 1, scid: SCID } };
-  const connect = (l = link) => { connected = true; g.flightConnected('sim', l); g.flightText('sim', JSON.stringify(hello)); };
+  const connect = (l = link) => { connected = true; g.flightConnected(target, l); g.flightText(target, JSON.stringify(hello)); };
   connect();
   const ch = { physical: null, simulated: 50, effective: 50, source: 2, policy: 1, quality: 0, sampleAgeMs: 0 };
   const hk = (): Packet => ({ utcMs: t, playback: false, kind: 'housekeeping', seq: seq.next(1), mode: 1, missionElapsedS: 10, contact: 1, sun: 2, linkMode: 1, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, captureState: 0, recorderDepth: 0, bootCount: 1 }) as Packet;
-  const beat = () => { if (!connected) return; if (framed) { craft.idle(); craft.telemetry(0, encode(hk())); } else g.flightBinary('sim', encode(hk())); };
+  const beat = () => { if (!connected) return; if (texts.filter((m) => m.type === 'paired').at(-1)?.link) { craft.idle(); craft.telemetry(0, encode(hk())); } else g.flightBinary(target, encode(hk())); };
   const say = (m: ClientMessage, position: ConsolePosition = 'FLIGHT', role: Role = 'operator') => g.handleMessage(role, m, position);
   const snap = (role: Role = 'operator', position: ConsolePosition = 'FLIGHT') => g.snapshot(role, 0, position);
   const folderOf = () => join(dir, g.missionId);
@@ -61,18 +63,20 @@ function rig(o: RigOptions = {}) {
     ran: () => ran.filter((c) => c.opcode !== OPCODE.LIST_IMAGES),
     run: (ms = 2000) => { for (let i = 0; i < ms; i += 250) { t += 250; if (i % 1000 === 0) beat(); g.networkTick(); } },
     reconnect: () => { connect(newLink()); },
-    drop: () => { connected = false; g.flightClosed('sim', link, 'test'); },
+    drop: () => { connected = false; g.flightClosed(target, link, 'test'); },
+    resets: (how: typeof resets) => { resets = how; }, closed: () => closed, hello: (more: object) => g.flightText(target, JSON.stringify({ ...hello, ...more })),
     quiet: (on: boolean) => { answers = !on; },
-    view: (position: ConsolePosition = 'FLIGHT', role: Role = 'operator') => snap(role, position).links!.sim!,
+    view: (position: ConsolePosition = 'FLIGHT', role: Role = 'operator') => snap(role, position).links![target]!,
     last: () => snap('instructor').view!.commands.at(-1)! as any,
     commands: () => snap('instructor').view!.commands as any[],
     events: () => readFileSync(join(folderOf(), 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)),
-    security: (procedure: string, more: object = {}, position: ConsolePosition = 'CYBER', role: Role = 'operator') => say({ type: 'linkSecurity', target: 'sim', procedure, ...more } as ClientMessage, position, role),
-    cop1: (directive: string, more: object = {}, position: ConsolePosition = 'COMMS', role: Role = 'operator') => say({ type: 'cop1', target: 'sim', directive, ...more } as ClientMessage, position, role),
+    security: (procedure: string, more: object = {}, position: ConsolePosition = 'CYBER', role: Role = 'operator') => say({ type: 'linkSecurity', target, procedure, ...more } as ClientMessage, position, role),
+    cop1: (directive: string, more: object = {}, position: ConsolePosition = 'COMMS', role: Role = 'operator') => say({ type: 'cop1', target, directive, ...more } as ClientMessage, position, role),
   };
   return r;
 }
 const LINK_FILE = linkFileName('sim', SCID);
+const secrets = (r: { dir: string }) => join(r.dir, LINK_FOLDER);
 /** Only a mission with a schedule on board can be resumed. */
 const schedule = (r: ReturnType<typeof rig>) => { expect(r.say({ type: 'schedule_send' } as ClientMessage, 'FLIGHT', 'instructor')).toBeNull(); };
 const newest = (r: ReturnType<typeof rig>, name: string) => r.commands().filter((c) => c.name === name).sort((a, b) => b.commandId - a.commandId)[0];
@@ -87,7 +91,7 @@ describe('a craft without the capability', () => {
     expect(newest(r, 'PING')).not.toHaveProperty('link');
     expect(r.snap()).not.toHaveProperty('links');
     expect(r.snap().interfaces.targets.find((x) => x.target === 'sim')!.packetsRx).toBeGreaterThan(2);
-    expect(existsSync(join(r.folderOf(), LINK_FILE))).toBe(false);
+    expect(readdirSync(secrets(r))).toEqual([]);
     expect(r.cop1('terminate')).toMatch(/no space link/);
     r.g.airUplink('sim', Uint8Array.of(1)); expect(r.raw.at(-1)).not.toEqual(Uint8Array.of(1));
   });
@@ -224,12 +228,14 @@ describe('restart and resynchronization', () => {
     expect(Buffer.from(data.subarray(9)).toString('hex')).toBe(f.decoded.pduHex);
     expect(decodeEp(data.subarray(9))).toEqual({ kind: 'ping-reply' });
   });
-  it('starts with a damaged file, says so, and works after the reset of the instructor', () => {
+  it('starts with damaged files, says so, and resynchronizes the simulator by itself', () => {
     const a = rig(); a.run(); schedule(a); a.say(SAFE); a.say(PING); a.run(); a.g.close();
-    writeFileSync(join(a.folderOf(), LINK_FILE), '{"keys":"secret-text');
+    for (const f of [LINK_FILE, `${LINK_FILE}.bak`]) writeFileSync(join(secrets(a), f), '{"keys":"secret-text');
     const b = rig({ dir: a.dir, resume: a.g.missionId, craft: a.craft, t: a.now() }); b.run(3000);
     expect(JSON.stringify(b.snap('operator', 'CYBER'))).toMatch(/are damaged/);
-    expect(b.say(SAFE)).toMatch(/resynchronize/); expect(b.say(PING)).toMatch(/resynchronize/);
+    expect(b.texts.map((m) => m.type).slice(0, 2)).toEqual(['link_reset', 'paired']);
+    expect(b.say(PING)).toBeNull(); b.run(3000); expect(newest(b, 'PING')).toMatchObject({ link: { state: 'confirmed' } });
+    b.texts.splice(0, 1);
     expect(JSON.stringify(b.events())).not.toContain('secret-text');
     expect(b.say({ type: 'link_reset', target: 'sim' })).toBeTruthy();
     expect(b.texts.some((m) => m.type === 'link_reset')).toBe(false);
@@ -239,26 +245,25 @@ describe('restart and resynchronization', () => {
     b.run(3000);
     expect(JSON.stringify(b.snap())).not.toContain('link_reset');
     expect(b.say(SAFE)).toBeNull(); expect(b.say(PING)).toBeNull(); b.run();
-    expect(b.ran().map((c) => c.opcode)).toEqual([OPCODE.SET_MODE, OPCODE.PING]);
+    expect(b.ran().map((c) => c.opcode)).toEqual([OPCODE.PING, OPCODE.SET_MODE, OPCODE.PING]);
   });
 });
 
 describe('the file of the link', () => {
-  const file = (r: ReturnType<typeof rig>) => join(r.folderOf(), LINK_FILE);
-  it.each(['{}', '[]', 'null', '', '{"scid":162,"keys":"x","security":{},"link":{"open":[]}}'])('starts with the content %s and blocks the link', (content) => {
+  const file = (r: ReturnType<typeof rig>) => join(secrets(r), LINK_FILE);
+  it.each(['{}', '[]', 'null', '', '{"scid":162,"keys":"x","security":{},"link":{"open":[]}}'])('starts with the content %s and gets new keys', (content) => {
     const a = rig(); a.run(); schedule(a); a.g.close();
-    writeFileSync(file(a), content);
+    writeFileSync(file(a), content); writeFileSync(`${file(a)}.bak`, content);
     const b = rig({ dir: a.dir, resume: a.g.missionId, craft: a.craft, t: a.now() }); b.run(3000);
-    expect(b.say(SAFE)).toMatch(/resynchronize/);
-    b.say({ type: 'link_reset', target: 'sim' }, 'FLIGHT', 'instructor'); b.run();
-    expect(b.say(SAFE)).toBeNull();
+    expect(b.texts.filter((m) => m.type === 'link_reset')).toHaveLength(1);
+    expect(b.say(SAFE)).toBeNull(); b.run(); expect(b.ran()).toHaveLength(1);
   });
   it('is one per craft', () => {
     const r = rig(); r.run();
     const mine = readFileSync(file(r), 'utf8'), hello = structuredClone(fixture);
     hello.capabilities = { ...hello.capabilities, link: { version: 1, scid: 0x0a1 } };
     r.g.flightText('sim', JSON.stringify(hello));
-    expect(readdirSync(r.folderOf()).filter((f) => f.startsWith('link-secrets'))).toEqual([linkFileName('sim', 0x0a1), LINK_FILE]);
+    expect(readdirSync(secrets(r)).filter((f) => f.endsWith('.json'))).toEqual([linkFileName('sim', 0x0a1), LINK_FILE]);
     expect(readFileSync(file(r), 'utf8')).toBe(mine);
   });
   it('is not written for frames that the ground rejects', () => {
@@ -271,7 +276,7 @@ describe('the file of the link', () => {
     expect(statSync(file(r), { bigint: true }).mtimeNs).toBe(at);
   });
   it('stops all but SAFE while it can not be written, and says so once', () => {
-    const r = rig(); r.run(); rmSync(file(r)); mkdirSync(join(file(r), 'x'), { recursive: true });
+    const r = rig(); r.run(); for (const f of ['', '.bak', '.tmp']) { rmSync(file(r) + f, { force: true }); mkdirSync(join(file(r) + f, 'x'), { recursive: true }); }
     r.run(3000);
     r.say(PING); expect(JSON.stringify(newest(r, 'PING'))).toMatch(/not-sent.*can not store/);
     expect(r.say(PING)).toMatch(/can not store/);
@@ -279,33 +284,33 @@ describe('the file of the link', () => {
     expect(r.say(SAFE)).toBeNull(); r.run(3000);
     expect(r.ran().map((c) => c.opcode)).toEqual([OPCODE.SET_MODE]);
     expect(r.events().filter((e) => e.kind === 'link_save_failed')).toHaveLength(1);
-    rmSync(file(r), { recursive: true }); r.run();
+    for (const f of ['', '.bak', '.tmp']) rmSync(file(r) + f, { recursive: true }); r.run();
     expect(r.say(PING)).toBeNull(); r.run();
     expect(r.ran().map((c) => c.opcode)).toEqual([OPCODE.SET_MODE, OPCODE.PING]);
-    expect(readdirSync(r.folderOf()).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    expect(readdirSync(secrets(r)).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 });
 
 describe('keys stay in one file', () => {
   it('has none of them in states, events, messages, logs, exports or errors', () => {
-    const r = rig({ network: true }); r.run(3000);
+    const r = rig({ network: true }), secret = (f: string) => f.startsWith(secrets(r)); r.run(3000);
     const first = exportSecretKeyFile(r.craft.sas.keys);
     r.security('change-key', { spi: 1 }); r.run(40_000); r.security('change-key', { spi: 17 }); r.run(40_000);
     expect(r.view('CYBER').security!.procedures.map((p) => p.state)).toEqual(['done', 'done']);
     const second = exportSecretKeyFile(r.craft.sas.keys);
     r.say({ type: 'link_reset', target: 'sim' }, 'FLIGHT', 'instructor'); r.run(3000);
     const prints = r.craft.sas.keys.list().filter((k) => k.state !== 'destroyed').map((k) => r.craft.sas.keys.fingerprint(k.id));
-    const secrets = [...new Set([...prints, ...[first, second, exportSecretKeyFile(r.craft.sas.keys)].flatMap((t) => t.match(/[0-9a-f]{64}/gi) ?? [])])];
-    expect(secrets.length).toBeGreaterThan(10);
+    const hidden = [...new Set([...prints, ...[first, second, exportSecretKeyFile(r.craft.sas.keys)].flatMap((t) => t.match(/[0-9a-f]{64}/gi) ?? [])])];
+    expect(hidden.length).toBeGreaterThan(10);
     const evidence = r.g.exportEvidence();
     const files = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? files(join(d, f)) : [join(d, f)]));
     const all = files(r.dir);
-    expect(all.filter((f) => f.endsWith(LINK_FILE))).toEqual([join(r.folderOf(), LINK_FILE)]);
+    expect(all.filter(secret).map((f) => f.slice(secrets(r).length + 1)).sort()).toEqual([LINK_FILE, `${LINK_FILE}.bak`]);
     expect(files(evidence).some((f) => f.includes('link-secrets'))).toBe(false);
-    const shown = [...all.filter((f) => !f.endsWith(LINK_FILE)).map((f) => readFileSync(f)), Buffer.from(JSON.stringify([r.snap('instructor'), r.snap('operator', 'CYBER')])), Buffer.from(r.g.network!.capture())];
-    const inFile = readFileSync(join(r.folderOf(), LINK_FILE), 'utf8').toLowerCase();
-    expect(secrets.some((h) => inFile.includes(h.toLowerCase()))).toBe(true);
-    for (const hex of secrets) {
+    const shown = [...all.filter((f) => !secret(f)).map((f) => readFileSync(f)), Buffer.from(JSON.stringify([r.snap('instructor'), r.snap('operator', 'CYBER')])), Buffer.from(r.g.network!.capture())];
+    const inFile = readFileSync(join(secrets(r), LINK_FILE), 'utf8').toLowerCase();
+    expect(hidden.some((h) => inFile.includes(h.toLowerCase()))).toBe(true);
+    for (const hex of hidden) {
       const key = Buffer.from(hex, 'hex');
       for (const s of shown) {
         expect(s.includes(key)).toBe(false);
@@ -317,12 +322,31 @@ describe('keys stay in one file', () => {
   });
   it('names no content of a bad key file', () => {
     const dir = folder(), file = join(dir, 'keys.json'); writeFileSync(file, 'abcdef0123456789');
-    expect(() => rig({ keyFile: file })).toThrow(/missing or not valid/);
+    expect(() => rig({ keyFile: file })).toThrow(/KLSAT_LINK_KEYS.*not JSON/);
     expect(() => rig({ keyFile: file })).not.toThrow(/abcdef/);
   });
 });
 
 describe('simulation hooks', () => {
+  it('lends a copy of a traffic key of the simulated craft to code in the same process only', () => {
+    const r = rig(); r.run(3000);
+    const inUse = () => { const spi = r.view('CYBER').security!.associations.find((x) => x.inUse && x.channel === 'up VC 0 MAP 0')!.spi; return { spi, ...r.g.linkTrafficKey('sim', spi)! }; };
+    const onBoard = (id: number) => r.craft.sas.keys.use(id, ['active'], (b) => b.slice());
+    const first = inUse(), text = Buffer.from(first.key).toString('hex');
+    expect(first.key).toEqual(onBoard(first.keyId));
+    first.key.fill(0); expect(Buffer.from(inUse().key).toString('hex')).toBe(text); expect(r.say(PING)).toBeNull(); r.run(); expect(newest(r, 'PING').link.state).toBe('confirmed');
+    r.security('change-key', { spi: 1 }); r.run(40_000);
+    const second = inUse(); expect(second.keyId).not.toBe(first.keyId); expect(second.key).toEqual(onBoard(second.keyId)); expect(r.g.linkTrafficKey('sim', first.spi)).toBeNull();
+    r.say({ type: 'link_reset', target: 'sim' }, 'FLIGHT', 'instructor'); r.run(3000);
+    const third = inUse(); expect(third.keyId).not.toBe(second.keyId); expect(third.key).not.toEqual(second.key); expect(Buffer.from(third.key).toString('hex')).not.toBe(text);
+    const shown = Buffer.from(JSON.stringify([r.snap('instructor'), r.snap('operator', 'CYBER'), r.events()])).toString();
+    for (const hex of [text, ...[second, third].map((k) => Buffer.from(k.key).toString('hex'))]) for (const form of [hex, Buffer.from(hex, 'hex').toString('base64'), Buffer.from(hex, 'hex').toJSON().data.join()]) expect(shown).not.toContain(form);
+    for (const spi of [99, 11, NaN]) expect(r.g.linkTrafficKey('sim', spi)).toBeNull();
+    r.drop(); expect(r.g.linkTrafficKey('sim', third.spi)).toBeNull();
+    const phone = rig({ target: 'phone' }); phone.run(3000); expect(phone.view().fop.state).toBe(1);
+    for (const target of ['phone', 'sim', 'bench']) expect(phone.g.linkTrafficKey(target, 1)).toBeNull();
+    expect(rig({ framed: false }).g.linkTrafficKey('sim', 1)).toBeNull();
+  });
   it('puts foreign octets on the air without a trace in the counters of the ground', () => {
     const r = rig(); r.run();
     const heard: Uint8Array[] = [], end = r.g.onCltu('sim', (c) => { heard.push(c); });
@@ -354,5 +378,128 @@ describe('simulation hooks', () => {
     const r = rig({ radio: true });
     expect(() => r.g.linkInterference('sim', { upDb: -1 })).toThrow(/0 dB or more/);
     expect(() => r.g.linkInterference('sim', { upDb: 20, downDb: 20 })).not.toThrow();
+  });
+});
+
+describe('the copy of the file', () => {
+  it.each([true, false])('is used when the file is damaged, file still there %s', (there) => {
+    const a = rig(); a.run(3000); a.say(SAFE); a.say(PING); a.run(); schedule(a); a.g.close();
+    if (there) writeFileSync(join(secrets(a), LINK_FILE), '{"scid":162,"keys":"x"'); else rmSync(join(secrets(a), LINK_FILE));
+    writeFileSync(join(secrets(a), `${LINK_FILE}.77.tmp`), 'half');
+    const copy = readFileSync(join(secrets(a), `${LINK_FILE}.bak`), 'utf8'), store = new LinkStore(a.dir), [{ saved, older }] = store.find('sim', SCID)!;
+    expect(older).toBe(true); store.save('sim', saved, copy);
+    // The damaged file never replaces the good copy.
+    expect(readFileSync(join(secrets(a), `${LINK_FILE}.bak`), 'utf8')).toBe(copy);
+    if (there) writeFileSync(join(secrets(a), LINK_FILE), 'x'); else rmSync(join(secrets(a), LINK_FILE));
+    const b = rig({ dir: a.dir, resume: a.g.missionId, craft: a.craft, t: a.now() }); b.run(3000);
+    expect(b.texts.some((m) => m.type === 'link_reset')).toBe(false);
+    expect(JSON.stringify(b.snap('operator', 'CYBER').security)).toMatch(/copy before them/);
+    expect(b.say(SAFE)).toBeNull(); expect(b.say(PING)).toBeNull(); b.run();
+    expect(b.ran().map((c) => c.opcode)).toEqual([OPCODE.SET_MODE, OPCODE.PING]);
+    expect(readdirSync(secrets(b)).some((f) => f.endsWith('.tmp'))).toBe(false);
+  });
+});
+
+describe('a phone', () => {
+  const plain = (r: ReturnType<typeof rig>, on: unknown, role: Role = 'instructor') => r.say({ type: 'link_plain', target: 'phone', on } as ClientMessage, 'FLIGHT', role);
+  it('goes on with its numbers in a new session', () => {
+    const a = rig({ target: 'phone' }); a.run(3000); a.say(SAFE); a.say(PING); a.run(); a.g.close();
+    const b = rig({ target: 'phone', dir: a.dir, fresh: true, craft: a.craft, t: a.now() }); b.run(3000);
+    expect(b.g.missionId).not.toBe(a.g.missionId);
+    expect(b.texts.some((m) => m.type === 'link_reset')).toBe(false);
+    expect(b.say(SAFE)).toBeNull(); expect(b.say(PING)).toBeNull(); b.run();
+    expect(b.ran().map((c) => c.opcode)).toEqual([OPCODE.SET_MODE, OPCODE.PING]); expect(newest(b, 'PING')).toMatchObject({ link: { state: 'confirmed' } });
+  });
+  it('gets SAFE only without usable files, and everything in plain packets after the action of the instructor', () => {
+    const a = rig({ target: 'phone' }); a.run(3000); a.g.close();
+    const name = linkFileName('phone', SCID);
+    for (const f of [name, `${name}.bak`]) writeFileSync(join(secrets(a), f), 'x');
+    const b = rig({ target: 'phone', dir: a.dir, craft: a.craft, t: a.now() }); b.run(3000);
+    expect(b.say(PING)).toMatch(/link_plain/); expect(b.say({ ...PING, expedited: true } as ClientMessage)).toMatch(/link_plain/);
+    expect(b.view('CYBER').security!.problem).toMatch(/link_plain/);
+    expect(b.say(SAFE)).toBeNull(); expect(b.ran().map((c) => c.opcode)).toEqual([OPCODE.SET_MODE]);
+    expect(b.texts.some((m) => m.type === 'link_reset')).toBe(false);
+    expect(plain(b, true, 'operator')).toBe('instructor only'); expect(plain(b, 'yes')).toBe('bad arguments');
+    expect(plain(b, true)).toBeNull(); expect(b.closed()).toBe(1);
+    expect(b.snap().targets.phone.connected).toBe(false);
+    expect(b.snap().plainLinks).toEqual(['phone']);
+    expect(plain(b, true)).toBeNull(); expect(b.closed()).toBe(1);
+    b.reconnect(); b.run(); b.raw.length = 0;
+    expect(b.snap().links).toBeUndefined(); expect(b.texts.at(-1)).not.toHaveProperty('link');
+    expect(b.say(PING)).toBeNull(); expect(b.say(SAFE)).toBeNull();
+    expect(b.plain.filter((c) => c.opcode !== OPCODE.LIST_IMAGES).map((c) => c.opcode)).toEqual([OPCODE.PING, OPCODE.SET_MODE]);
+    expect(b.events().filter((e) => e.kind === 'link_plain').map((e) => e.detail)).toEqual([{ on: true }]);
+    expect(b.snap('operator', 'CYBER').security!.some((e) => /plain packets/.test(e.text))).toBe(true);
+    b.g.close();
+    const c = rig({ target: 'phone', dir: a.dir, fresh: true, craft: a.craft, t: b.now() }); c.run(); expect(c.snap().plainLinks).toEqual(['phone']);
+    expect(c.snap().links).toBeUndefined();
+    expect(plain(c, false)).toBeNull(); c.reconnect(); c.run(); expect(c.view().scid).toBe(SCID); expect(c.snap()).not.toHaveProperty('plainLinks');
+  });
+  it('is not resynchronized, and the refusal names the action that helps', () => {
+    const r = rig({ target: 'phone' });
+    expect(r.say({ type: 'link_reset', target: 'phone' }, 'FLIGHT', 'instructor')).toMatch(/link_plain/);
+  });
+});
+
+describe('SAFE, resets and connections', () => {
+  it('sends SAFE after a lost command, and the older command is unknown and stays off the air', () => {
+    const r = rig(); r.run(3000);
+    const { receive } = r.craft; r.craft.receive = () => undefined; r.say({ type: 'command', name: 'SET_MODE', mode: 1, confirmed: true } as ClientMessage); r.craft.receive = receive;
+    expect(r.say(SAFE)).toBeNull(); r.run(15_000);
+    expect(r.ran()).toEqual([expect.objectContaining({ opcode: OPCODE.SET_MODE, mode: 0 })]);
+    const [first, safe] = r.commands().filter((c) => c.name === 'SET_MODE').sort((a, b) => a.commandId - b.commandId);
+    expect([first.link.state, safe.link.state]).toEqual(['unknown', 'sent']);
+  });
+  it('repairs the link by itself when the answer to a reset got lost', () => {
+    const r = rig(); r.run(3000); r.resets('answer lost');
+    r.say({ type: 'link_reset', target: 'sim' }, 'FLIGHT', 'instructor'); r.run(6000); r.resets('answered'); r.run(20_000);
+    expect(r.texts.filter((m) => m.type === 'link_reset')).toHaveLength(3);
+    expect(r.view('CYBER').security).not.toHaveProperty('problem');
+    expect(r.say(PING)).toBeNull(); r.run(); expect(newest(r, 'PING')).toMatchObject({ link: { state: 'confirmed' } });
+  });
+  it('ends the old link at a second hello without the capability', () => {
+    const r = rig(); r.run(3000);
+    const { receive } = r.craft; r.craft.receive = () => undefined; r.say(PING);
+    r.hello({ capabilities: {} }); expect(newest(r, 'PING')).toMatchObject({ link: { state: 'unknown' } });
+    const sent = r.raw.length; r.run(20_000); r.craft.receive = receive;
+    expect(r.raw.slice(sent).filter((b) => b[0] === 0xeb)).toEqual([]);
+  });
+  it('never takes a confirmation back, and sends nothing without a deadline', () => {
+    const r = rig(); r.run(3000); r.say(PING); r.run();
+    const id = newest(r, 'PING').commandId, inner = (r.g as any), record = inner.commanding.sim;
+    for (const state of ['unknown', 'not-sent', 'sent']) record.transported(id, state, 'later');
+    expect(newest(r, 'PING').link.state).toBe('confirmed');
+    inner.linkDeadlines.clear();
+    const space = inner.t.sim.space.link, cltus = r.raw.length;
+    inner.uplinkFramed(inner.t.sim, space, { opcode: OPCODE.PING, commandId: id + 1, seq: 1 }, new Uint8Array(8));
+    expect(r.raw).toHaveLength(cltus);
+  });
+  it('refuses wrong types, and texts for operators do not name the instructor', () => {
+    const r = rig(); r.run(3000);
+    expect(r.security('change-key', { spi: 1, keyIds: 'abc' })).toBe('bad arguments');
+    expect(r.say({ ...PING, expedited: 'yes' } as unknown as ClientMessage)).toBe('bad arguments');
+    expect(r.say({ type: 'link_reset', target: {} } as unknown as ClientMessage, 'FLIGHT', 'instructor')).toBe('bad arguments');
+    for (const text of [r.cop1('terminate', {}, 'CAPCOM' as ConsolePosition), r.security('ping', {}, 'COMMS')]) { expect(text).toBeTruthy(); expect(text).not.toMatch(/instructor/i); }
+  });
+});
+
+describe('an error that nobody expected', () => {
+  it('is logged and answered, and the server goes on', async () => {
+    const s = await startServer({ port: 0, devToken: 'dev', sessionsDir: folder(), broadcastMs: 50, quiet: true });
+    const log: string[] = [], { error } = console; console.error = (...a: unknown[]) => { log.push(a.join(' ')); };
+    const { WebSocket } = await import('ws');
+    const open = (path: string) => new Promise<any>((ok, no) => { const ws = new WebSocket(`ws://127.0.0.1:${s.port}${path}`); ws.on('open', () => ok(ws)); ws.on('error', no); });
+    try {
+      const g = s.ground as any; g.handleMessage = () => { throw new Error('secret-text'); }; g.flightText = () => { throw new TypeError('secret-text'); };
+      g.handleReplay = () => Promise.reject(new Error('secret-text'));
+      const console1 = await open('/console?role=operator&pos=FLIGHT'), craft = await open('/flight?token=dev');
+      const notices: string[] = []; console1.on('message', (d: Buffer) => { const m = JSON.parse(d.toString()); if (m.type === 'notice') notices.push(m.text); });
+      console1.send('null'); console1.send('{"type":"poll"}'); console1.send('{"type":"replay_close"}'); craft.send(JSON.stringify({ ...fixture, target: 'sim' }));
+      await expect.poll(() => log.length).toBe(3); await expect.poll(() => notices.length).toBe(2);
+      expect(notices[0]).toMatch(/internal error/); expect(log.join()).toMatch(/TypeError\n +at /); expect(log.join() + notices.join()).not.toMatch(/secret-text/);
+      const state = await fetch(`http://127.0.0.1:${s.port}/api/state?role=instructor`).then((x) => x.text());
+      expect(state).toMatch(/internal_error/); expect(state).not.toMatch(/secret-text/);
+      console1.close(); craft.close();
+    } finally { console.error = error; await s.close(); }
   });
 });

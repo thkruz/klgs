@@ -60,7 +60,7 @@ export interface CommandHost<C extends CommandHeader> {
   planRefusal?(rec: CommandRecord): string | null;
   /** Why the space link can not take this command now, or null. */
   linkRefusal?(rec: CommandRecord): string | null;
-  /** Why no command at all can go. It comes before the contact, because nobody can wait for a contact that needs a repair first. */
+  /** Why no command but SAFE can go. It comes before the contact, because nobody can wait for a contact that needs a repair first. */
   linkBlocked?(rec: CommandRecord): string | null;
   /** Compares a command that just went out for the first time with the plan. The answer goes in the log. */
   planned?(rec: CommandRecord): AttemptPlan | null;
@@ -268,7 +268,8 @@ export class Commanding<C extends CommandHeader> {
   /** What the space link knows about the transport of a command. The stage stays: only the spacecraft can say what it did. */
   transported(commandId: number, state: NonNullable<CommandRecord['link']>['state'], text: string | null) {
     const rec = this.find(commandId);
-    if (!rec) return;
+    // A second copy of the command, or a purge after its confirmation, changes nothing about the first one.
+    if (!rec || (rec.link?.state === 'confirmed' && state !== 'confirmed')) return;
     rec.link = { state, text, atMs: this.host.now() };
     rec.updatedAtMs = rec.link.atMs;
   }

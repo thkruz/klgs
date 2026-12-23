@@ -4,6 +4,7 @@ import { existsSync, readFileSync, statSync, createReadStream } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
+import type { RawData } from 'ws';
 import type { ClientMessage, ConsolePosition, Role, TargetId } from '@klgs/mission/api';
 import { parsePosition } from './positions';
 import { seesSecurity } from '@klgs/mission/security';
@@ -11,6 +12,9 @@ import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
 import type { NetworkExtras } from './commandNetwork';
 import { Ground } from './ground';
 import type { FlightLink } from './ground';
+import { namedKeys } from './linkKeys';
+import type { LinkKeySets } from './linkKeys';
+import { takeLock } from './runLock';
 import { HistoryApi } from './historyApi';
 import { handleDataRequest } from './dataApi';
 
@@ -77,7 +81,20 @@ function hostAddresses(): string[] {
   return out;
 }
 
+const INTERNAL_ERROR = 'the ground server could not do this because of an internal error; the log of the server has the place';
+/** One message that nobody thought of must not end the server for all consoles and craft. */
+function guarded(failed: (e: unknown) => void, handle: (data: RawData, isBinary: boolean) => void): (data: RawData, isBinary: boolean) => void {
+  return (data, isBinary) => { try { handle(data, isBinary); } catch (e) { failed(e); } };
+}
+
 export async function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
+  const linkKeys = namedKeys(process.env.KLSAT_LINK_KEYS), release = takeLock(opts.sessionsDir ?? join(groundRoot, 'sessions'));
+  try {
+    const srv = await start(opts, linkKeys);
+    return { ...srv, close: async () => { try { await srv.close(); } finally { release(); } } };
+  } catch (e) { release(); throw e; }
+}
+async function start(opts: ServerOptions, linkKeys: LinkKeySets): Promise<RunningServer> {
   // /assets and /profiles: a console product passes its own root, otherwise only the mission profiles are served
   const repoRoot = opts.repoRoot ?? klsatRoot;
   const webDir = opts.webDir ?? join(groundRoot, 'dist', 'web');
@@ -88,6 +105,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   const consoles = new Map<WebSocket, { role: Role; position: ConsolePosition }>();
   let boundPort = 0;
   const ground = new Ground({
+    linkKeys,
     station: opts.station,
     sessionsDir: opts.sessionsDir ?? join(groundRoot, 'sessions'),
     schedulesDir: opts.schedulesDir ?? join(groundRoot, 'schedules'),
@@ -214,9 +232,11 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
         const gone = () => { consoles.delete(ws); ground.consoleClosed(ws); historyApi.forget(ws); };
         ws.on('close', gone);
         ws.on('error', gone);
-        ws.on('message', (data) => {
+        const failed = (e: unknown) => { ground.fault('console message', e); if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'notice', level: 'error', text: INTERNAL_ERROR })); };
+        ws.on('message', guarded(failed, (data) => {
           let m: ClientMessage;
           try { m = JSON.parse(data.toString()); } catch { return; }
+          if (typeof m !== 'object' || m === null) return;
           if ((m?.type === 'station_open' || m?.type === 'station_mode') && req.headers.origin !== 'http://' + req.headers.host) {
             ws.send(JSON.stringify({ type: 'notice', level: 'error', text: 'Open SignalBench from this Ground console.' }));
             return;
@@ -234,13 +254,13 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
             me.position = np; ground.consoleSetPosition(ws, np); push(ws); return;
           }
           if (typeof m.type === 'string' && m.type.startsWith('replay_')) {
-            void ground.handleReplay(role, me.position, m, ws).then((e) => { if (e && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'notice', level: 'error', text: e })); push(ws); });
+            void ground.handleReplay(role, me.position, m, ws).then((e) => { if (e && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'notice', level: 'error', text: e })); push(ws); }).catch(failed);
             return;
           }
           const err = ground.handleMessage(role, m, me.position, ws);
           if (err) ws.send(JSON.stringify({ type: 'notice', level: 'error', text: err }));
           push(ws);
-        });
+        }));
         push(ws);
       });
     } else {
@@ -258,7 +278,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       send: (d) => { if (ws.readyState === WebSocket.OPEN) ws.send(d); },
       close: (code, reason) => ws.close(code, reason),
     };
-    ws.on('message', (data, isBinary) => {
+    const failed = (e: unknown) => { ground.fault('spacecraft message', e); link.send(JSON.stringify({ type: 'error', text: INTERNAL_ERROR })); };
+    ws.on('message', guarded(failed, (data, isBinary) => {
       if (!isBinary) {
         const text = data.toString();
         if (target === null) {
@@ -275,7 +296,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
         const buf = data as Buffer;
         ground.flightBinary(target, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
       }
-    });
+    }));
     ws.on('close', (code) => { if (target) ground.flightClosed(target, link, code === 1000 || code === 1001 ? 'closed by craft' : code === 1006 ? 'connection lost' : `closed (code ${code})`); });
     ws.on('error', () => { /* close follows */ });
   }

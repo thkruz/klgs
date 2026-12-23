@@ -577,7 +577,7 @@ export interface SpaceLinkView {
 export interface LinkSecurityView {
   /** The keys are the public ones of the software, so they protect nothing. */
   trainingKeys: boolean;
-  /** Why the security of the link does not work until the instructor resynchronizes it. Absent when it works. */
+  /** Why the security of the link does not work until it is resynchronized, or until the craft is switched to plain packets. Absent when it works. */
   problem?: string;
   fsr: { ageMs: number; alarm: boolean; badSequence: boolean; badMac: boolean; badSa: boolean; lastSpi: number; sequence: number } | null;
   associations: {
@@ -617,6 +617,8 @@ export interface Snapshot {
   network?: NetworkView;
   /** The space links in use, by target. */
   links?: Partial<Record<TargetId, SpaceLinkView>>;
+  /** The craft that get plain packets although they offer frames (link_plain). Absent when there is none. */
+  plainLinks?: ('sim' | 'phone')[];
   /** True when this console views the replay target (it opened the replay or chose it); other consoles keep their live target. */
   replayViewing: boolean;
   instructor?: InstructorView;
@@ -662,6 +664,8 @@ export type ClientMessage =
   | ({ type: 'linkSecurity'; target: TargetId; procedure: LinkProcedure } & LinkProcedureArgs)
   /** Give both ends of a space link their first keys and associations again (instructor). */
   | { type: 'link_reset'; target: TargetId }
+  /** Use plain packets for a craft that offers frames, or end that. The ground drops the present connection and the craft connects again (instructor). */
+  | { type: 'link_plain'; target: 'sim' | 'phone'; on: boolean }
   | { type: 'go_status'; status: GoStatus }
   | { type: 'poll' }
   | { type: 'override'; channel: number; value: number; durationS: number }
