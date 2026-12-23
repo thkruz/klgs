@@ -510,3 +510,22 @@ describe('automatic list refresh', () => {
 async function phoneState(): Promise<Snapshot> {
   return (await (await fetch(`http://127.0.0.1:${srv.port}/api/state?role=operator&target=phone`)).json()) as Snapshot;
 }
+
+describe('a console that asks for a position', () => {
+  const at = (pos: string) => `127.0.0.1:${srv.port}/${pos}`;
+  it('is refused when there is no such position', async () => {
+    expect((await fetch(`http://${at('api/state?pos=chief')}`)).status).toBe(400);
+    const ws = new WebSocket(`ws://${at('console?role=operator&pos=chief')}`); sockets.push(ws);
+    expect(await new Promise((ok) => { ws.once('error', (e) => ok(e.message)); ws.once('open', () => ok('open')); })).toMatch(/400/);
+  });
+  it('keeps its position when it asks for one that does not exist', async () => {
+    const ws = new WebSocket(`ws://${at('console?role=operator&pos=analysis')}`); sockets.push(ws);
+    const seen: any[] = []; ws.on('message', (d) => seen.push(JSON.parse(d.toString())));
+    await waitFor(() => seen.some((m) => m.position === 'ANALYSIS'), 'analysis console');
+    ws.send(JSON.stringify({ type: 'set_position', position: 'chief' })); ws.send(JSON.stringify({ type: 'set_position' }));
+    await waitFor(() => seen.filter((m) => m.type === 'notice' && /no such position/.test(m.text)).length === 2, 'both refused');
+    expect(seen.filter((m) => m.type === 'state').at(-1).position).toBe('ANALYSIS');
+    ws.send(JSON.stringify({ type: 'set_position', position: 'CYBER' }));
+    await waitFor(() => seen.some((m) => m.position === 'CYBER'), 'cyber on the same socket');
+  });
+});

@@ -3,11 +3,13 @@ import type { ProcedureView, RunAction } from './procedures/types';
 export type TargetId = 'sim' | 'phone' | 'bench' | 'hackrf' | 'replay';
 export type Role = 'operator' | 'instructor';
 /** Console position, chosen per console apart from the role. WALL is the read-only projector page. */
-export type PositionId = 'FLIGHT' | 'EPS' | 'COMMS' | 'PAYLOAD';
+export type PositionId = 'FLIGHT' | 'EPS' | 'COMMS' | 'PAYLOAD' | 'CYBER' | 'ANALYSIS';
 export type ConsolePosition = PositionId | 'WALL';
+/** The team a position belongs to. */
+export type TeamId = 'MISSION_CONTROL' | 'GROUND_LINK' | 'PAYLOAD' | 'CYBERSECURITY' | 'ANALYSIS';
 export type GoStatus = 'GO' | 'NO-GO' | 'none';
 /** One row of the authority table (positions.ts); allow lists command keys (PING, CAPTURE, LIST_IMAGES, GET_IMAGE, SET_GPS, SET_POINTING, NOMINAL, SAFE, POWER_SAVE). */
-export interface PositionInfo { id: ConsolePosition; label: string; home: string; allow: 'all' | string[]; reports: boolean }
+export interface PositionInfo { id: ConsolePosition; label: string; /** Null for the wall display. */ team: TeamId | null; home: string; allow: 'all' | string[]; reports: boolean }
 export interface BoardEntry { position: PositionId; status: GoStatus; atMs: number | null; connected: boolean }
 export type Band = 'green' | 'yellow' | 'red' | 'none';
 

@@ -9,21 +9,29 @@ import type { ClientMessage, PositionId, PositionInfo, Role, BoardEntry, GoStatu
 /** Command identity used by the authority table. SET_MODE is split by mode because the positions treat the modes differently. */
 export type AuthKey = 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING' | 'NOMINAL' | 'SAFE' | 'POWER_SAVE';
 
-export const POSITION_IDS: PositionId[] = ['FLIGHT', 'EPS', 'COMMS', 'PAYLOAD'];
-/** Positions that report GO / NO-GO to FLIGHT. */
-export const BOARD_POSITIONS: PositionId[] = ['EPS', 'COMMS', 'PAYLOAD'];
-
+export const POSITION_IDS: PositionId[] = ['FLIGHT', 'EPS', 'COMMS', 'PAYLOAD', 'CYBER', 'ANALYSIS'];
 export const POSITIONS: Record<PositionId | 'WALL', PositionInfo> = {
-  FLIGHT: { id: 'FLIGHT', label: 'Flight director', home: 'overview', allow: 'all', reports: false },
-  EPS: { id: 'EPS', label: 'Power', home: 'power', allow: ['NOMINAL', 'POWER_SAVE'], reports: true },
-  COMMS: { id: 'COMMS', label: 'Comms', home: 'comms', allow: ['PING'], reports: true },
-  PAYLOAD: { id: 'PAYLOAD', label: 'Payload', home: 'payload', allow: ['CAPTURE', 'LIST_IMAGES', 'GET_IMAGE'], reports: true },
-  WALL: { id: 'WALL', label: 'Wall display', home: 'overview', allow: [], reports: false },
+  FLIGHT: { id: 'FLIGHT', label: 'Flight director', team: 'MISSION_CONTROL', home: 'overview', allow: 'all', reports: false },
+  EPS: { id: 'EPS', label: 'Power', team: 'MISSION_CONTROL', home: 'power', allow: ['NOMINAL', 'POWER_SAVE'], reports: true },
+  COMMS: { id: 'COMMS', label: 'Comms', team: 'GROUND_LINK', home: 'comms', allow: ['PING'], reports: true },
+  PAYLOAD: { id: 'PAYLOAD', label: 'Payload', team: 'PAYLOAD', home: 'payload', allow: ['CAPTURE', 'LIST_IMAGES', 'GET_IMAGE'], reports: true },
+  CYBER: { id: 'CYBER', label: 'Cybersecurity', team: 'CYBERSECURITY', home: 'security', allow: [], reports: true },
+  ANALYSIS: { id: 'ANALYSIS', label: 'Analysis', team: 'ANALYSIS', home: 'analysis', allow: [], reports: false },
+  WALL: { id: 'WALL', label: 'Wall display', team: null, home: 'overview', allow: [], reports: false },
 };
+/** Positions that report GO / NO-GO to FLIGHT. */
+export const BOARD_POSITIONS: PositionId[] = POSITION_IDS.filter((p) => POSITIONS[p].reports);
 
-export function parsePosition(v: unknown): PositionId | 'WALL' {
-  const s = String(v ?? '').toUpperCase();
-  return s === 'WALL' ? 'WALL' : (POSITION_IDS as string[]).includes(s) ? (s as PositionId) : 'FLIGHT';
+/** The position a console asked for: FLIGHT when it named none, null when there is no such position. */
+export function parsePosition(v: unknown): PositionId | 'WALL' | null {
+  if (v === null || v === undefined) return 'FLIGHT';
+  const s = String(v).toUpperCase();
+  return s === 'WALL' || (POSITION_IDS as string[]).includes(s) ? (s as PositionId | 'WALL') : null;
+}
+
+/** This console only watches the live operation: its position has no command, and it does not hold the instructor role. */
+export function onlyObserves(role: Role, position: PositionId | 'WALL'): boolean {
+  return position === 'WALL' || (role !== 'instructor' && POSITIONS[position].allow.length === 0);
 }
 
 /** The authority key of a command message, or null for a message that is not a command. */

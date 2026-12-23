@@ -125,8 +125,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       }
       if (p === '/api/state') {
         const role: Role = url.searchParams.get('role') === 'instructor' ? 'instructor' : 'operator';
+        const position = parsePosition(url.searchParams.get('pos'));
+        if (!position) { res.writeHead(400, { 'content-type': 'text/plain' }); res.end('unknown position'); return; }
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(JSON.stringify(ground.snapshot(role, boundPort, parsePosition(url.searchParams.get('pos')))));
+        res.end(JSON.stringify(ground.snapshot(role, boundPort, position)));
         return;
       }
       const pa = ground.procedureApi(p);
@@ -160,6 +162,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     } else if (url.pathname === '/console') {
       if (!localOnly(req)) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
       const position = parsePosition(url.searchParams.get('pos'));
+      if (!position) { socket.write('HTTP/1.1 400 Bad Request\r\n\r\n'); socket.destroy(); return; }
       // The wall display always connects as operator; it has no command authority.
       const role: Role = url.searchParams.get('role') === 'instructor' && position !== 'WALL' ? 'instructor' : 'operator';
       wsConsole.handleUpgrade(req, socket, head, (ws) => {
@@ -182,7 +185,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
             return;
           }
           if (m.type === 'set_position') {
-            const np = parsePosition(m.position);
+            const np = parsePosition(m.position ?? '');
+            if (!np) { ws.send(JSON.stringify({ type: 'notice', level: 'error', text: 'there is no such position; this console keeps the one it has' })); return; }
             if (me.position === 'WALL' || np === 'WALL') { ws.send(JSON.stringify({ type: 'notice', level: 'error', text: 'the wall display is read-only' })); return; }
             me.position = np; ground.consoleSetPosition(ws, np); push(ws); return;
           }

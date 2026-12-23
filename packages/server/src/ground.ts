@@ -13,7 +13,7 @@ import type {
   DeviceView, GpsView, Snapshot, TargetId, View, ConsolePosition, PositionId, GoStatus,
   CraftIdentity,
 } from '@klgs/mission/api';
-import { GoBoard, POSITIONS } from '@klgs/mission/positions';
+import { GoBoard, POSITIONS, onlyObserves } from '@klgs/mission/positions';
 import { CommandIds, Commanding } from '@klgs/mission/commanding';
 import type { CommandingSnapshot, CommandLink, CommandOptions, LinkMode, Resend } from '@klgs/mission/commanding';
 import { INSTRUCTOR_OPS, KLSAT_COMMANDS, verificationReport } from '@klgs/mission-klsat/commands';
@@ -703,7 +703,7 @@ export class Ground implements ReplayHost {
   }
   private positionConnected(p: PositionId): boolean { for (const v of this.consolePos.values()) if (v === p) return true; return false; }
 
-  /** A position's GO / NO-GO report (or 'none' to withdraw it). Only EPS, COMMS and PAYLOAD report. */
+  /** A position's GO / NO-GO report (or 'none' to withdraw it). The positions table says which positions report. */
   setGoStatus(position: ConsolePosition, status: GoStatus, target?: TargetId): string | null {
     const id = target ?? this.selected; if (!id) return 'no target selected';
     if (status !== 'GO' && status !== 'NO-GO' && status !== 'none') return 'bad status';
@@ -877,11 +877,15 @@ export class Ground implements ReplayHost {
           if (key) this.replayViewers.add(key);
           return null;
         }
+        if (m.target !== this.selected && onlyObserves(role, position)) return `the ${position} position may not change the target`;
         if (key) this.replayViewers.delete(key);
         this.selected = m.target; this.event('select', m.target ?? undefined);
         return null;
-      case 'new_token': this.tokens.regenerate(); return null;
+      case 'new_token':
+        if (onlyObserves(role, position)) return `the ${position} position may not make a pairing token`;
+        this.tokens.regenerate(); return null;
       case 'ack_caution': {
+        if (onlyObserves(role, position)) return `the ${position} position may not acknowledge the master caution`;
         const id = eff ?? this.selected; if (!id) return null;
         const now = this.now();
         const items = this.sysMon[id].view(now, []).master.items;
