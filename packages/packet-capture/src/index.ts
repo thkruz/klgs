@@ -21,3 +21,7 @@ export { selfSignedCertificate } from './certificate';
 export type { SelfSignedCertificate } from './certificate';
 export { tlsSession } from './tls-session';
 export type { TlsFlight, TlsMessage, TlsSession, TlsSessionOptions } from './tls-session';
+export { dnsQuery, dnsResponse } from './dns';
+export type { DnsQuestion } from './dns';
+export { ntpRequest, ntpResponse, ntpTimestamp } from './ntp';
+export type { NtpResponseOptions } from './ntp';
