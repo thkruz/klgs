@@ -21,9 +21,9 @@ const set: CommandSet<CommandHeader> = {
 const PING: CommandMessage = { type: 'command', name: 'PING' }, image = (imageId: number): CommandMessage => ({ type: 'command', name: 'GET_IMAGE', imageId });
 const PASS = { startMs: 10_000, endMs: 20_000 };
 
-function rig(saved?: CommandPlansSnapshot) {
+function rig(saved?: CommandPlansSnapshot, commands = set) {
   const h = { t: 1000, passes: { p1: { ...PASS } } as Record<string, { startMs: number; endMs: number }> };
-  const plans = new CommandPlans(set, { now: () => h.t++, pass: (id) => (Object.hasOwn(h.passes, id) ? h.passes[id] : null) }, saved);
+  const plans = new CommandPlans(commands, { now: () => h.t++, pass: (id) => (Object.hasOwn(h.passes, id) ? h.passes[id] : null) }, saved);
   const act = (m: object, position: ConsolePosition = 'COMMS', role: Role = 'operator'): PlanResult => plans.act(role, position, { passId: 'p1', ...m });
   const done = (r: PlanResult): PlanChange => { if ('refused' in r) throw new Error(r.refused); return r.change; };
   return {
@@ -37,10 +37,10 @@ function rig(saved?: CommandPlansSnapshot) {
 describe('a command plan', () => {
   it('records who creates, changes, cancels and deletes a command, with the command before and after', () => {
     const r = rig(), id = r.create(image(4));
-    r.done(r.act({ action: 'change', id, command: image(5), endMs: 13_000 }, 'PAYLOAD'));
-    r.done(r.act({ action: 'cancel', id, reason: 'camera is off' }, 'FLIGHT'));
-    r.done(r.act({ action: 'delete', id }, 'COMMS'));
-    const first = { id, name: 'GET_IMAGE', args: { imageId: 4 }, startMs: 11_000, endMs: 12_000, cancelled: false }, second = { ...first, args: { imageId: 5 }, endMs: 13_000 };
+    const next = r.done(r.act({ action: 'change', id, command: image(5), endMs: 13_000 }, 'PAYLOAD')).after!.id;
+    r.done(r.act({ action: 'cancel', id: next, reason: 'camera is off' }, 'FLIGHT'));
+    r.done(r.act({ action: 'delete', id: next }, 'COMMS'));
+    const first = { id, name: 'GET_IMAGE', args: { imageId: 4 }, startMs: 11_000, endMs: 12_000, cancelled: false }, second = { ...first, id: next, args: { imageId: 5 }, endMs: 13_000 };
     expect(r.plan().changes.map(({ atMs: _, ...c }) => c)).toEqual([
       { number: 1, role: 'operator', position: 'COMMS', action: 'create', before: null, after: first },
       { number: 2, role: 'operator', position: 'PAYLOAD', action: 'change', before: first, after: second },
@@ -75,9 +75,46 @@ describe('a command plan', () => {
   });
   it('says when the approver made changes to it', () => {
     const r = rig(); r.create(); r.approve();
-    r.create(PING, 11_000, 12_000, 'FLIGHT'); r.approve();
+    const own = r.create(PING, 11_000, 12_000, 'FLIGHT'); r.approve();
+    r.done(r.act({ action: 'withdraw', reason: 'x' }, 'FLIGHT')); r.approve();
     r.create(); r.approve();
-    expect(r.plan().revisions.map((x) => x.ownChanges)).toEqual([false, true, false]);
+    r.done(r.act({ action: 'change', id: own, endMs: 12_500 })); r.approve();
+    expect(r.plan().revisions.map((x) => x.ownChanges)).toEqual([false, true, true, true, false]);
+  });
+  it('gives a changed command a new number, and keeps the number when only the time changes', () => {
+    const r = rig(), id = r.create();
+    expect(r.done(r.act({ action: 'change', id, endMs: 13_000 })).after!.id).toBe(id);
+    const next = r.done(r.act({ action: 'change', id, command: image(1) })).after!.id;
+    expect(next).not.toBe(id); expect(r.plan().draft.map((c) => c.id)).toEqual([next]); r.approve();
+    expect(checkAgainstPlan(r.plans.inForce('p1'), { name: 'GET_IMAGE', args: { imageId: 1 }, atMs: 11_000 }, [id])).toHaveProperty('planned');
+    expect(r.act({ action: 'delete', id })).toEqual({ refused: 'there is no such command in the plan' });
+  });
+  it('can lose a command that is no longer valid, and is not approved with it', () => {
+    const old = rig(), id = old.create(image(1)), kept = old.create(PING);
+    const without: CommandSet<CommandHeader>[] = [
+      { ...set, read: (m) => (m.type === 'command' && m.name === 'GET_IMAGE' ? null : set.read(m)) }, { ...set, instructorOps: new Set([3, 9]) },
+    ];
+    for (const commands of without) {
+      const r = rig(old.plans.snapshot(), commands);
+      expect(r.act({ action: 'approve', draftNumber: 2 }, 'FLIGHT')).toEqual({ refused: `command ${id} (GET_IMAGE) is no longer a valid command: cancel or delete it` });
+      expect(r.act({ action: 'delete', id })).toMatchObject({ refused: 'only FLIGHT or the instructor may take out a command that is no longer valid', report: {} });
+      expect(r.act({ action: 'change', id, endMs: 13_000 }, 'FLIGHT')).toHaveProperty('refused');
+      r.done(r.act({ action: 'cancel', id, reason: 'gone' }, 'FLIGHT')); r.approve();
+      r.done(r.act({ action: 'delete', id }, 'FLIGHT'));
+      expect(r.plan().draft.map((c) => c.id)).toEqual([kept]);
+    }
+    const strict = rig(old.plans.snapshot(), { ...set, read: (m) => { const q = set.read(m); return q && { ...q, badArguments: q.name === 'GET_IMAGE' }; } });
+    expect(strict.act({ action: 'approve', draftNumber: 2 }, 'FLIGHT')).toHaveProperty('refused');
+    strict.done(strict.act({ action: 'delete', id })); strict.approve();
+  });
+  it('is archived with its record after the pass, which makes room', () => {
+    const r = rig(); r.create();
+    expect(r.plans.archive('p1')).toBeNull(); expect(r.plans.archive('p2')).toBeNull();
+    const plan = r.plan(); r.h.t = PASS.endMs + 1;
+    expect(r.plans.archive('p1')).toEqual(plan);
+    expect(r.plans.passIds()).toEqual([]);
+    r.h.t = 1000; r.create(); delete r.h.passes.p1;
+    expect(r.plans.archive('p1')).not.toBeNull();
   });
   it('stays the same after a restart, and a view cannot change it', () => {
     const r = rig(), id = r.create(image(1)); r.approve();
@@ -124,6 +161,12 @@ describe('a refused change', () => {
     expect(r.plans.act('operator', 'FLIGHT', null)).toEqual({ refused: 'bad arguments' });
     expect(r.plans.snapshot()).toEqual(before);
   });
+  it('comes for a time that is over', () => {
+    const r = rig(), id = r.create(); r.h.t = 12_001;
+    expect(r.act({ action: 'create', command: PING, startMs: 11_000, endMs: 12_000 })).toEqual({ refused: 'the time is over' });
+    expect(r.act({ action: 'change', id, startMs: 10_500 })).toEqual({ refused: 'the time is over' });
+    r.done(r.act({ action: 'change', id, endMs: 13_000 }));
+  });
   it('comes after the end of the pass, and when the pass moved away from a command', () => {
     const r = rig(), id = r.create();
     r.h.passes.p1 = { startMs: 11_500, endMs: 21_500 };
@@ -141,12 +184,15 @@ describe('a refused change', () => {
     let end = 12_000, last: PlanResult;
     do { r.h.t = 1000; last = r.act({ action: 'change', id: 1, endMs: ++end }); } while ('change' in last);
     expect(last.refused).toBe(`a command plan takes at most ${MAX_PLAN_CHANGES} changes`);
+    const full = r.plans.snapshot();
+    expect(r.act({ action: 'change', id: 1, command: image(1) })).toHaveProperty('refused'); expect(r.plans.snapshot()).toEqual(full);
     r.done(r.act({ action: 'withdraw', reason: 'full' }, 'FLIGHT'));
     expect(r.plan().changes).toHaveLength(MAX_PLAN_CHANGES);
     for (let i = 2; i <= MAX_PLANS + 1; i++) r.h.passes[`p${i}`] = PASS;
     const make = (i: number): PlanResult => { r.h.t = 1000; return r.act({ action: 'create', passId: `p${i}`, command: PING, startMs: 11_000, endMs: 12_000 }); };
     for (let i = 2; i <= MAX_PLANS; i++) r.done(make(i));
     expect(make(MAX_PLANS + 1)).toEqual({ refused: `there are already ${MAX_PLANS} command plans` });
+    r.h.t = PASS.endMs + 1; r.plans.archive('p2'); r.done(make(MAX_PLANS + 1));
   });
   it('is decided by the position and the role', () => {
     const positions: ConsolePosition[] = ['FLIGHT', 'EPS', 'COMMS', 'PAYLOAD', 'CYBER', 'ANALYSIS', 'WALL'];

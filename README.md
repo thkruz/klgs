@@ -150,10 +150,12 @@ The team records a security matter as an incident: a title, copies of the securi
 `@klgs/mission/commandPlan` holds a command plan for each pass. The server does not use it yet.
 
 - The team edits a draft. FLIGHT or the instructor approves it as a numbered revision, and only the last revision is in force. A change to the draft, also a cancelled command, has no effect before the next approval. To stop a plan at once, withdraw it.
-- Whoever creates, changes, cancels or deletes a planned command needs the authority to send that command.
+- Whoever creates, changes, cancels or deletes a planned command needs the authority to send that command. When a command is no longer valid, for example after an update, FLIGHT or the instructor can take it out, and the plan cannot be approved with it.
 - Each change is kept with its time, role and position, and the command before and after it. A plan takes at most 50 commands and 500 changes. At a limit a change is refused, and nothing is dropped. A plan that is full can still be withdrawn.
-- An approval names the draft that the approver saw. When somebody changed it since, the approval is refused. A revision also says when its approver made changes to it.
-- Each planned command has a time window inside the pass and may go out once. `checkAgainstPlan` compares a command with a revision and gives the planned command or a reason, such as `not in the plan`, `other arguments` or `too late`. It stops nothing: the caller decides, and must always let a command through that makes the spacecraft safe.
+- There is room for 100 plans. `archive` takes the plan of a finished pass out and returns it with its record, for the host to keep.
+- An approval names the draft that the approver saw. When somebody changed it since, the approval is refused. A revision also says when the approver's position and role made one of its active commands, or changed it last. It compares positions, not people.
+- Each planned command has a time window inside the pass and may go out once. With another name or other arguments it is a new command with a new number. `checkAgainstPlan` compares a command with a revision and gives the planned command or a reason, such as `not in the plan`, `other arguments` or `too late`. It stops nothing: the caller decides, and must always let a command through that makes the spacecraft safe.
+- A pass needs an id that stays the same when a new prediction moves it. A revision keeps the pass times it was approved with, and the caller must notice when the pass has moved since.
 
 ## KLSAT protocol
 

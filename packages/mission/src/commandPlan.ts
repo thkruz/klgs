@@ -11,6 +11,7 @@ import type { CommandHeader, CommandRequest, CommandSet } from './commanding';
 import { mayApprovePlans } from './positions';
 import type { SecurityReport } from './security';
 
+/** Plans held at one time. `archive` takes a finished one out. */
 export const MAX_PLANS = 100;
 export const MAX_PLAN_COMMANDS = 50;
 /** Changes and approvals of one plan. */
@@ -21,6 +22,7 @@ export interface PassWindow { startMs: number; endMs: number }
 
 /** One command that may go out once, from `startMs` to `endMs` (included). */
 export interface PlannedCommand {
+  /** Unique in the plan of one pass. A command with another name or other arguments gets a new id, so an id that was sent never means another command. */
   id: number;
   name: string;
   args: Record<string, number>;
@@ -50,7 +52,7 @@ export interface PlanRevision {
   revision: number;
   approvedAtMs: number;
   approvedBy: PlanActor;
-  /** The approver's own position and role also changed the plan since the revision before. */
+  /** The approver's position and role made at least one command that may go out, or changed it last. It compares positions, not people. */
   ownChanges: boolean;
   /** The pass as it was planned at the approval. */
   pass: PassWindow;
@@ -95,7 +97,10 @@ export interface CommandPlansSnapshot { plans: StoredPlan[] }
 
 export interface PlanHost {
   now(): number;
-  /** When the pass is, or null when there is no such pass. */
+  /**
+   * When the pass is, or null when there is no such pass. The id must stay the same when a new prediction moves the pass, or the plan is
+   * lost to it.
+   */
   pass(passId: string): PassWindow | null;
 }
 
@@ -120,6 +125,16 @@ export class CommandPlans<C extends CommandHeader> {
     if (!p) return null;
     const { messages: _, nextId: __, ...shown } = p;
     return structuredClone(shown);
+  }
+  /**
+   * Takes the plan of a finished pass out and returns it, for the host to keep: the record of the changes is then only there. Null when
+   * there is no plan, or when the pass is not over. A plan also goes when its pass no longer exists.
+   */
+  archive(passId: string): CommandPlan | null {
+    const pass = this.host.pass(passId), shown = this.view(passId);
+    if (!shown || (pass && this.host.now() <= pass.endMs)) return null;
+    this.plans.splice(this.plans.findIndex((p) => p.passId === passId), 1);
+    return shown;
   }
   passIds(): string[] { return this.plans.map((p) => p.passId); }
 
@@ -164,7 +179,7 @@ export class CommandPlans<C extends CommandHeader> {
     if (now > pass.endMs) throw new Refusal('the pass is over');
 
     if (action === 'create') {
-      const { req, message } = this.read(by, m.command), window = readWindow(m.startMs, m.endMs, pass);
+      const { req, message } = this.read(by, m.command), window = readWindow(m.startMs, m.endMs, pass, now);
       if (!existing && this.plans.length >= MAX_PLANS) throw new Refusal(`there are already ${MAX_PLANS} command plans`);
       if (existing && existing.draft.length >= MAX_PLAN_COMMANDS) throw new Refusal(`a command plan holds at most ${MAX_PLAN_COMMANDS} commands`);
       const plan: StoredPlan = existing ?? { passId, draft: [], draftNumber: 0, inForce: null, revisions: [], changes: [], messages: {}, nextId: 1 };
@@ -179,16 +194,19 @@ export class CommandPlans<C extends CommandHeader> {
 
     const before = existing.draft.find((c) => c.id === m.id);
     if (!before) throw new Refusal('there is no such command in the plan');
-    this.read(by, existing.messages[before.id]);
+    const saved = existing.messages[before.id];
+    this.checkMayEdit(by, saved);
     if (action === 'delete') return this.edit(existing, by, action, before, null, undefined, reasonText(m.reason));
     if (before.cancelled) throw new Refusal('this command is cancelled');
     if (action === 'cancel') return this.edit(existing, by, action, before, { ...before, cancelled: true }, undefined, needReason(m.reason));
 
-    const next = m.command === undefined ? null : this.read(by, m.command);
-    const window = readWindow(m.startMs ?? before.startMs, m.endMs ?? before.endMs, pass);
-    const after: PlannedCommand = { ...before, ...(next ? { name: next.req.name, args: { ...next.req.args } } : {}), ...window };
+    const { req, message } = this.read(by, m.command === undefined ? saved : m.command);
+    const window = readWindow(m.startMs ?? before.startMs, m.endMs ?? before.endMs, pass, now);
+    const after: PlannedCommand = { ...before, name: req.name, args: { ...req.args }, ...window };
     if (sameCommand(before, after) && before.startMs === after.startMs && before.endMs === after.endMs) throw new Refusal('nothing changes');
-    return this.edit(existing, by, action, before, after, next?.message);
+    this.checkRoom(existing);
+    if (!sameCommand(before, after)) after.id = existing.nextId++;
+    return this.edit(existing, by, action, before, after, message);
   }
 
   private approve(p: StoredPlan, by: PlanActor, draftNumber: unknown, pass: PassWindow, now: number): PlanChange {
@@ -198,12 +216,36 @@ export class CommandPlans<C extends CommandHeader> {
     // The prediction of the pass can have moved since a command was planned.
     const outside = p.draft.find((c) => !c.cancelled && (c.startMs < pass.startMs || c.endMs > pass.endMs));
     if (outside) throw new Refusal(`command ${outside.id} (${outside.name}) is outside the pass`);
+    const active = p.draft.filter((c) => !c.cancelled), old = active.find((c) => !this.stillValid(c, p.messages[c.id]));
+    if (old) throw new Refusal(`command ${old.id} (${old.name}) is no longer a valid command: cancel or delete it`);
     const revision = (last?.revision ?? 0) + 1;
-    const ownChanges = p.changes.some((c) => c.number > (last?.upTo ?? 0) && (c.before !== undefined || c.after !== undefined) && c.role === by.role && c.position === by.position);
+    const ownChanges = active.some((c) => {
+      const made = p.changes.findLast((x) => (x.action === 'create' || x.action === 'change') && x.after?.id === c.id);
+      return made?.role === by.role && made.position === by.position;
+    });
     const change = this.note(p, by, { action: 'approve', revision });
     p.revisions.push({ revision, approvedAtMs: now, approvedBy: by, ownChanges, pass: { startMs: pass.startMs, endMs: pass.endMs }, commands: structuredClone(p.draft), upTo: p.draftNumber });
     p.inForce = revision;
     return change;
+  }
+
+  /**
+   * Whoever changes a planned command needs the authority to send it. When this mission has no such command for the consoles any more, for
+   * example after an update, those who approve plans may take it out.
+   */
+  private checkMayEdit(by: PlanActor, saved: ClientMessage): void {
+    const req = this.set.read(saved);
+    if (!req || this.set.instructorOps.has(req.opcode)) {
+      if (!mayApprovePlans(by.role, by.position)) throw new Refusal('only FLIGHT or the instructor may take out a command that is no longer valid', true);
+      return;
+    }
+    const authority = req.authority(by.role, by.position);
+    if (authority) throw new Refusal(authority, true);
+  }
+  /** The mission still reads the saved message as this command. */
+  private stillValid(c: PlannedCommand, saved: ClientMessage): boolean {
+    const req = this.set.read(saved);
+    return !!req && !this.set.instructorOps.has(req.opcode) && !req.badArguments && !req.unconfirmed && sameCommand(c, req);
   }
 
   /** Reads a command that this console may send. */
@@ -221,9 +263,10 @@ export class CommandPlans<C extends CommandHeader> {
   }
 
   private edit(p: StoredPlan, by: PlanActor, action: PlanAction, before: PlannedCommand | null, after: PlannedCommand | null, message?: ClientMessage, reason?: string): PlanChange {
-    const change = this.note(p, by, { action, before, after, ...(reason ? { reason } : {}) }), { id } = (after ?? before)!;
-    p.draft = [...p.draft.filter((c) => c.id !== id), ...(after ? [after] : [])].sort((a, b) => a.startMs - b.startMs || a.id - b.id);
-    if (!after) delete p.messages[id]; else if (message) p.messages[id] = message;
+    const change = this.note(p, by, { action, before, after, ...(reason ? { reason } : {}) }), old = before?.id;
+    p.draft = [...p.draft.filter((c) => c.id !== old), ...(after ? [after] : [])].sort((a, b) => a.startMs - b.startMs || a.id - b.id);
+    if (old !== undefined && old !== after?.id) delete p.messages[old];
+    if (after && message) p.messages[after.id] = message;
     p.draftNumber = change.number;
     return change;
   }
@@ -243,9 +286,10 @@ function needReason(v: unknown): string {
   if (!text) throw new Refusal('a reason is needed');
   return text;
 }
-function readWindow(startMs: unknown, endMs: unknown, pass: PassWindow): PassWindow {
+function readWindow(startMs: unknown, endMs: unknown, pass: PassWindow, now: number): PassWindow {
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || (startMs as number) > (endMs as number)) throw new Refusal('bad arguments');
   if ((startMs as number) < pass.startMs || (endMs as number) > pass.endMs) throw new Refusal('the time is outside the pass');
+  if ((endMs as number) < now) throw new Refusal('the time is over');
   return { startMs: startMs as number, endMs: endMs as number };
 }
 function sameCommand(a: Pick<PlannedCommand, 'name' | 'args'>, b: Pick<PlannedCommand, 'name' | 'args'>): boolean {
@@ -256,7 +300,9 @@ function sameCommand(a: Pick<PlannedCommand, 'name' | 'args'>, b: Pick<PlannedCo
 export type PlanCheck = { planned: PlannedCommand } | { reason: 'no approved plan' | 'not in the plan' | 'other arguments' | 'cancelled' | 'already sent' | 'too early' | 'too late' };
 
 /**
- * Looks for a command in an approved revision. `sent` has the ids of the planned commands that went out before, because each may go once.
+ * Looks for a command in an approved revision. `sent` has the ids of the planned commands of this pass that went out before, because each
+ * may go once. A resend is the same planned command: do not check it as a new one. The revision keeps the pass as it was when approved, so
+ * the caller compares `plan.pass` with the prediction of today.
  * It gives an opinion only. A command that makes the spacecraft safe must go out whatever the plan says: see `CommandSet.neverHeld`.
  */
 export function checkAgainstPlan(plan: PlanRevision | null, command: { name: string; args: Record<string, number>; atMs: number }, sent: readonly number[] = []): PlanCheck {
