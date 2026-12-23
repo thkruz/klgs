@@ -14,11 +14,11 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 | `packages/mission` | Command and telemetry views, limits, procedures, timeline | In use |
 | `packages/passes` | Orbit, contact and eclipse prediction, schedules | In use |
 | `packages/space-link` | Modeled radio path to a simulated craft: link budget and frame loss | In use |
-| `packages/packet-capture` | Turns simulated network traffic into PCAPNG files and reads them back. See its [README](packages/packet-capture/README.md) | Experimental, not used by the server yet |
-| `packages/bundle-protocol` | Bundle Protocol 7, integrity blocks, TCPCLv4 and LTP byte formats. See its [README](packages/bundle-protocol/README.md) | Experimental, not used by the server yet |
-| `packages/ground-network` | Simulated machines, links and routine traffic of a ground network. See its [README](packages/ground-network/README.md) | Experimental, not used by the server yet |
-| `packages/ground-tls` | Repeatable TLS 1.3 sessions with a key log for the simulated ground network. See its [README](packages/ground-tls/README.md) | Experimental, not used by the server yet |
-| `packages/bundle-node` | Bundle node for the simulated ground network: store, forward at planned times, sign and check. See its [README](packages/bundle-node/README.md) | Experimental, not used by the server yet |
+| `packages/packet-capture` | Turns simulated network traffic into PCAPNG files and reads them back. See its [README](packages/packet-capture/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
+| `packages/bundle-protocol` | Bundle Protocol 7, integrity blocks, TCPCLv4 and LTP byte formats. See its [README](packages/bundle-protocol/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
+| `packages/ground-network` | Simulated machines, links and routine traffic of a ground network. See its [README](packages/ground-network/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
+| `packages/ground-tls` | Repeatable TLS 1.3 sessions with a key log for the simulated ground network. See its [README](packages/ground-tls/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
+| `packages/bundle-node` | Bundle node for the simulated ground network: store, forward at planned times, sign and check. See its [README](packages/bundle-node/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
 | `packages/payload` | Picture storage and retrieval | In use |
 | `packages/server` | A ground session with its HTTP and WebSocket interface | In use |
 | `missions/klsat` | KLSAT-1 packet codec, limits, procedures and protocol fixtures | In use |
@@ -149,7 +149,12 @@ The team records a security matter as an incident: a title, copies of the securi
 
 ## Command plan
 
-`@klgs/mission/commandPlan` holds a command plan for each pass. The server does not use it yet.
+`@klgs/mission/commandPlan` holds a command plan for each pass. The server keeps the plans of each craft, sends a summary in its state message and gives a whole plan at `/api/plan?target=sim&pass=<id>`.
+
+- Plans use mission time, which runs faster than real time when the schedule does. The passes are those of the uploaded schedule, or of the next one before the first upload.
+- The server compares each command that goes out during a pass with the revision in force. The result is in the command audit, and a command outside the plan is in the security log. The plan stops nothing.
+- An uploaded schedule starts mission time again, so its planned commands count as not sent. A plan whose pass is no longer in the schedule goes to `plans.jsonl` in the session folder.
+- A planned command that the spacecraft rejects still counts as sent. A resend belongs to the same command and is not compared again. A procedure step that is tried again is a new command, so it is reported as `already sent`.
 
 - The team edits a draft. FLIGHT or the instructor approves it as a numbered revision, and only the last revision is in force. A change to the draft, also a cancelled command, has no effect before the next approval. To stop a plan at once, withdraw it.
 - Whoever creates, changes, cancels or deletes a planned command needs the authority to send that command. When a command is no longer valid, for example after an update, FLIGHT or the instructor can take it out, and the plan cannot be approved with it.

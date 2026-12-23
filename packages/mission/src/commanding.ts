@@ -2,7 +2,7 @@
  * Commanding for one target: numbers and records each command, decides whether the ground may send it, sends it through the host and
  * follows the verification that comes back. The mission passes in its command set, the host passes in the link and the clock.
  */
-import type { ClientMessage, CommandAttempt, CommandHold, CommandRecord, ConsolePosition, Role, TargetId } from './api';
+import type { AttemptPlan, ClientMessage, CommandAttempt, CommandHold, CommandRecord, ConsolePosition, Role, TargetId } from './api';
 import { mayHoldCommands, mayOverrideHold } from './positions';
 
 /** What commanding itself puts in every command. The mission's own command type adds its fields. */
@@ -56,6 +56,8 @@ export interface CommandHost<C extends CommandHeader> {
   link(): CommandLink;
   /** Last change to an accepted command before its first sending, for what depends on data the host holds. May also change rec.args. */
   prepare?(cmd: C, rec: CommandRecord): void;
+  /** Compares a command that just went out for the first time with the plan. The answer goes in the log. */
+  planned?(rec: CommandRecord): AttemptPlan | null;
   /** Puts the bytes on the link. Returning says nothing about whether the spacecraft got them. */
   send(bytes: Uint8Array, cmd: C, rec: CommandRecord): void;
   /** Something to log. The snapshot already contains it. */
@@ -273,9 +275,10 @@ export class Commanding<C extends CommandHeader> {
     const { role, position, resend, holdOverride } = by;
     const own = resend ? {} : { ...(rec.auto ? { auto: true } : {}), ...(rec.procedure ? { procedure: rec.procedure } : {}) };
     const why = holdOverride && !refused ? { holdOverride } : {};
-    this.tries.push({ atMs: this.host.now(), commandId, name, args, channel: rec.channel, resend, role, position, ...own, outcome: refused ? 'refused' : 'sent', reason: refused?.reason ?? null, ...(refused ? { rule: refused.rule } : {}), ...why });
+    const plan = refused || resend ? null : this.host.planned?.(rec) ?? null, compared = plan ? { plan } : {};
+    this.tries.push({ atMs: this.host.now(), commandId, name, args, channel: rec.channel, resend, role, position, ...own, outcome: refused ? 'refused' : 'sent', reason: refused?.reason ?? null, ...(refused ? { rule: refused.rule } : {}), ...why, ...compared });
     if (this.tries.length > COMMAND_LOG_SIZE) this.tries.shift();
-    this.host.event(refused ? 'command_refused' : 'command_sent', { commandId, name, args, ...(refused ? { reason: refused.reason } : { sends: rec.sends }), ...(resend ? { resend } : {}), ...own, role, position, ...why });
+    this.host.event(refused ? 'command_refused' : 'command_sent', { commandId, name, args, ...(refused ? { reason: refused.reason } : { sends: rec.sends }), ...(resend ? { resend } : {}), ...own, role, position, ...why, ...compared });
   }
 
   private transmit(cmd: C, rec: CommandRecord, by: Attempter) {

@@ -40,6 +40,12 @@ export class SecurityLog {
 /** Who sees the security log. */
 export const seesSecurity = (role: Role, position: ConsolePosition) => position !== 'WALL' && (role === 'instructor' || position === 'CYBER' || position === 'FLIGHT');
 
+/** A command that the approved plan does not have, or null. */
+export function offPlanReport(a: CommandAttempt, target: SecurityEvent['target']): SecurityReport | null {
+  if (!a.plan || !('reason' in a.plan)) return null;
+  return { kind: 'off_plan', level: 'caution', target, source: `${a.role} at ${a.position}`, text: `Sent ${a.name} outside plan revision ${a.plan.revision}: ${a.plan.reason}` };
+}
+
 /** What a command attempt means for security, or null for ordinary commanding. The name of an instructor command stays out of the text. */
 export function attemptReport(a: CommandAttempt, target: SecurityEvent['target']): SecurityReport | null {
   const name = a.channel === 'instructor' ? 'an instructor command' : a.name;
