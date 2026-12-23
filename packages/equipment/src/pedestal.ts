@@ -552,28 +552,48 @@ export class Pedestal {
     }
   }
 
-  /** Puts the dish at an azimuth at once, with no servo motion. */
+  /**
+   * Puts the dish at a position at once, at rest and inside its travel, for a setup or a restore. It is not something
+   * a pedestal can do: an operator uses `setAzimuth`, `setElevation` or the staged commands, which the servo drives to.
+   */
+  placeAt(position: Partial<Direction>): void {
+    const s = this.state;
+    const [minAz, maxAz] = this.azRangeDeg;
+    const [minEl, maxEl] = this.elRangeDeg;
+    s.azimuthDeg = Math.max(minAz, Math.min(maxAz, position.azDeg ?? s.azimuthDeg));
+    s.elevationDeg = Math.max(minEl, Math.min(maxEl, position.elDeg ?? s.elevationDeg));
+    s.targetAzimuthDeg = s.azimuthDeg;
+    s.targetElevationDeg = s.elevationDeg;
+    s.isSlewing = false;
+    s.isLocked = false;
+    s.isBeaconLocked = false;
+    const m = this.memory;
+    m.azRateDegS = 0;
+    m.elRateDegS = 0;
+    // The next command is not a step from the position before.
+    m.lastTargetAzDeg = null;
+    m.lastTargetElDeg = null;
+    m.arrivalPending = false;
+    m.snapPending = false;
+  }
+
+  /** Commands an azimuth in MANUAL. The servo drives there. Outside the travel it raises a fault and does not move. */
   setAzimuth(azimuthDeg: number): void {
-    const s = this.state;
-    if (!this.isLivePowered || azimuthDeg === s.azimuthDeg) return;
-    s.isLocked = false;
-    s.isAutoTrackEnabled = false;
-    s.azimuthDeg = azimuthDeg;
-    if (s.trackingMode === 'manual') s.targetAzimuthDeg = azimuthDeg;
+    if (!this.canCommand || this.state.trackingMode !== 'manual') return;
+    this.state.fault = null;
+    this.commandAzimuth(azimuthDeg);
   }
 
-  /** Puts the dish at an elevation at once, with no servo motion. */
+  /** The same for the elevation. */
   setElevation(elevationDeg: number): void {
-    const s = this.state;
-    if (!this.isLivePowered || elevationDeg === s.elevationDeg) return;
-    s.isLocked = false;
-    s.isAutoTrackEnabled = false;
-    s.elevationDeg = elevationDeg;
-    if (s.trackingMode === 'manual') s.targetElevationDeg = elevationDeg;
+    if (!this.canCommand || this.state.trackingMode !== 'manual') return;
+    this.state.fault = null;
+    this.commandElevation(elevationDeg);
   }
 
+  /** Commands the feed rotator. */
   setPolarization(polarizationDeg: number): void {
-    if (this.isLivePowered) this.state.polarizationDeg = polarizationDeg;
+    if (this.canCommand) this.state.targetPolarizationDeg = clampPolarization(polarizationDeg);
   }
 
   /** Starts a linear feed at its target's skew, actual and commanded. */
@@ -583,17 +603,19 @@ export class Pedestal {
     this.state.targetPolarizationDeg = this.state.polarizationDeg;
   }
 
+  /** Moves the commanded azimuth, so repeated steps add up while the dish is still on its way. */
   adjustAzimuth(deltaDeg: number): void {
-    if (this.canCommand && this.state.trackingMode === 'manual') this.setAzimuth(this.state.azimuthDeg + deltaDeg);
+    this.setAzimuth(this.state.targetAzimuthDeg + deltaDeg);
   }
 
+  /** Moves the commanded elevation, and stops at the end of the travel. */
   adjustElevation(deltaDeg: number): void {
-    if (!this.canCommand || this.state.trackingMode !== 'manual') return;
-    this.setElevation(Math.max(0, Math.min(90, this.state.elevationDeg + deltaDeg)));
+    const [min, max] = this.elRangeDeg;
+    this.setElevation(Math.max(min, Math.min(max, this.state.targetElevationDeg + deltaDeg)));
   }
 
   adjustPolarization(deltaDeg: number): void {
-    if (this.canCommand) this.setPolarization(clampPolarization(this.state.polarizationDeg + deltaDeg));
+    this.setPolarization(this.state.targetPolarizationDeg + deltaDeg);
   }
 
   stageAzimuth(deltaDeg: number): void {
@@ -624,34 +646,49 @@ export class Pedestal {
     s.fault = null;
 
     if (s.stagedAzimuthDeg !== null) {
-      const [min, max] = this.azRangeDeg;
-      const value = s.stagedAzimuthDeg;
-      if (!this.config.azContinuous && (value < min || value > max)) {
-        s.fault = { code: 'pedestal.azimuth-limit', valueDeg: value, minDeg: min, maxDeg: max };
-        return;
-      }
-      // A continuous mount has no cable wrap, so it takes the shorter way.
-      s.targetAzimuthDeg = this.config.azContinuous ? shortestPathAzimuth(s.azimuthDeg, value) : value;
+      if (!this.commandAzimuth(s.stagedAzimuthDeg)) return;
       s.stagedAzimuthDeg = null;
-      s.isLocked = false;
-      s.isAutoTrackEnabled = false;
     }
     if (s.stagedElevationDeg !== null) {
-      const [min, max] = this.elRangeDeg;
-      const value = s.stagedElevationDeg;
-      if (value < min || value > max) {
-        s.fault = { code: 'pedestal.elevation-limit', valueDeg: value, minDeg: min, maxDeg: max };
-        return;
-      }
-      s.targetElevationDeg = value;
+      if (!this.commandElevation(s.stagedElevationDeg)) return;
       s.stagedElevationDeg = null;
-      s.isLocked = false;
-      s.isAutoTrackEnabled = false;
     }
     if (s.stagedPolarizationDeg !== null) {
       s.targetPolarizationDeg = s.stagedPolarizationDeg;
       s.stagedPolarizationDeg = null;
     }
+  }
+
+  /** Gives the servo an azimuth. False, with a fault, when it is outside the travel. */
+  private commandAzimuth(valueDeg: number): boolean {
+    const s = this.state;
+    const [min, max] = this.azRangeDeg;
+    if (!(valueDeg >= min && valueDeg <= max)) {
+      s.fault = { code: 'pedestal.azimuth-limit', valueDeg, minDeg: min, maxDeg: max };
+      return false;
+    }
+    // A continuous mount has no cable wrap, so it takes the shorter way.
+    s.targetAzimuthDeg = this.config.azContinuous ? shortestPathAzimuth(s.azimuthDeg, valueDeg) : valueDeg;
+    this.leaveTrack();
+    return true;
+  }
+
+  private commandElevation(valueDeg: number): boolean {
+    const s = this.state;
+    const [min, max] = this.elRangeDeg;
+    if (!(valueDeg >= min && valueDeg <= max)) {
+      s.fault = { code: 'pedestal.elevation-limit', valueDeg, minDeg: min, maxDeg: max };
+      return false;
+    }
+    s.targetElevationDeg = valueDeg;
+    this.leaveTrack();
+    return true;
+  }
+
+  /** A commanded position ends the lock and the automatic track. */
+  private leaveTrack(): void {
+    this.state.isLocked = false;
+    this.state.isAutoTrackEnabled = false;
   }
 
   discard(): void {

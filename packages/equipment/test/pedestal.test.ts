@@ -134,6 +134,55 @@ describe('travel limits', () => {
   });
 });
 
+describe('direct commands', () => {
+  it('drives to a commanded position at the rate limit instead of jumping there', () => {
+    const r = rig({ maxRateDegS: 2 });
+    r.step();
+    r.pedestal.setAzimuth(20);
+    r.pedestal.setElevation(10);
+    expect(r.pedestal.state).toMatchObject({ azimuthDeg: 0, elevationDeg: 0, targetAzimuthDeg: 20, targetElevationDeg: 10 });
+    const early = r.run(3);
+    expect(early.isSlewing).toBe(true);
+    expect(early.azimuthDeg).toBeLessThanOrEqual(6);
+    expect(r.run(20)).toMatchObject({ azimuthDeg: 20, elevationDeg: 10, isSlewing: false });
+  });
+
+  it('refuses a position outside the travel with a fault, and the next good command clears it', () => {
+    const r = rig({ azRangeDeg: [-10, 10], elRangeDeg: [5, 80] }, { state: { elevationDeg: 20 } });
+    r.pedestal.setAzimuth(11);
+    expect(r.pedestal.state.fault?.code).toBe('pedestal.azimuth-limit');
+    r.pedestal.setElevation(91);
+    expect(r.pedestal.state.fault).toEqual({ code: 'pedestal.elevation-limit', valueDeg: 91, minDeg: 5, maxDeg: 80 });
+    expect(r.pedestal.state).toMatchObject({ targetAzimuthDeg: 0, targetElevationDeg: 20 });
+    r.pedestal.adjustElevation(500);
+    expect(r.pedestal.state).toMatchObject({ targetElevationDeg: 80, fault: null });
+  });
+
+  it('adds up repeated steps, and takes none outside MANUAL', () => {
+    const r = rig();
+    for (let i = 0; i < 3; i++) r.pedestal.adjustAzimuth(1);
+    expect(r.pedestal.state).toMatchObject({ azimuthDeg: 0, targetAzimuthDeg: 3 });
+    r.track();
+    r.pedestal.setAzimuth(50);
+    r.pedestal.adjustElevation(5);
+    expect(r.run(1)).toMatchObject({ azimuthDeg: 100, elevationDeg: 30 });
+  });
+
+  it('turns the feed with its rotator', () => {
+    const r = rig();
+    r.pedestal.setPolarization(120);
+    expect(r.pedestal.state).toMatchObject({ polarizationDeg: 0, targetPolarizationDeg: 90 });
+    expect(r.run(30).polarizationDeg).toBeCloseTo(90, 2);
+  });
+
+  it('places the dish at once for a setup, at rest and inside its travel', () => {
+    const r = rig({ elRangeDeg: [5, 80] });
+    r.pedestal.placeAt({ azDeg: 45, elDeg: 90 });
+    expect(r.pedestal.state).toMatchObject({ azimuthDeg: 45, elevationDeg: 80, isSlewing: false });
+    expect(r.run(2)).toMatchObject({ azimuthDeg: 45, elevationDeg: 80, hasArrived: false });
+  });
+});
+
 describe('modes', () => {
   it('keeps the running mode until a staged STOW is applied, then drives to zenith', () => {
     const r = rig();
