@@ -506,6 +506,82 @@ describe('downlink frames without protection', () => {
     b.link.airForeign(b.onAir.at(-1)!, 0); b.run(3);
     expect(b.reports).toEqual(['The spacecraft rejected a command frame: a sequence number that is old or too far ahead']);
   });
+  it('says when the craft accepts a command frame of somebody else who has the key', () => {
+    const craft = new LinkCraft(SCID), b = new Bench(craft).up;
+    b.command(1); b.safe(2); b.run(3);
+    const accepted = () => b.reports.filter((t) => /accepted a command frame that this ground did not send/.test(t));
+    const other = new Bench(craft); other.boot(b.saved!); other.connect(); other.run(2);
+    expect(other.safe(9)).toBeNull(); other.run(2); expect(b.ids()).toContain(9);
+    expect(accepted()).toEqual([]);
+    b.connect(); b.run(3);
+    expect(accepted()).toHaveLength(1);
+    // the frames of this ground catch up, and are no strangers
+    const quiet = new Bench().up;
+    for (let n = 1; n <= 300; n++) { quiet.command(n & 0xff); quiet.run(1); }
+    quiet.crash(); quiet.connect(); quiet.run(3); quiet.command(5); quiet.run(3); quiet.start('change-key', { spi: 1 }); quiet.run(40); quiet.command(6); quiet.run(3);
+    expect(quiet.reports.filter((t) => /did not send/.test(t))).toEqual([]);
+  });
+  const strangers = (b: Bench) => b.reports.filter((t) => /did not send/.test(t));
+  /** As the server does at each hello. */
+  const hello = (b: Bench) => { b.connect(); b.security.connected(); };
+  it('takes no frame of its own for a stranger after restarts, losses and repeats', () => {
+    const b = new Bench().up; b.command(1); b.run(3);
+    for (let n = 0; n < 7; n++) { b.crash(); hello(b); b.run(2); b.safe(n); b.run(3); }
+    for (let n = 0; n < 2; n++) { b.crash(true); hello(b); b.run(3); b.safe(n); b.run(3); }
+    b.rate.up = 0.5; for (let n = 0; n < 100; n++) b.safe(n); b.rate.up = 0; b.run(1);
+    b.crash(); hello(b); b.run(3); b.safe(1); b.run(3);
+    // the same without a restart, then a repeat after a loss
+    b.rate.up = 0.5; for (let n = 0; n < 200; n++) b.safe(n); b.rate.up = 0; b.safe(2); b.run(3);
+    b.rate.up = 0.5; b.command(3); b.run(1); b.rate.up = 0; b.run(12); b.command(4); b.run(3);
+    b.start('change-key', { spi: 1 }); b.run(40); b.command(5); b.safe(6); b.run(3);
+    expect(b.ids()).toContain(6); expect(strangers(b)).toEqual([]);
+  });
+  it('takes a craft that is far ahead of a fresh ground, and a craft that restarts, for a baseline', () => {
+    const craft = new LinkCraft(SCID), before = new Bench(craft).up;
+    for (let n = 1; n <= 10; n++) { before.safe(n); before.run(1); }
+    const b = new Bench(craft); b.security.connected(); b.run(3);
+    expect(b.security.view().fsr!.sequence).toBeGreaterThan(5); expect(strangers(b)).toEqual([]);
+    // the restarted craft reports association 0 until the next frame, and that frame is judged
+    b.craft = new LinkCraft(SCID, craft.save()); hello(b); b.run(3);
+    expect(b.security.view().fsr).toMatchObject({ lastSpi: 0, sequence: 0 });
+    expect(strangers(b)).toEqual([]);
+  });
+  /** A frame of somebody with the keys, so far ahead of the last number that the craft accepted. */
+  const intrude = (b: Bench, ahead: number) => {
+    const other = new Bench(new LinkCraft(SCID)); other.boot(b.saved!); other.craft = b.craft;
+    other.link.connected((x) => other.onAir.push(x));
+    const own = (b.security as any).sas, spi = own.sendingSa({ link: 'tc', scid: SCID, vcid: 1, mapId: 0 });
+    (other.security as any).sas.setCounter(spi, own.counter(spi) + BigInt(ahead) - 1n);
+    other.always(99); b.craft.receive(other.onAir.at(-1)!);
+  };
+  it.each([1, 127, 128, 200])('shows a foreign frame %i ahead once, and not the own frames after it', (ahead) => {
+    const b = new Bench().up; b.security.connected(); b.safe(1); b.run(3);
+    intrude(b, ahead); expect(b.ids()).toContain(99); b.run(20);
+    expect(strangers(b)).toHaveLength(1);
+    // the craft takes no number at or below that one, so own frames are refused until the ground is past it
+    for (let n = 0; n < ahead + 3; n++) b.safe(n % 90); b.run(15);
+    expect(b.ids().filter((n) => n !== 99).length).toBeGreaterThan(1); expect(strangers(b)).toHaveLength(1);
+  });
+  const says = (b: Bench, spi: number, number: number) => (b.security as any).report(encodeFsr({ alarm: false, badSequence: false, badMac: false, badSa: false, lastSpi: spi, lastSequence: number }), false);
+  it('does not take an old number in the baseline for a new one on its way', () => {
+    const b = new Bench().up, spi = 4; b.security.connected();
+    (b.security as any).sent.set(spi, [0, 1]); // numbers 256 and 257, not reported yet
+    for (const number of [1, 0, 1]) says(b, spi, number);
+    expect(strangers(b)).toEqual([]);
+    says(b, spi, 2); expect(strangers(b)).toHaveLength(1);
+  });
+  it('knows its own frames after 300 numbers without a report', () => {
+    const b = new Bench().up, spi = 4; b.security.connected(); says(b, spi, 200);
+    for (let n = 0; n < 300; n++) (b.security as any).noteSent(new Uint8Array([0, spi, 0, 0, n >> 8, n & 0xff]));
+    says(b, spi, 10); says(b, spi, 50);
+    expect(strangers(b)).toEqual([]);
+  });
+  it('takes a report about an association that it does not have', () => {
+    const b = new Bench().up; b.security.connected(); b.safe(1); b.run(3);
+    const ocf = encodeFsr({ alarm: false, badSequence: false, badMac: false, badSa: false, lastSpi: 999, lastSequence: 4 });
+    expect(() => (b.security as any).report(ocf, false)).not.toThrow();
+    expect(strangers(b)).toHaveLength(1);
+  });
   it('shows one unverified text for such reports when no frame passes with the keys', () => {
     const b = new Bench(new LinkCraft(SCID), false); b.resync();
     b.craft = new LinkCraft(SCID); b.connect(); b.security.connected(); b.run(3);

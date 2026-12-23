@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { reportsSecurity } from './define';
 import type { Report, ReportSummary } from './types';
 
 const hms = (ms: number | null) => (ms === null ? '-' : new Date(ms).toISOString().slice(11, 19) + 'Z');
@@ -49,15 +50,20 @@ export function summaryOf(report: Report): ReportSummary {
     endedAtMs: report.endedAtMs, passed: c('passed'), failed: c('failed'), skipped: c('skipped'), total: report.steps.length };
 }
 
-/** Summaries of the reports stored in [dir] (a session's procedures folder), newest first; unreadable files are skipped. */
-export function listReportSummaries(dir: string): ReportSummary[] {
+/** Whether a stored report has values of the link security. True as well when nobody can tell. */
+export function storedReportHasSecurity(dir: string, runId: string): boolean {
+  try { return reportsSecurity(JSON.parse(readFileSync(join(dir, `${runId}.json`), 'utf8')) as Report); } catch { return true; }
+}
+
+/** Summaries of the reports stored in [dir] (a session's procedures folder), newest first; unreadable files are skipped. [security]: also those with values of the link security. */
+export function listReportSummaries(dir: string, security: boolean): ReportSummary[] {
   let names: string[] = [];
   try { names = readdirSync(dir).filter((n) => /^[a-z0-9-]+\.json$/.test(n)); } catch { return []; }
   const out: ReportSummary[] = [];
   for (const n of names) {
     try {
       const rep = JSON.parse(readFileSync(join(dir, n), 'utf8')) as Report;
-      if (rep && typeof rep.runId === 'string' && Array.isArray(rep.steps)) out.push(summaryOf(rep));
+      if (rep && typeof rep.runId === 'string' && Array.isArray(rep.steps) && (security || !reportsSecurity(rep))) out.push(summaryOf(rep));
     } catch { /* torn or foreign file */ }
   }
   return out.sort((a, b) => b.endedAtMs - a.endedAtMs);

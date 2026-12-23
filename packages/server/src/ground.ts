@@ -80,7 +80,7 @@ import { PacketStore } from './packetStore';
 import type { Limits, RowSample, RowSpec } from '@klgs/mission/systems/limits';
 import { ProcedureRunner } from '@klgs/mission/procedures/runner';
 import type { Telemetry } from '@klgs/mission/procedures/runner';
-import { listReportSummaries, reportPath } from '@klgs/mission/procedures/report';
+import { listReportSummaries, reportPath, storedReportHasSecurity } from '@klgs/mission/procedures/report';
 import { SESSION_ID } from './sessionData';
 import { PROCEDURES } from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/procedures/index';
 import { FIELD_NAMES } from '@klgs/mission/procedures/define';
@@ -152,6 +152,8 @@ export interface GroundOptions {
 
 /** An image transfer without a new chunk for this long is over. */
 const IMAGE_SILENCE_MS = 5000;
+/** A security report older than this says nothing about now. The craft sends one with every second telemetry frame. */
+const SECURITY_REPORT_MS = 30_000;
 /** After an upload, how long the mission clock in the packets is ignored when the craft does not acknowledge the schedule. */
 const SCHEDULE_ACK_MS = 10_000;
 /** A time the instructor sets lies at most this far from today: the modeled orbit is not meant for more. */
@@ -911,8 +913,7 @@ export class Ground implements ReplayHost {
 
   // ---------- contact handshake (hold.ts) ----------
   private procedureRunning(id: TargetId): boolean {
-    const state = this.proc.view(id).run?.state;
-    return state === 'running' || state === 'paused' || state === 'waiting-operator';
+    return this.proc.holdsContact(id);
   }
   private craftAwake(s: TargetState): boolean { return !!s.link && !!s.hello && !s.sleeping && s.tm.last('housekeeping')?.mode === 2; }
   private applyHold(s: TargetState, r: HoldResult) {
@@ -1938,7 +1939,7 @@ export class Ground implements ReplayHost {
     return { id: d.profile.id, displayName: d.profile.displayName, reported: d.reported, exact: d.exact, hardware: d.profile.hardware };
   }
 
-  private buildView(id: TargetId): View {
+  private buildView(id: TargetId, viewer: { role: Role; position: ConsolePosition } = { role: 'operator', position: 'WALL' }): View {
     const s = this.t[id];
     const now = this.now();
     const hk = s.tm.last('housekeeping');
@@ -2038,7 +2039,7 @@ export class Ground implements ReplayHost {
         sunCounts: pb.reduce<Record<string, number>>((m, f) => { const k = name('sun', f.sun); m[k] = (m[k] ?? 0) + 1; return m; }, {}),
       },
       history: history.slice(-400), sys, device: this.deviceView(id), canCommand: refuseReason === null, refuseReason,
-      board: this.boards[id].view((p) => this.positionConnected(p)), polledAtMs: this.polledAt[id], procedures: this.proc.view(id),
+      board: this.boards[id].view((p) => this.positionConnected(p)), polledAtMs: this.polledAt[id], procedures: this.proc.view(id, viewer),
     };
   }
 
@@ -2055,7 +2056,7 @@ export class Ground implements ReplayHost {
         connected: this.connected(this.t[id]), build: this.t[id].hello?.build ?? null, craft: craftFromHello(this.t[id].hello),
         frameAgeMs: this.t[id].tm.frameAgeMs(),
       }])) as Snapshot['targets'],
-      view: sel ? this.buildView(sel) : null,
+      view: sel ? this.buildView(sel, { role, position }) : null,
       interfaces: this.interfacesView(),
       ...(this.opts.station && !viewing ? { station: { ...this.opts.station.view(), canOpen: this.stationControl(role, position, viewing) } } : {}),
       replay: this.replay.current(),
@@ -2120,10 +2121,50 @@ export class Ground implements ReplayHost {
       connected: v.connected, stale: v.stale, canCommand: v.canCommand,
       mode: live ? v.mode : null, linkMode: live ? v.linkMode : null, contact: v.contact, sun: live ? v.sun : null,
       captureState: live ? name('captureState', hk!.captureState) : null, imageCount: live ? hk!.imageCount : null, lastImageId: live ? hk!.lastImageId : null, recorderDepth: live ? hk!.recorderDepth : null,
+      ...this.groundFields(id, v),
     };
     const limits: Telemetry['limits'] = {};
-    for (const [m, r] of Object.entries(v.sys.rows)) { fields[m] = r.stale ? null : r.v; limits[m] = r.state; }
+    for (const [m, r] of Object.entries(v.sys.rows)) { fields[m] = r.stale ? null : r.v; limits[m] = r.stale ? null : r.state; }
     return { fields, limits };
+  }
+  /** The procedure fields that the ground works out itself (GROUND_ENUMS and the rest, see procedures/define.ts). */
+  private groundFields(id: TargetId, v: View): Telemetry['fields'] {
+    const s = this.t[id];
+    const fresh = v.readingAges?.autonomy?.stale === false && !v.stale;
+    const running = v.transfers.some((t) => t.state === 'requested' || t.state === 'receiving') || v.images.some((i) => i.status === 'receiving');
+    const have = new Set([...v.images.filter((i) => i.status === 'ok').map((i) => i.imageId), ...v.imageCatalog.filter((i) => i.retrieved).map((i) => i.imageId)]);
+    const stopped = [...v.images.filter((i) => i.status === 'incomplete' || i.status === 'bad').map((i) => i.imageId),
+      ...v.transfers.flatMap((t) => (t.imageId !== null && (t.state === 'failed' || t.state === 'canceled' || t.state === 'bad') ? [t.imageId] : []))];
+    const missing = [...new Set(stopped)].filter((i) => !have.has(i));
+    const pictures = v.imageListedAtMs !== null || v.images.length > 0 || v.transfers.length > 0;
+    const sec = s.space && s.framed && v.connected && !v.stale ? s.space.security : null;
+    const report = sec?.currentReport(SECURITY_REPORT_MS) ?? null;
+    return {
+      heater: fresh ? v.equipment?.heater ?? null : null,
+      cameraCover: fresh ? v.equipment?.cameraCover ?? null : null,
+      attitudeControl: fresh ? v.autonomy?.control ?? null : null,
+      signalLocked: v.connected && (!v.radio || v.radio.state === 'cable' || v.radio.state === 'locked'),
+      commandLinkReady: v.connected && this.linkRefusal(id, OPCODE.PING, {}) === null,
+      commandHold: this.commanding[id].hold !== null,
+      scheduleKnown: v.metKind === 'schedule',
+      queuedCommands: id === 'sim' || id === 'phone' ? this.queues[id].view().entries.length : 0,
+      transferRunning: running,
+      incompletePictures: pictures ? missing.length : null,
+      incompleteImageId: missing.length ? Math.max(...missing) : null,
+      securityProblem: sec ? !!sec.view().problem : null,
+      securityAlarm: report ? report.alarm : null,
+      // Association 0: the craft has taken no command frame since it started, so there is no last frame to judge.
+      securityBadMac: report?.lastSpi ? report.badMac : null,
+      securityBadSequence: report?.lastSpi ? report.badSequence : null,
+      securityAssociationOk: sec ? sec.associationsOk : null,
+      unknownSenders: report ? this.openUnknownSenders(id) : null,
+    };
+  }
+  /** Rows of the security log about frames of somebody else. A closed incident settles the rows in it, until such a row counts once more. */
+  private openUnknownSenders(id: TargetId): number {
+    const settled = this.incidents.view().filter((i) => i.closed).flatMap((i) => i.events);
+    return this.securityLog.view(Infinity).filter((e) => e.kind === 'unknown_sender' && e.target === id
+      && !settled.some((x) => x.id === e.id && x.lastAtMs >= e.lastAtMs)).length;
   }
   private handleProcedure(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'proc' }>, eff?: TargetId): string | null {
     const id = eff ?? this.selected; if (!id) return 'no target selected';
@@ -2131,21 +2172,26 @@ export class Ground implements ReplayHost {
     if (m.action === 'start') return this.proc.start(id, m.procedureId ?? '', actor, { singleStep: m.singleStep });
     return this.proc.control(id, m.action, actor, m.text);
   }
-  /** GET /api/procedures and /api/procedure-report/<runId>.<json|md>: the catalogue and the stored reports of this session. */
-  procedureApi(path: string): { type: string; body: string | { file: string } } | null {
+  /**
+   * GET /api/procedures and /api/procedure-report/<runId>.<json|md>: the catalogue and the stored reports of this session. Reports with values of the
+   * link security are for those who see it.
+   */
+  procedureApi(path: string, role: Role, position: ConsolePosition): { type: string; body: string | { file: string } } | { refused: string } | null {
+    const security = seesSecurity(role, position);
+    const file = (dir: string, runId: string, ext: string) => {
+      const f = reportPath(dir, runId, ext);
+      if (!f) return null;
+      if (!security && storedReportHasSecurity(dir, runId)) return { refused: 'this position does not see the link security, which this report has' };
+      return { type: ext === 'json' ? 'application/json' : 'text/plain; charset=utf-8', body: { file: f } };
+    };
     if (path === '/api/procedures') return { type: 'application/json', body: JSON.stringify(this.proc.catalog()) };
     // reports of any stored session (the Data tab): list and files
     const sl = /^\/api\/session-procedure-reports\/(m-[\w-]+)$/.exec(path);
-    if (sl && SESSION_ID.test(sl[1])) return { type: 'application/json', body: JSON.stringify(listReportSummaries(join(this.sessionsDir, sl[1], 'procedures'))) };
+    if (sl && SESSION_ID.test(sl[1])) return { type: 'application/json', body: JSON.stringify(listReportSummaries(join(this.sessionsDir, sl[1], 'procedures'), security)) };
     const sf = /^\/api\/session-procedure-report\/(m-[\w-]+)\/([a-z0-9-]+)\.(json|md)$/.exec(path);
-    if (sf && SESSION_ID.test(sf[1])) {
-      const f2 = reportPath(join(this.sessionsDir, sf[1], 'procedures'), sf[2], sf[3]);
-      return f2 ? { type: sf[3] === 'json' ? 'application/json' : 'text/plain; charset=utf-8', body: { file: f2 } } : null;
-    }
+    if (sf && SESSION_ID.test(sf[1])) return file(join(this.sessionsDir, sf[1], 'procedures'), sf[2], sf[3]);
     const m = /^\/api\/procedure-report\/([a-z0-9-]+)\.(json|md)$/.exec(path);
-    if (!m) return null;
-    const f = reportPath(join(this.missionDir, 'procedures'), m[1], m[2]);
-    return f ? { type: m[2] === 'json' ? 'application/json' : 'text/plain; charset=utf-8', body: { file: f } } : null;
+    return m && file(join(this.missionDir, 'procedures'), m[1], m[2]);
   }
 
   takeNotices(): string[] { const n = this.notices; this.notices = []; return n; }

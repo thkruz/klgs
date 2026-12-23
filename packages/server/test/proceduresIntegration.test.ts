@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
@@ -65,6 +65,16 @@ describe('procedures on the ground', () => {
     const md = await (await fetch(`http://127.0.0.1:${srv.port}/api/procedure-report/${done.runId}.md`)).text();
     expect(md).toMatch(/Pass start checkout/);
     expect((await fetch(`http://127.0.0.1:${srv.port}/api/procedure-report/nope.md`)).status).toBe(404);
+    // a report with link security, here one of a procedure that no longer exists, is refused to a position that does not see it
+    const reports = join(dir, 'sessions', srv.ground.missionId, 'procedures');
+    writeFileSync(join(reports, 'gone-1.json'), JSON.stringify({ ...j, runId: 'gone-1', steps: [{ ...j.steps[0], condition: 'securityBadMac == false', seen: 'true' }] }));
+    const status = async (path: string) => (await fetch(`http://127.0.0.1:${srv.port}${path}`)).status;
+    for (const path of ['/api/procedure-report/gone-1.json', `/api/session-procedure-report/${srv.ground.missionId}/gone-1.json`]) {
+      expect(await status(`${path}?pos=CYBER`)).toBe(200); expect(await status(`${path}?pos=EPS&role=instructor`)).toBe(200);
+      for (const pos of ['EPS', 'WALL', 'NOPE']) expect(await status(`${path}?pos=${pos}`)).toBe(403);
+    }
+    const listed = async (pos: string) => (await (await fetch(`http://127.0.0.1:${srv.port}/api/session-procedure-reports/${srv.ground.missionId}?pos=${pos}`)).json() as any[]).map((x) => x.runId);
+    expect(await listed('FLIGHT')).toContain('gone-1'); expect(await listed('EPS')).not.toContain('gone-1'); expect(await listed('EPS')).toContain(done.runId);
     const cat = await (await fetch(`http://127.0.0.1:${srv.port}/api/procedures`)).json() as any[];
     expect(cat.map((p) => p.id)).toContain('safe-recovery'); expect(cat[0].steps[0].n).toBe(1);
     expect(flightCon.last!.view!.procedures.reports[0].runId).toBe(done.runId);

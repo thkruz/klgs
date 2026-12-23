@@ -7,11 +7,11 @@ import { validateProcedures } from '@klgs/mission-klsat/procedures';
 import { ProcedureRunner } from '@klgs/mission/procedures/runner';
 import type { ProcHost, Telemetry } from '@klgs/mission/procedures/runner';
 import type { Procedure } from '@klgs/mission/procedures/types';
-import type { ClientMessage, CommandRecord } from '@klgs/mission/api';
+import type { ClientMessage, CommandRecord, ConsolePosition } from '@klgs/mission/api';
 import { authorityRefusal, authKey } from '../src/positions';
 import { PROCEDURES } from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/procedures/index';
 
-const MN = new Set(['BATT_SOC', 'BATT_V', 'BATT_T', 'EPS_LOAD']);
+const MN = new Set(['BATT_SOC', 'BATT_V', 'BATT_T', 'EPS_LOAD', 'REC_DEPTH']);
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
@@ -47,12 +47,13 @@ function rig(procs: Procedure[]) {
 }
 const FLIGHT = { role: 'operator', position: 'FLIGHT' } as const;
 const proc = (steps: Procedure['steps'], over: Partial<Procedure> = {}) => defineProcedure({ id: 'p', title: 'P', purpose: 'test', position: 'FLIGHT', steps, ...over });
-const view = (r: ReturnType<typeof rig>) => r.runner.runView('sim')!;
+const view = (r: ReturnType<typeof rig>, actor?: { role: 'operator'; position: ConsolePosition }) => r.runner.runView('sim', actor)!;
 
 describe('procedure validation', () => {
   const ctx = { mnemonics: MN };
   it('accepts the shipped KLSAT-1 procedures with the real mnemonics', () => {
-    expect(PROCEDURES.map((p) => p.id)).toEqual(['pass-start-checkout', 'take-and-retrieve-picture', 'power-save', 'safe-recovery']);
+    expect(PROCEDURES.map((p) => p.id)).toEqual(['pass-start-checkout', 'take-and-retrieve-picture', 'power-save', 'safe-recovery',
+      'contact-close-out', 'battery-check', 'command-link-check', 'picture-readiness', 'rest-of-picture', 'link-security-check', 'after-contact-review']);
     expect(validateProcedures(PROCEDURES, ctx)).toEqual([]);
   });
   it('names the procedure and step of every problem', () => {
@@ -258,7 +259,7 @@ describe('report', () => {
     const md = readFileSync(join(r.dir, 'procedures', `${v.runId}.md`), 'utf8');
     expect(md).toMatch(/# Procedure report: Demo run/); expect(md).toMatch(/Run by: operator at the FLIGHT position/); expect(md).toMatch(/Outcome: COMPLETED/);
     expect(md).toMatch(/\| 2 \| Send PING \| passed .*#100 cmd 100 \(completed\)/); expect(md).toMatch(/1 failed/);
-    expect(r.runner.view('sim').reports[0]).toMatchObject({ runId: v.runId, outcome: 'completed', passed: 3, failed: 1 });
+    expect(r.runner.view('sim', FLIGHT).reports[0]).toMatchObject({ runId: v.runId, outcome: 'completed', passed: 3, failed: 1 });
   });
   it('an aborted run reports the steps it never reached', () => {
     const r = rig([proc([step.say('a'), step.confirm(), step.say('c')])]);
@@ -275,7 +276,142 @@ describe('report', () => {
     const id = view(r).runId;
     expect(existsSync(join(r.dir, 'procedures', `${id}.json`))).toBe(true);
     const again = new ProcedureRunner({ ...(r.runner as any).host, now: () => r.h.t }, [proc([step.say('a')])], { mnemonics: MN });
-    expect(again.view('sim').reports.map((x) => x.runId)).toEqual([id]);
-    expect(again.view('sim').reports[0]).toMatchObject({ outcome: 'completed', total: 1 });
+    expect(again.view('sim', FLIGHT).reports.map((x) => x.runId)).toEqual([id]);
+    expect(again.view('sim', FLIGHT).reports[0]).toMatchObject({ outcome: 'completed', total: 1 });
+  });
+});
+
+/** Telemetry of a healthy contact with every field and row that the position procedures read. */
+const healthy = (): Telemetry => ({
+  fields: {
+    connected: true, stale: false, canCommand: true, mode: 'NOMINAL', contact: 'YES', sun: 'SUNLIT', captureState: 'IDLE', heater: 'AUTO', cameraCover: 'OPEN', attitudeControl: 'NADIR_POINTING',
+    signalLocked: true, commandLinkReady: true, commandHold: false, scheduleKnown: true, transferRunning: false, queuedCommands: 0, incompletePictures: 0, incompleteImageId: null,
+    securityProblem: false, securityAlarm: false, securityBadMac: false, securityBadSequence: false, securityAssociationOk: true, unknownSenders: 0,
+    BATT_SOC: 80, BATT_V: 4, BATT_T: 20, EPS_LOAD: 2, REC_DEPTH: 10,
+  },
+  limits: { BATT_SOC: 'nominal', BATT_V: 'nominal', BATT_T: 'nominal', EPS_LOAD: 'nominal', REC_DEPTH: 'nominal' },
+});
+
+describe('position procedures', () => {
+  interface Case {
+    id: string; position: ConsolePosition; before?: (t: Telemetry) => void;
+    /** What the craft and the ground do when a command completes. */
+    effect?: (name: string, t: Telemetry) => void;
+    bad: (t: Telemetry) => void; stopsAt: number; state: 'failed' | 'waiting-operator';
+  }
+  const CASES: Case[] = [
+    { id: 'contact-close-out', position: 'FLIGHT', bad: (t) => { t.fields.transferRunning = true; }, stopsAt: 5, state: 'waiting-operator' },
+    { id: 'battery-check', position: 'EPS', effect: (_n, t) => { t.fields.heater = 'OFF'; }, bad: (t) => { t.fields.BATT_T = 2; }, stopsAt: 4, state: 'failed' },
+    { id: 'command-link-check', position: 'COMMS', bad: (t) => { t.fields.commandLinkReady = false; }, stopsAt: 6, state: 'waiting-operator' },
+    { id: 'picture-readiness', position: 'PAYLOAD', bad: (t) => { t.fields.cameraCover = 'CLOSED'; }, stopsAt: 5, state: 'waiting-operator' },
+    {
+      id: 'rest-of-picture', position: 'PAYLOAD', before: (t) => { t.fields.incompletePictures = 1; t.fields.incompleteImageId = 7; },
+      effect: (_n, t) => { t.fields.incompletePictures = 0; t.fields.incompleteImageId = null; },
+      bad: (t) => { t.fields.incompletePictures = 0; }, stopsAt: 5, state: 'failed',
+    },
+    { id: 'link-security-check', position: 'CYBER', bad: (t) => { t.fields.securityAlarm = true; }, stopsAt: 7, state: 'waiting-operator' },
+    { id: 'after-contact-review', position: 'ANALYSIS', before: (t) => { t.fields.contact = 'NO'; t.fields.stale = true; }, bad: (t) => { t.fields.incompletePictures = 2; }, stopsAt: 4, state: 'waiting-operator' },
+  ];
+  const setup = (c: Case) => {
+    const r = rig(PROCEDURES);
+    r.h.tel = healthy();
+    c.before?.(r.h.tel);
+    return r;
+  };
+  /** Press Continue on every confirm and complete every command, until the run ends or stops. */
+  const fly = (r: ReturnType<typeof rig>, c: Case, actor: { role: 'operator'; position: ConsolePosition }) => {
+    for (let guard = 0; guard < 100; guard++) {
+      const v = view(r, actor);
+      if (v.state === 'waiting-operator' && v.prompt?.kind === 'confirm') { expect(r.runner.control('sim', 'continue', actor)).toBeNull(); continue; }
+      if (v.state !== 'running') return;
+      const step = v.steps[v.current];
+      if (step.kind === 'command') { c.effect?.(step.label, r.h.tel); r.fin(step.commandIds[0]); continue; }
+      r.advance(1000);
+    }
+  };
+  for (const c of CASES) {
+    const actor = { role: 'operator', position: c.position } as const;
+    it(`${c.id}: ${c.position} starts it and the happy path completes`, () => {
+      const p = PROCEDURES.find((x) => x.id === c.id)!;
+      expect(p.position).toBe(c.position);
+      expect(p.steps.length).toBeGreaterThanOrEqual(6); expect(p.steps.length).toBeLessThanOrEqual(12);
+      const r = setup(c);
+      expect(r.runner.start('sim', c.id, actor)).toBeNull();
+      fly(r, c, actor);
+      expect(view(r, actor).steps.filter((s) => s.result !== 'passed')).toEqual([]);
+      expect(view(r, actor).state).toBe('completed');
+      // every command went out inside the position's rights
+      for (const s of r.h.sent) expect(authorityRefusal('operator', c.position, authKey(s.msg)!)).toBeNull();
+    });
+    it(`${c.id}: stops at step ${c.stopsAt} when the value is bad`, () => {
+      const r = setup(c);
+      c.bad(r.h.tel);
+      expect(r.runner.start('sim', c.id, actor)).toBeNull();
+      fly(r, c, actor);
+      expect(view(r, actor).state).toBe(c.state);
+      expect(view(r, actor).current).toBe(c.stopsAt - 1);
+      expect(view(r, actor).steps[c.stopsAt - 1].result).toBe('failed');
+      expect(r.h.sent).toEqual([]);
+    });
+  }
+  it('stops the link security check for an unknown sender, a lost connection and a missing value', () => {
+    const at = (change: (t: Telemetry) => void) => { const c = CASES.find((x) => x.id === 'link-security-check')!, r = setup(c); change(r.h.tel); r.runner.start('sim', c.id, FLIGHT); return view(r).current + 1; };
+    expect(at((t) => { t.fields.unknownSenders = 1; })).toBe(10);
+    expect(at((t) => { t.fields.connected = false; })).toBe(2);
+    expect(at((t) => { t.fields.securityBadMac = null; })).toBe(8);
+  });
+  it('gives each position without commands a run of its own beside the commanding run', () => {
+    const r = setup(CASES[0]), at = (position: ConsolePosition) => ({ role: 'operator', position }) as const;
+    const seen = (position: ConsolePosition) => r.runner.view('sim', at(position)).run?.procedureId ?? null;
+    r.h.tel.fields.contact = 'NO';
+    expect(r.runner.start('sim', 'link-security-check', at('CYBER'))).toBeNull();
+    expect(r.runner.start('sim', 'after-contact-review', at('ANALYSIS'))).toBeNull();
+    expect(seen('FLIGHT')).toBeNull(); expect(seen('WALL')).toBeNull();
+    expect(r.runner.start('sim', 'command-link-check', at('COMMS'))).toBeNull();
+    expect(r.runner.start('sim', 'contact-close-out', FLIGHT)).toMatch(/running|active/);
+    expect(r.runner.start('sim', 'link-security-check', at('CYBER'))).toMatch(/running|active/);
+    expect(['FLIGHT', 'COMMS', 'WALL', 'CYBER', 'ANALYSIS'].map((p) => seen(p as ConsolePosition))).toEqual(['command-link-check', 'command-link-check', 'command-link-check', 'link-security-check', 'after-contact-review']);
+    // each one controls its own run, and all of them go on with the clock
+    expect(r.runner.control('sim', 'abort', at('CYBER'))).toBeNull();
+    expect(r.runner.holdsContact('sim')).toBe(true);
+    expect(r.runner.view('sim', at('ANALYSIS')).run!.state).toBe('waiting-operator');
+    expect(r.runner.control('sim', 'dismiss', at('CYBER'))).toBeNull();
+    expect(seen('CYBER')).toBe('command-link-check'); expect(seen('ANALYSIS')).toBe('after-contact-review');
+    expect(r.runner.control('sim', 'abort', at('CYBER'))).toMatch(/only the console that started/);
+    expect(r.runner.holdsContact('sim')).toBe(true);
+  });
+  it('lets the clock run in the slot of a position without commands', () => {
+    const r = rig([proc([step.wait(5)], { position: 'CYBER' }), proc([step.wait(5)], { id: 'q' })]), cyber = { role: 'operator', position: 'CYBER' } as const;
+    r.runner.start('sim', 'p', cyber); r.runner.start('sim', 'q', FLIGHT); r.advance(6000);
+    expect(r.runner.view('sim', cyber).run!.state).toBe('completed'); expect(view(r).state).toBe('completed');
+    expect(r.runner.view('sim', FLIGHT).reports).toHaveLength(2);
+  });
+  it('shows a run and a report with link security only to those who see it, also after a restart', () => {
+    const r = setup(CASES[0]), at = (position: ConsolePosition) => ({ role: 'operator', position }) as const;
+    r.runner.start('sim', 'link-security-check', FLIGHT); r.runner.control('sim', 'abort', FLIGHT);
+    const again = new ProcedureRunner((r.runner as any).host, PROCEDURES, { mnemonics: MN });
+    for (const p of ['FLIGHT', 'CYBER'] as const) { expect(r.runner.view('sim', at(p)).run).not.toBeNull(); expect(r.runner.view('sim', at(p)).reports).toHaveLength(1); expect(again.view('sim', at(p)).reports).toHaveLength(1); }
+    for (const p of ['EPS', 'COMMS', 'PAYLOAD', 'ANALYSIS', 'WALL'] as const) { expect(r.runner.view('sim', at(p))).toEqual({ run: null, reports: [] }); expect(again.view('sim', at(p)).reports).toEqual([]); }
+  });
+  it('asks for the newest incomplete picture by its number', () => {
+    const c = CASES.find((x) => x.id === 'rest-of-picture')!, r = setup(c);
+    r.runner.start('sim', c.id, { role: 'operator', position: 'PAYLOAD' });
+    expect(r.h.sent[0].msg).toMatchObject({ name: 'GET_IMAGE', imageId: 7 });
+  });
+  it('lets a position without commands run only its own procedures, which keep no contact open', () => {
+    const r = setup(CASES[0]);
+    const cyber = { role: 'operator', position: 'CYBER' } as const, analysis = { role: 'operator', position: 'ANALYSIS' } as const;
+    expect(r.runner.start('sim', 'contact-close-out', cyber)).toBe('the CYBER position may not start this procedure');
+    expect(r.runner.start('sim', 'link-security-check', analysis)).toBe('the ANALYSIS position may not start this procedure');
+    expect(r.runner.start('sim', 'link-security-check', cyber)).toBeNull();
+    expect(r.runner.holdsContact('sim')).toBe(false);
+    r.runner.control('sim', 'abort', cyber);
+    expect(r.runner.start('sim', 'command-link-check', { role: 'operator', position: 'COMMS' })).toBeNull();
+    expect(r.runner.holdsContact('sim')).toBe(true);
+  });
+  it('keeps the link security from a position that does not see it', () => {
+    const r = setup(CASES[0]);
+    expect(r.runner.start('sim', 'link-security-check', { role: 'operator', position: 'EPS' })).toMatch(/EPS position does not see the link security/);
+    expect(r.runner.start('sim', 'link-security-check', FLIGHT)).toBeNull();
   });
 });
