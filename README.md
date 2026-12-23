@@ -19,6 +19,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 | `packages/ground-network` | Simulated machines, links and routine traffic of a ground network. See its [README](packages/ground-network/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
 | `packages/ground-tls` | Repeatable TLS 1.3 sessions with a key log for the simulated ground network. See its [README](packages/ground-tls/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
 | `packages/bundle-node` | Bundle node for the simulated ground network: store, forward at planned times, sign and check. See its [README](packages/bundle-node/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
+| `packages/tracking-data` | CCSDS Tracking Data Messages in key-value form: writer and reader. See its [conformance notes](packages/tracking-data/CONFORMANCE.md) | Experimental, not yet used by the server |
 | `packages/payload` | Picture storage and retrieval | In use |
 | `packages/server` | A ground session with its HTTP and WebSocket interface | In use |
 | `missions/klsat` | KLSAT-1 packet codec, limits, procedures and protocol fixtures | In use |
