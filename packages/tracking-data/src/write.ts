@@ -1,5 +1,5 @@
 import { fail } from './errors';
-import { MAX_LINE, METADATA_ORDER, checkMetadata, checkRecord, checkText, isDataKeyword, isNumberKeyword, isReceiveFreq, isUtc } from './rules';
+import { MAX_LINE, METADATA_ORDER, checkMetadata, checkRecord, checkText, isDataKeyword, isNumberKeyword, isReceiveFreq, isUtc, isVersion2Keyword } from './rules';
 import { formatTime, parseTime } from './time';
 import type { Metadata, Observation, TdmMessage } from './types';
 
@@ -30,7 +30,10 @@ function format(metadata: Metadata, o: Observation, offset: number): string {
   return (metadata.RANGE_UNITS ?? 'km').toLowerCase() === 'km' ? fixed(value, 6) : value.toExponential(15);
 }
 
-/** Writes a message in key-value form with line feeds, or throws a `TdmError`. */
+/**
+ * Writes a message in key-value form with line feeds, or throws a `TdmError`. The message written is
+ * always version 2.0, also when `version` is 1.0. A 1.0 message with a keyword new in version 2 is refused.
+ */
 export function writeTdm(message: TdmMessage): string {
   const lines: string[] = [];
   const push = (line: string) => {
@@ -42,7 +45,11 @@ export function writeTdm(message: TdmMessage): string {
 
   const version = message.version ?? '2.0';
   if (version !== '1.0' && version !== '2.0') fail('value', `version ${version} is not supported`);
-  set('CCSDS_TDM_VERS', version);
+  if (version === '1.0') {
+    const added = message.segments.flatMap((s) => [...Object.keys(s.metadata), ...s.observations.map((o) => o.keyword)]).find(isVersion2Keyword);
+    if (added) fail('value', `${added} is new in version 2, and the message says version 1.0`);
+  }
+  set('CCSDS_TDM_VERS', '2.0');
   comments(message.comments);
   set('CREATION_DATE', formatTime(message.creationDate));
   set('ORIGINATOR', message.originator);

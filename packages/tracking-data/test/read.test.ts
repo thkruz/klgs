@@ -46,6 +46,37 @@ describe('readTdm', () => {
     expect(errorOf(pass.replaceAll('\n', '\r\n').replace('PATH = 1,2', 'PATH = 9'))).toEqual(['value', 15]);
   });
 
+  it('reads a bare COMMENT as an empty comment', () => {
+    const m = readTdm(pass.replace('DATA_START\n', 'DATA_START\nCOMMENT\n').replace('META_START\n', 'META_START\n  COMMENT\n'));
+    expect(m.segments[0]!.comments![0]).toBe('');
+    expect(m.segments[0]!.dataComments![0]).toBe('');
+    expect(readTdm(writeTdm(m))).toEqual(m);
+  });
+
+  it('takes indexed metadata in any order among themselves', () => {
+    const swapped = pass.replace('PARTICIPANT_1 = EXAMPLESAT\nPARTICIPANT_2 = STATION-A', 'PARTICIPANT_2 = STATION-A\nPARTICIPANT_1 = EXAMPLESAT');
+    expect(swapped).not.toBe(pass);
+    expect(writeTdm(readTdm(swapped))).toBe(pass);
+    for (const stem of ['EPHEMERIS_NAME', 'TRANSMIT_DELAY', 'RECEIVE_DELAY', 'PATH']) {
+      // Each row goes where table 3-3 has it: paths for MODE and PATH, names after them, delays at the end.
+      const lines = `${stem}_2 = 1\n${stem}_1 = 1\n`;
+      const [from, to] = stem === 'PATH' ? ['MODE = SEQUENTIAL\nPATH = 1,2\n', lines]
+        : stem === 'EPHEMERIS_NAME' ? ['INTEGRATION_INTERVAL', `${lines}INTEGRATION_INTERVAL`] : ['META_STOP', `${lines}META_STOP`];
+      const placed = pass.replace(from!, to!);
+      expect([stem, errorOf(placed)[0]]).toEqual([stem, 'accepted']);
+    }
+    expect(errorOf(pass.replace('PARTICIPANT_2 = STATION-A', 'PARTICIPANT_1 = STATION-A'))[0]).toBe('order');
+  });
+
+  it('refuses a frequency sum that is not finite', () => {
+    const text = pass.replace('FREQ_OFFSET = 2200000000.0', 'FREQ_OFFSET = 1.7e308').replace(' 41250.125', ' 1.7e308');
+    expect(errorOf(text)[0]).toBe('value');
+  });
+
+  it('refuses a CREATION_DATE in second 60', () => {
+    expect(errorOf(pass.replace('2031-03-05T10:00:00.000', '2030-12-31T23:59:60'))).toEqual(['time', 3]);
+  });
+
   it('refuses bad input with the line number', () => {
     const lineOf = (part: string) => pass.slice(0, pass.indexOf(part)).split('\n').length;
     const change = (from: string, to: string) => pass.replace(from, to);
@@ -57,7 +88,7 @@ describe('readTdm', () => {
       ['lower case keyword', change('MODE =', 'mode ='), 'syntax', lineOf('MODE =')],
       ['no value', change('MODE = SEQUENTIAL', 'MODE ='), 'syntax', lineOf('MODE =')],
       ['unknown metadata keyword', change('MODE =', 'SPEED ='), 'keyword', lineOf('MODE =')],
-      ['metadata order', change('PARTICIPANT_1 = EXAMPLESAT\nPARTICIPANT_2 = STATION-A', 'PARTICIPANT_2 = STATION-A\nPARTICIPANT_1 = EXAMPLESAT'), 'order', lineOf('PARTICIPANT_2 =')],
+      ['metadata order', change('MODE = SEQUENTIAL\nPATH = 1,2', 'PATH = 1,2\nMODE = SEQUENTIAL'), 'order', lineOf('PATH =')],
       ['metadata comment late', change('PATH = 1,2\n', 'PATH = 1,2\nCOMMENT late\n'), 'structure', lineOf('INTEGRATION_INTERVAL')],
       ['missing TIME_SYSTEM', change('TIME_SYSTEM = UTC\n', ''), 'metadata', lineOf('META_STOP') - 1],
       ['no META_STOP', change('META_STOP\n', ''), 'structure', lineOf('META_STOP') + 1],

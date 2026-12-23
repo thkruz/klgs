@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { TdmError, readTdm, writeTdm, type DataKeyword, type Metadata, type Observation, type TdmMessage } from '../src';
 
@@ -23,7 +24,71 @@ describe('writeTdm', () => {
     expect(data(message(list.map(([k, v]) => obs(k, v))))).toEqual(list.map((l) => l[2]));
   });
 
-  it('round trips every keyword and several segments', () => {
+  it('round trips every metadata and data keyword', () => {
+    // Typed so that a keyword missing from either list fails the type check. Both are in the order of table 3-3 or 3-5.
+    const all: Required<Metadata> = {
+      TRACK_ID: 'T1', DATA_TYPES: 'RANGE', TIME_SYSTEM: 'UTC', START_TIME: '2031-01-01T00:00:00', STOP_TIME: '2032-01-01T00:00:00',
+      PARTICIPANT_1: 'P1', PARTICIPANT_2: 'P2', PARTICIPANT_3: 'P3', PARTICIPANT_4: 'P4', PARTICIPANT_5: 'P5',
+      MODE: 'SEQUENTIAL', PATH: '1,2', PATH_1: '1,2', PATH_2: '3,1',
+      EPHEMERIS_NAME_1: 'E1', EPHEMERIS_NAME_2: 'E2', EPHEMERIS_NAME_3: 'E3', EPHEMERIS_NAME_4: 'E4', EPHEMERIS_NAME_5: 'E5',
+      TRANSMIT_BAND: 'S', RECEIVE_BAND: 'X', TURNAROUND_NUMERATOR: '880', TURNAROUND_DENOMINATOR: '749', TIMETAG_REF: 'RECEIVE',
+      INTEGRATION_INTERVAL: '1.0', INTEGRATION_REF: 'MIDDLE', FREQ_OFFSET: '0.0', RANGE_MODE: 'COHERENT', RANGE_MODULUS: '32768.0',
+      RANGE_UNITS: 'km', ANGLE_TYPE: 'AZEL', REFERENCE_FRAME: 'EME2000', INTERPOLATION: 'LINEAR', INTERPOLATION_DEGREE: '1',
+      DOPPLER_COUNT_BIAS: '1.0', DOPPLER_COUNT_SCALE: '1', DOPPLER_COUNT_ROLLOVER: 'NO',
+      TRANSMIT_DELAY_1: '0.1', TRANSMIT_DELAY_2: '0.2', TRANSMIT_DELAY_3: '0.3', TRANSMIT_DELAY_4: '0.4', TRANSMIT_DELAY_5: '0.5',
+      RECEIVE_DELAY_1: '0.1', RECEIVE_DELAY_2: '0.2', RECEIVE_DELAY_3: '0.3', RECEIVE_DELAY_4: '0.4', RECEIVE_DELAY_5: '0.5',
+      DATA_QUALITY: 'RAW', CORRECTION_ANGLE_1: '0.1', CORRECTION_ANGLE_2: '0.2', CORRECTION_DOPPLER: '0.3', CORRECTION_MAG: '0.4',
+      CORRECTION_RANGE: '0.5', CORRECTION_RCS: '0.6', CORRECTION_RECEIVE: '0.7', CORRECTION_TRANSMIT: '0.8',
+      CORRECTION_ABERRATION_YEARLY: '0.9', CORRECTION_ABERRATION_DIURNAL: '1.1', CORRECTIONS_APPLIED: 'YES',
+    };
+    const values: Record<DataKeyword, number | string> = {
+      ANGLE_1: 1.5, ANGLE_2: 2.5, CARRIER_POWER: -120.25, CLOCK_BIAS: '1.0', CLOCK_DRIFT: '2.0', DOPPLER_COUNT: '7',
+      DOPPLER_INSTANTANEOUS: 1.25, DOPPLER_INTEGRATED: '1.5', DOR: '-2.0', MAG: '4.5', PC_N0: 44.5, PR_N0: '40.0', PRESSURE: '1013.0',
+      RANGE: 1234.5, RCS: '2.0', RECEIVE_FREQ_1: 1.5, RECEIVE_FREQ_2: 2.5, RECEIVE_FREQ_3: 3.5, RECEIVE_FREQ_4: 4.5,
+      RECEIVE_FREQ_5: 5.5, RECEIVE_FREQ: 6.5, RECEIVE_PHASE_CT_1: '1.5', RECEIVE_PHASE_CT_2: '2', RECEIVE_PHASE_CT_3: '3',
+      RECEIVE_PHASE_CT_4: '4', RECEIVE_PHASE_CT_5: '5', RHUMIDITY: '50.0', STEC: '3.0', TEMPERATURE: '293.0',
+      TRANSMIT_FREQ_1: 1, TRANSMIT_FREQ_2: 2, TRANSMIT_FREQ_3: 3, TRANSMIT_FREQ_4: 4, TRANSMIT_FREQ_5: 5,
+      TRANSMIT_FREQ_RATE_1: '0.1', TRANSMIT_FREQ_RATE_2: '0.2', TRANSMIT_FREQ_RATE_3: '0.3', TRANSMIT_FREQ_RATE_4: '0.4',
+      TRANSMIT_FREQ_RATE_5: '0.5', TRANSMIT_PHASE_CT_1: '1', TRANSMIT_PHASE_CT_2: '2', TRANSMIT_PHASE_CT_3: '3',
+      TRANSMIT_PHASE_CT_4: '4', TRANSMIT_PHASE_CT_5: '5', TROPO_DRY: '2.0', TROPO_WET: '0.1', VLBI_DELAY: '-1.0',
+    };
+    const observations = (Object.entries(values) as [DataKeyword, number | string][]).map(([k, v]) => obs(k, v));
+    // MODE rules out PATH_1 and PATH_2 or PATH, so one segment goes with each mode.
+    const { PATH_1, PATH_2, ...sequential } = all;
+    const { PATH, ...rest } = all;
+    const difference: Metadata = { ...rest, MODE: 'SINGLE_DIFF' };
+    const reversed = (m: Metadata) => Object.fromEntries(Object.entries(m).reverse()) as Metadata;
+    const m: TdmMessage = {
+      version: '2.0', comments: [], creationDate: t, originator: 'EXAMPLE',
+      segments: [sequential, difference].map((metadata) => ({ comments: [], metadata: reversed(metadata), dataComments: [], utc: true, observations })),
+    };
+    const text = writeTdm(m);
+    expect(readTdm(text)).toEqual(m);
+    const written = text.split('META_START\n').slice(1).map((s) => s.split('META_STOP')[0]!.trim().split('\n').map((l) => l.split(' = ')[0]));
+    expect(written).toEqual([Object.keys(sequential), Object.keys(difference)]);
+  });
+
+  it('writes version 2.0 only', () => {
+    const one = { ...message(), version: '1.0' as const };
+    expect(writeTdm(one)).toMatch(/^CCSDS_TDM_VERS = 2\.0\n/);
+    const read = readTdm(writeTdm(one).replace('= 2.0', '= 1.0'));
+    expect(read.version).toBe('1.0');
+    expect(writeTdm(read)).toMatch(/^CCSDS_TDM_VERS = 2\.0\n/);
+    for (const m of [message([obs('MAG', '4.5')]), message([obs('RECEIVE_PHASE_CT_1', '1')]), message(undefined, { ...meta, DOPPLER_COUNT_SCALE: '1' })]) {
+      expect(codeOf(() => writeTdm({ ...m, version: '1.0' }))).toBe('value');
+      expect(codeOf(() => writeTdm(m))).toBe('accepted');
+    }
+  });
+
+  it('keeps a phase of any number of digits', () => {
+    const phase = '-12345678901234567890.123456789012345678';
+    for (const keyword of ['RECEIVE_PHASE_CT_1', 'TRANSMIT_PHASE_CT_1'] as const) {
+      expect(readTdm(writeTdm(message([obs(keyword, phase)]))).segments[0]!.observations[0]!.value).toBe(phase);
+      for (const bad of ['1e5', '1.', '.5', '1,5', 'NaN']) expect([bad, codeOf(() => writeTdm(message([obs(keyword, bad)])))]).toEqual([bad, 'value']);
+    }
+  });
+
+  it('round trips several segments', () => {
     const m: TdmMessage = {
       version: '2.0', comments: ['  spaced  comment'], creationDate: t, originator: 'EXAMPLE', messageId: 'm 1',
       segments: [
@@ -58,6 +123,19 @@ describe('writeTdm', () => {
     expect(writeTdm(m)).toContain('2030-12-31T23:59:60.500 2.0000');
     expect(readTdm(writeTdm(m)).segments[0]!.observations).toEqual(m.segments[0]!.observations);
     expect(codeOf(() => writeTdm(message([{ ...obs('ANGLE_1', 1), leapSecond: true }])))).toBe('time');
+  });
+
+  it('keeps digits past a microsecond inside the second', () => {
+    for (const time of ['2030-12-31T23:59:60.9999999', '2030-12-31T23:59:59.9999999']) {
+      const read = readTdm(writeTdm(message()).replace(/ANGLE_1 = \S+/, `ANGLE_1 = ${time}`));
+      const again = writeTdm(read);
+      expect(again).toContain(`${time.slice(0, -1)} 1.0000`);
+      expect(readTdm(again)).toEqual(read);
+    }
+  });
+
+  it('states the units of the number keywords', () => {
+    expect(readFileSync(new URL('../src/types.ts', import.meta.url), 'utf8')).toContain('dBW, not dBm');
   });
 
   it('keeps an angle that rounds to 360 inside the range', () => {
