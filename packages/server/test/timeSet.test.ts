@@ -50,6 +50,15 @@ describe('the instructor sets the time', () => {
     expect(r.say({ type: 'time_set', utcMs: NOW })).toBeNull(); expect(r.say({ type: 'time_set', utcMs: NOW - 3_600_000 })).toBeNull();
     expect(r.schedules.map((s) => [s.linkMode, s.rate, s.startUtcMs])).toEqual([['MISSION', 1, NOW], ['MISSION', 1, NOW - 3_600_000]]);
   });
+  it('keeps a link mode that was chosen a moment ago, before the craft has reported it', () => {
+    const r = rig(); r.connect(); r.hk(0, 80);
+    expect(r.say({ type: 'link_mode', mode: 'MISSION' })).toBeNull(); expect(r.say({ type: 'time_set', utcMs: NOW })).toBeNull();
+    r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId })); expect(r.say({ type: 'time_set', utcMs: NOW })).toBeNull();
+    expect(r.schedules.map((s) => s.linkMode)).toEqual(['MISSION', 'MISSION', 'MISSION']);
+    // what the craft reports later counts again: it lost the schedule and is back on the cable
+    r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId })); r.at.ms += 2000; r.hk(0, 80, r.at.ms, 0, 1);
+    r.say({ type: 'time_set', utcMs: NOW }); expect(r.schedules.at(-1)!.linkMode).toBe('ENGINEERING');
+  });
   it('extends the schedule before it ends, from the moment the clock shows', () => {
     const r = rig(); r.connect(); r.hk(0, 80); r.say({ type: 'time_set', utcMs: NOW, rate: 60 }); const realS = r.schedules[0].validForS / 60;
     r.at.ms = NOW + (realS - 40) * 1000; r.g.timeTick(); expect(r.schedules).toHaveLength(1);

@@ -1376,10 +1376,13 @@ export class Ground implements ReplayHost {
     if (typeof utcMs !== 'number' || !(Math.abs(utcMs - this.now()) <= MAX_TIME_SHIFT_MS)) return 'the time must be within one year of today';
     if (typeof rate !== 'number' || !(rate >= 1 && rate <= MAX_RATE)) return `the rate must be between 1 and ${MAX_RATE}`;
     const soc = s.tm.last('housekeeping')?.channels[0]?.simulated;
+    // The craft keeps the link it has. It may not have reported the one of the last schedule yet, or cannot because it is out of contact.
+    const last = s.scheduleSent, reported = !last || (last.ackAtMs !== null && (s.tm.receivedAt('housekeeping') ?? 0) > last.ackAtMs);
+    const linkMode = (reported ? s.tm.linkMode() : last.schedule.linkMode) ?? this.linkModeConfigured;
     let made: DemoResult;
     try {
       made = buildEnduranceSchedule({
-        missionId: this.missionId, startMs: utcMs, hours: 12, rate, linkMode: s.tm.linkMode() ?? this.linkModeConfigured, station: this.scheduleMeta.station ?? DEFAULT_STATION,
+        missionId: this.missionId, startMs: utcMs, hours: 12, rate, linkMode, station: this.scheduleMeta.station ?? DEFAULT_STATION,
         power: { ...DEFAULT_POWER, ...(typeof soc === 'number' && Number.isFinite(soc) ? { initialSocPct: soc } : {}) },
         label: 'Time set by the instructor: genuine passes, eclipses and ground track from that moment',
       });
