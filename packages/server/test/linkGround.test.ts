@@ -655,3 +655,35 @@ describe('an error that nobody expected', () => {
     } finally { console.error = error; await s.close(); }
   });
 });
+
+describe('procedure fields on a craft with frames', () => {
+  const run = (r: ReturnType<typeof rig>, procedureId: string, position: ConsolePosition) => {
+    expect(r.say({ type: 'proc', action: 'start', procedureId } as ClientMessage, position)).toBeNull();
+    for (let i = 0; i < 20 && r.snap().view!.procedures.run!.prompt?.kind !== 'confirm'; i++) r.run(1000);
+    return r.snap().view!.procedures.run!;
+  };
+  const fields = (r: ReturnType<typeof rig>) => (r.g as any).procTelemetry('sim').fields;
+
+  it('reads the command link from COP-1 and the security report, and COMMS can fly its check', () => {
+    const r = rig();
+    r.run(3000);
+    expect(fields(r)).toMatchObject({ signalLocked: true, commandLinkReady: true, commandHold: false, queuedCommands: 0, transferRunning: false, incompletePictures: 0, incompleteImageId: null, securityProblem: false, securityAssociationOk: true });
+    const done = run(r, 'command-link-check', 'COMMS');
+    expect(done.steps.slice(0, 8).filter((s) => s.result !== 'passed').map((s) => `${s.n} ${s.detail}`)).toEqual([]);
+    r.drop();
+    expect(fields(r)).toMatchObject({ signalLocked: false, commandLinkReady: false });
+  });
+
+  it('lets CYBER fly the link security check', () => {
+    const r = rig();
+    r.run(3000);
+    const state = run(r, 'link-security-check', 'CYBER');
+    expect(state.steps.filter((s) => s.result === 'passed').map((s) => s.n)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('has no security value on a craft without frames', () => {
+    const r = rig({ framed: false });
+    r.run(3000);
+    expect(fields(r)).toMatchObject({ securityProblem: null, securityAlarm: null, securityAssociationOk: null, commandLinkReady: true });
+  });
+});

@@ -3,6 +3,7 @@
  * steps, so it can highlight, pause and report each one.
  */
 import { equipmentSettings } from '../equipment';
+import { POSITION_IDS } from '../positions';
 import type { ArgValue, CompareOp, Condition, OnFail, Procedure, Step, StepCommand } from './types';
 
 type Opts = { label?: string; onFail?: OnFail };
@@ -11,15 +12,34 @@ type Opts = { label?: string; onFail?: OnFail };
 export const ENUM_FIELDS = ['mode', 'linkMode', 'contact', 'sun', 'captureState'] as const;
 /** Enum name, then number as text, then the name of the value. The `enums` block of a mission's dictionary has this form. */
 export type EnumTable = Record<(typeof ENUM_FIELDS)[number], Record<string, string>>;
+/**
+ * Fields that the ground itself works out, with every value they can have. Besides these:
+ * signalLocked: the receiver decodes the downlink (also true on a cable link, where nothing is modeled).
+ * commandLinkReady: the space link would take a sequence-controlled command now (true without transfer frames while the craft is connected).
+ * commandHold: CYBER or the instructor stopped commands.
+ * scheduleKnown: the craft has a schedule, so its mission clock is known.
+ * queuedCommands: commands that wait in the queue for contact.
+ * transferRunning: a picture is on its way down. incompletePictures: pictures that stopped with parts missing; incompleteImageId: the newest of them.
+ * securityProblem, securityAlarm, securityBadMac, securityBadSequence, securityAssociationOk: the security of the space link, from the craft's
+ * security report. No value on a link without transfer frames or before the first report.
+ */
+export const GROUND_ENUMS: Record<string, string[]> = {
+  heater: ['AUTO', 'ON', 'OFF', 'UNKNOWN'],
+  cameraCover: ['OPEN', 'CLOSED', 'UNKNOWN'],
+  attitudeControl: ['OFF', 'DETUMBLE', 'SUN_POINTING', 'WAIT_FOR_SUN', 'NADIR_POINTING', 'DRIFT', 'UNKNOWN'],
+};
+/** Fields that only a position that sees the security log may read in a procedure. */
+export const SECURITY_FIELDS = ['securityProblem', 'securityAlarm', 'securityBadMac', 'securityBadSequence', 'securityAssociationOk'];
 function fieldValues(enums: EnumTable, field: string): string[] | null {
+  if (Object.hasOwn(GROUND_ENUMS, field)) return GROUND_ENUMS[field];
   const f = ENUM_FIELDS.find((x) => x === field);
   if (!f) return null;
   // the ground itself reports NO SIGNAL when no frame arrives
   return f === 'contact' ? [...Object.values(enums.contact), 'NO SIGNAL'] : Object.values(enums[f]);
 }
-export const BOOL_FIELDS = ['connected', 'stale', 'canCommand'];
-export const NUM_FIELDS = ['imageCount', 'lastImageId', 'recorderDepth'];
-export const FIELD_NAMES = [...ENUM_FIELDS, ...BOOL_FIELDS, ...NUM_FIELDS];
+export const BOOL_FIELDS = ['connected', 'stale', 'canCommand', 'signalLocked', 'commandLinkReady', 'commandHold', 'scheduleKnown', 'transferRunning', ...SECURITY_FIELDS];
+export const NUM_FIELDS = ['imageCount', 'lastImageId', 'recorderDepth', 'queuedCommands', 'incompletePictures', 'incompleteImageId'];
+export const FIELD_NAMES = [...ENUM_FIELDS, ...Object.keys(GROUND_ENUMS), ...BOOL_FIELDS, ...NUM_FIELDS];
 
 export const COMMAND_NAMES = ['PING', 'CAPTURE', 'LIST_IMAGES', 'SET_MODE', 'GET_IMAGE', 'SET_GPS', 'SET_POINTING', 'SET_EQUIPMENT'];
 
@@ -91,7 +111,7 @@ function validateArg(where: string, name: string, v: ArgValue | undefined, ctx: 
 }
 
 /** Validates a catalogue. Returns every problem found, each naming procedure and step. */
-export function validateProcedures(list: Procedure[], ctx: ValidateContext, positions: string[] = ['FLIGHT', 'EPS', 'COMMS', 'PAYLOAD', 'WALL']): string[] {
+export function validateProcedures(list: Procedure[], ctx: ValidateContext, positions: string[] = [...POSITION_IDS, 'WALL']): string[] {
   const errors: string[] = [];
   const ids = new Set<string>();
   for (const p of list) {

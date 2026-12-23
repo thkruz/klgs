@@ -911,8 +911,7 @@ export class Ground implements ReplayHost {
 
   // ---------- contact handshake (hold.ts) ----------
   private procedureRunning(id: TargetId): boolean {
-    const state = this.proc.view(id).run?.state;
-    return state === 'running' || state === 'paused' || state === 'waiting-operator';
+    return this.proc.holdsContact(id) && this.proc.view(id).run!.state !== 'failed';
   }
   private craftAwake(s: TargetState): boolean { return !!s.link && !!s.hello && !s.sleeping && s.tm.last('housekeeping')?.mode === 2; }
   private applyHold(s: TargetState, r: HoldResult) {
@@ -2120,10 +2119,41 @@ export class Ground implements ReplayHost {
       connected: v.connected, stale: v.stale, canCommand: v.canCommand,
       mode: live ? v.mode : null, linkMode: live ? v.linkMode : null, contact: v.contact, sun: live ? v.sun : null,
       captureState: live ? name('captureState', hk!.captureState) : null, imageCount: live ? hk!.imageCount : null, lastImageId: live ? hk!.lastImageId : null, recorderDepth: live ? hk!.recorderDepth : null,
+      ...this.groundFields(id, v),
     };
     const limits: Telemetry['limits'] = {};
     for (const [m, r] of Object.entries(v.sys.rows)) { fields[m] = r.stale ? null : r.v; limits[m] = r.state; }
     return { fields, limits };
+  }
+  /** The procedure fields that the ground works out itself (GROUND_ENUMS and the rest, see procedures/define.ts). */
+  private groundFields(id: TargetId, v: View): Telemetry['fields'] {
+    const s = this.t[id];
+    const fresh = v.readingAges?.autonomy?.stale === false && !v.stale;
+    const running = v.transfers.some((t) => t.state === 'requested' || t.state === 'receiving') || v.images.some((i) => i.status === 'receiving');
+    const have = new Set([...v.images.filter((i) => i.status === 'ok').map((i) => i.imageId), ...v.imageCatalog.filter((i) => i.retrieved).map((i) => i.imageId)]);
+    const stopped = [...v.images.filter((i) => i.status === 'incomplete' || i.status === 'bad').map((i) => i.imageId),
+      ...v.transfers.flatMap((t) => (t.imageId !== null && (t.state === 'failed' || t.state === 'canceled' || t.state === 'bad') ? [t.imageId] : []))];
+    const missing = [...new Set(stopped)].filter((i) => !have.has(i));
+    const sec = s.space && s.framed ? s.space.security.view() : null;
+    const report = sec?.fsr ?? null;
+    return {
+      heater: fresh ? v.equipment?.heater ?? null : null,
+      cameraCover: fresh ? v.equipment?.cameraCover ?? null : null,
+      attitudeControl: fresh ? v.autonomy?.control ?? null : null,
+      signalLocked: v.connected && (!v.radio || v.radio.state === 'cable' || v.radio.state === 'locked'),
+      commandLinkReady: v.connected && this.linkRefusal(id, OPCODE.PING, {}) === null,
+      commandHold: this.commanding[id].hold !== null,
+      scheduleKnown: v.metKind === 'schedule',
+      queuedCommands: id === 'sim' || id === 'phone' ? this.queues[id].view().entries.length : 0,
+      transferRunning: running,
+      incompletePictures: missing.length,
+      incompleteImageId: missing.length ? Math.max(...missing) : null,
+      securityProblem: sec ? !!sec.problem : null,
+      securityAlarm: report ? report.alarm : null,
+      securityBadMac: report ? report.badMac : null,
+      securityBadSequence: report ? report.badSequence : null,
+      securityAssociationOk: sec ? sec.associations.some((a) => a.inUse && a.state === 'operational') : null,
+    };
   }
   private handleProcedure(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'proc' }>, eff?: TargetId): string | null {
     const id = eff ?? this.selected; if (!id) return 'no target selected';

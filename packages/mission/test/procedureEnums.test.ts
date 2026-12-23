@@ -18,6 +18,9 @@ describe('enum values in a procedure', () => {
   it('are not checked without a table, but the field names still are', () => {
     expect(validateProcedures(check('mode', 'ANYTHING'), { mnemonics: new Set() })).toEqual([]);
     expect(validateProcedures(check('mood', 'ANYTHING'), { mnemonics: new Set() })).toHaveLength(1);
-    expect(FIELD_NAMES).toEqual(['mode', 'linkMode', 'contact', 'sun', 'captureState', 'connected', 'stale', 'canCommand', 'imageCount', 'lastImageId', 'recorderDepth']);
+    expect(FIELD_NAMES).toEqual(['mode', 'linkMode', 'contact', 'sun', 'captureState', 'heater', 'cameraCover', 'attitudeControl',
+      'connected', 'stale', 'canCommand', 'signalLocked', 'commandLinkReady', 'commandHold', 'scheduleKnown', 'transferRunning',
+      'securityProblem', 'securityAlarm', 'securityBadMac', 'securityBadSequence', 'securityAssociationOk',
+      'imageCount', 'lastImageId', 'recorderDepth', 'queuedCommands', 'incompletePictures', 'incompleteImageId']);
   });
 });

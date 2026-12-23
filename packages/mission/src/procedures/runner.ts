@@ -5,7 +5,8 @@
  */
 import type { ClientMessage, CommandRecord, ConsolePosition, LimitState, Role } from '../api';
 import { onlyObserves } from '../positions';
-import { conditionText, evalCondition, hazardOf, showReading, stepLabel, validateProcedures } from './define';
+import { seesSecurity } from '../security';
+import { SECURITY_FIELDS, conditionText, evalCondition, hazardOf, showReading, stepLabel, validateProcedures } from './define';
 import type { Reading, ValidateContext } from './define';
 import { listReportSummaries, summaryOf, writeReport } from './report';
 import type { ArgValue, Procedure, ProcedureCatalogEntry, ProcedureView, Prompt, Report, ReportStep, ReportSummary, RunAction, RunState, RunView, Step, StepCommand, StepResult, StepView } from './types';
@@ -63,6 +64,12 @@ export class ProcedureRunner {
       steps: p.steps.map((s, i) => ({ n: i + 1, kind: s.kind, label: stepLabel(s), condition: s.kind === 'waitFor' || s.kind === 'check' ? conditionText(s.when) : null })) }));
   }
 
+  /** A run is active on the target and keeps the contact open. A run of a position without commands does not. */
+  holdsContact(target: string): boolean {
+    const r = this.runs.get(target);
+    return !!r && isActive(r) && !onlyObserves(r.startedBy.role, r.startedBy.position);
+  }
+
   // ---------- control ----------
   private canControl(run: Run, actor: { role: Role; position: ConsolePosition }): string | null {
     if (actor.position === 'WALL') return 'the wall display is read-only';
@@ -74,9 +81,12 @@ export class ProcedureRunner {
   /** Returns an error text, or null on success. */
   start(target: string, procedureId: string, actor: { role: Role; position: ConsolePosition }, opts: { singleStep?: boolean } = {}): string | null {
     if (actor.position === 'WALL') return 'the wall display is read-only';
-    if (onlyObserves(actor.role, actor.position)) return `the ${actor.position} position may not start a procedure`;
     const proc = this.procs.get(procedureId);
+    // A position without commands may run its own procedures that send nothing, and no others.
+    const own = proc?.position === actor.position && proc.steps.every((s) => s.kind !== 'command');
+    if (onlyObserves(actor.role, actor.position) && !own) return `the ${actor.position} position may not start ${proc ? 'this' : 'a'} procedure`;
     if (!proc) return `unknown procedure "${procedureId}"`;
+    if (!seesSecurity(actor.role, actor.position) && proc.steps.some((s) => (s.kind === 'check' || s.kind === 'waitFor') && SECURITY_FIELDS.includes(s.when.ref))) return `the ${actor.position} position does not see the link security that this procedure reads`;
     const cur = this.runs.get(target);
     if (cur && isActive(cur)) return `a procedure is already running on ${target}: ${cur.proc.title}`;
     const now = this.host.now();
