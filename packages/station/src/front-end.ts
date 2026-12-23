@@ -129,11 +129,12 @@ export class StationFrontEnd {
     const { gpsdo } = this.equipment;
     for (const device of ['buc', 'hpa'] as const) {
       const { state } = this.equipment[device];
+      const kept = switches[device];
       if (!isPlantPowered || this.faults.has(device)) {
-        switches[device] ??= state.isPowered;
+        switches[device] = kept ?? state.isPowered;
         state.isPowered = false;
-      } else if (switches[device] !== undefined) {
-        state.isPowered = switches[device];
+      } else if (kept !== undefined) {
+        state.isPowered = kept;
         delete switches[device];
       }
     }
