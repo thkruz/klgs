@@ -1,7 +1,7 @@
 // Builds vectors/security.json. The Kotlin craft is tested with that file, so every case has all its inputs.
 // To write the file again: KLGS_WRITE_VECTORS=1 npx vitest run packages/link-security/test/vectors.test.ts
 import {
-  EpInitiator, EpRecipient, KeyStore, SaTable, aesCmac, applySecurity, cmacSubkeys, encodeEp, encodeFsr, gcmSeal, maskedHeader, processSecurity,
+  EpInitiator, EpRecipient, KeyStore, SaTable, aesCmac, applySecurity, cmacSubkeys, encodeEp, encodeFsr, gcmSeal, maskedHeader, processSecurity, trainingKeyFileFor,
   type EpCommand, type EpPdu, type FrameSecurityReport,
 } from '../src';
 import { hex, seeded, single, tc, tcHeader, tm, tmHeader, unhex } from './helpers';
@@ -201,12 +201,22 @@ function fsrCases(): unknown[] {
   });
 }
 
+function trainingCases(): unknown[] {
+  return [0x0a1, 0x0a2].flatMap((scid) => {
+    const keys = KeyStore.fromFile(trainingKeyFileFor(scid));
+    return [1, 128, 133].map((id) => ({
+      name: `training-keys-${scid.toString(16)}-${id}`, source: 'own code: SHA-256 of the ASCII label, scid and key ID as 16 bits each, and the common training key',
+      label: 'KLGS-PUBLIC-TRAINING-KEY', scid, keyId: id, key: keys.use(id, ['pre-active', 'active'], hex),
+    }));
+  });
+}
+
 export function buildVectors(): unknown {
   return {
     format: 'klgs-link-security-vectors', version: 1,
     note: 'All keys are made for tests. Octets are hex, numbers of SAs are decimal strings. "own code" means that no independent source gives the value.',
     cmac: cmacCases(), gcm: gcmCases(), tcApply: applyCases('tc'), tmApply: applyCases('tm'), process: replayCases(),
     ep: epPdus().map(({ name, source, pdu }) => ({ name, source, fields: plain(pdu), pdu: hex(encodeEp(pdu)) })), epSequence: [changeover()],
-    fsr: fsrCases(),
+    fsr: fsrCases(), trainingKeys: trainingCases(),
   };
 }

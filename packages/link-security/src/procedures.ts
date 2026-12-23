@@ -25,6 +25,8 @@ function change(sas: SaTable, p: ChangeCommand): void {
     checkSpi(p.spi);
     if (p.kind !== 'create-sa' && sas.has(p.spi) && sas.link(p.spi) !== p.link) throw new SecurityError('SA_LINK', `SA ${p.spi} is not for ${p.link}`);
   }
+  // An SA near the end of its numbers could not be repaired with a smaller one, so no procedure may set a number there.
+  if ((p.kind === 'set-arsn' || p.kind === 'rekey-sa') && p.counter > MAX_COUNTER[p.link] / 2n) throw new SecurityError('BAD_SEQUENCE', 'the number is in the upper half of its range');
   switch (p.kind) {
     case 'activate-keys': distinct(p.keyIds); p.keyIds.forEach((id) => keys.check(id, 'active')); p.keyIds.forEach((id) => keys.activate(id)); break;
     case 'deactivate-keys': distinct(p.keyIds); p.keyIds.forEach((id) => keys.check(id, 'deactivated')); p.keyIds.forEach((id) => keys.deactivate(id)); break;

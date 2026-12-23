@@ -1,4 +1,4 @@
-import { KeyStore, SaTable, provision, trainingKeyFile, type SaPlan, type Side } from '../src';
+import { KeyStore, SaTable, missionPlan, provision, trainingKeyFile, type SaPlan, type Side } from '../src';
 
 export const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 /** Spaces are ignored. */
@@ -16,12 +16,8 @@ export function seeded(seed: number): (size: number) => Uint8Array {
 const SCID = 0x0a1;
 export const tc = (vcid: number, mapId: number) => ({ link: 'tc', scid: SCID, vcid, mapId }) as const;
 export const tm = (vcid: number) => ({ link: 'tm', scid: SCID, vcid }) as const;
-/** A mission like KLSAT-1: three SAs up, three down, three unkeyed standbys. */
-export const PLAN: readonly SaPlan[] = [
-  { spi: 1, link: 'tc', keyId: 128, channels: [tc(0, 0)] }, { spi: 2, link: 'tc', keyId: 129, channels: [tc(0, 1)] }, { spi: 4, link: 'tc', keyId: 130, channels: [tc(1, 0)] },
-  { spi: 17, link: 'tm', keyId: 131, channels: [tm(0)] }, { spi: 18, link: 'tm', keyId: 132, channels: [tm(1)] }, { spi: 19, link: 'tm', keyId: 133, channels: [tm(2)] },
-  { spi: 11, link: 'tc', keyId: null, channels: [] }, { spi: 12, link: 'tc', keyId: null, channels: [] }, { spi: 14, link: 'tc', keyId: null, channels: [] },
-];
+/** Six SAs in use and a standby without a key for each. */
+export const PLAN: readonly SaPlan[] = missionPlan(SCID);
 export const mission = (side: Side): SaTable => provision(side, trainingKeyFile(), PLAN);
 
 /** Frame headers of spacecraft 0x0A1, laid out by hand. TC: Type-AD, length 0, number 0. TM: OCF flag set. */

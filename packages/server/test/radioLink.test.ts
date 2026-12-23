@@ -51,6 +51,19 @@ describe('the modeled radio link in a ground session', () => {
     expect(r.snap().instructor!.link!.counts.down).toEqual({ arrived: 20, lost: 20 });
   });
 
+  it('gives the symbol error rate for coded frames, and takes extra noise from outside', () => {
+    const r = make(); const { mid, aos } = r.pass(); r.state(mid);
+    const radio = (r.g as any).t.sim.radio, rate = (d: 'up' | 'down') => radio.symbolErrorRate(d) as number, margin = () => r.snap().instructor!.link!.now!.downMarginDb!;
+    radio.framed = true;
+    const clear = margin(), quiet = rate('down');
+    expect(quiet).toBeLessThan(1e-3);
+    r.g.linkInterference('sim', { upDb: 60, downDb: 10 });
+    expect(margin()).toBeCloseTo(clear - 10, 5); expect(rate('down')).toBeGreaterThan(quiet); expect(rate('up')).toBeGreaterThan(0.01);
+    r.g.linkInterference('sim', { downDb: 0 }); expect(margin()).toBeCloseTo(clear, 5); expect(rate('up')).toBeGreaterThan(0.01);
+    r.state(aos - 600_000); expect(rate('down')).toBe(0.5); expect(rate('up')).toBe(0.5);
+    r.state(mid, { linkMode: 'ENGINEERING' }); expect([radio.symbolErrorRate('down'), radio.symbolErrorRate('up')]).toEqual([null, null]);
+  });
+
   it('Doppler goes from plus to minus over a pass', () => {
     const r = make(); const p = r.pass();
     r.state(p.aos + 30_000); expect(r.snap().view!.radio!.dopplerHz!).toBeGreaterThan(10_000);

@@ -1,4 +1,5 @@
 import { klsatRoot } from './paths';
+import { randomBytes } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
@@ -13,7 +14,7 @@ import type {
   DeviceView, GpsView, Snapshot, TargetId, View, ConsolePosition, PositionId, GoStatus,
   CraftIdentity,
 } from '@klgs/mission/api';
-import { GoBoard, POSITIONS, mayOperateStation, onlyObserves } from '@klgs/mission/positions';
+import { GoBoard, POSITIONS, mayHoldCommands, mayOperateStation, onlyObserves } from '@klgs/mission/positions';
 import { STATION_FAULTS, STATION_SWITCHES } from '@klgs/station/types';
 import { CommandIds, Commanding, operatorAudit } from '@klgs/mission/commanding';
 import { SecurityLog, attemptReport, offPlanReport, queueReport, seesSecurity } from '@klgs/mission/security';
@@ -48,6 +49,16 @@ import { missionTimeMs, orbitDirections } from './directions';
 import type { PositionSample } from './directions';
 import { missingRanges } from './imageRanges';
 import { PlaybackAck } from './playbackAck';
+import { NO_RESPONSE_MS } from '@klgs/mission/systems/timeline';
+import type { LinkProcedureArgs, SpaceLinkView } from '@klgs/mission/api';
+import { trainingKeyFileFor } from '@klgs/link-security';
+import type { KeyFile } from '@klgs/link-security';
+import { linkFileName, namedKeys, readLinkFiles, writeLinkFile } from './linkFile';
+import type { LinkSaved } from './linkFile';
+import { LinkSecurity, PROCEDURE_APID } from './linkSecurity';
+import { MAP, SpaceLink, isCadu, filterCadus } from './spaceLink';
+import type { CaduFilter, LinkOutcome } from './spaceLink';
+import type { LinkDirection } from './radioLink';
 import { RadioLink } from './radioLink';
 import type { RadioSaved } from './radioLink';
 import { ContactRecorder, DEFAULT_SHOWER } from '@klgs/station';
@@ -92,6 +103,12 @@ export interface GroundOptions {
   port: number;
   hosts: string[];
   now?: () => number;
+  /** Bit errors of the simulated radio path, 0 to 1 (default Math.random). */
+  random?: () => number;
+  /** Keys and challenges of the space link (default: the random source of the system). */
+  randomBytes?: (size: number) => Uint8Array;
+  /** The first keys of the space link (default: env KLSAT_LINK_KEYS, else the public training keys). */
+  linkKeyFile?: string;
   /** frames older than this mark the operator view STALE (default 3000) */
   frameStaleMs?: number;
   autoListMinMs?: number;
@@ -155,6 +172,10 @@ interface TargetState {
   /** The station of an earlier run, until the craft connects. */
   radioSaved?: RadioSaved;
   contacts: ContactRecorder;
+  /** Transfer frames, COP-1 and frame security. Null for a craft that sends and takes bare packets. */
+  space: { link: SpaceLink; security: LinkSecurity } | null;
+  /** The craft of this connection uses frames. */
+  framed: boolean;
   gaps: { startMs: number; endMs: number | null }[];
   assemblies: Map<number, Assembly>;
   imageList: Map<number, ImageListEntry>;
@@ -167,11 +188,13 @@ interface TargetState {
 
 /** Longest time of a modeled station that a killed server loses. */
 const STATION_SAVE_MS = 60_000;
+/** How old the saved numbers of the telemetry can be. A killed server accepts frames of this time a second time. */
+const LINK_SAVE_MS = 1000;
 
 const newTarget = (id: TargetId, tm: TargetState['tm']): TargetState => ({
   id, tm, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, positions: [], gaps: [],
   assemblies: new Map(), imageList: new Map(), scheduleSent: null, clockAnchor: null,
-  overrides: new Map(), faults: new Set(), radio: null, contacts: new ContactRecorder(), autoListKey: null, autoListAtMs: 0,
+  overrides: new Map(), faults: new Set(), radio: null, contacts: new ContactRecorder(), space: null, framed: false, autoListKey: null, autoListAtMs: 0,
 });
 
 /** Where the ground reads the number behind one Systems row. */
@@ -291,6 +314,7 @@ export class Ground implements ReplayHost {
     this.attResolver = new AttitudeResolver(opts.sessionsDir, this.missionId, this.history, join(cacheRoot, 'session-att-ranges.json'));
     for (const t of TARGETS) void this.resolveAttitudes(t);
     this.commandIds = new CommandIds(this.now());
+    this.linkKeys = namedKeys(opts.linkKeyFile ?? process.env.KLSAT_LINK_KEYS);
     if (this.resumePlan) this.restoreRun(this.resumePlan);
     else {
       const s = this.initialSchedule();
@@ -343,6 +367,9 @@ export class Ground implements ReplayHost {
       this.commandIds.skipTo(r.commands.nextId);
     }
     for (const id of ['sim', 'phone'] as const) { this.queues[id] = this.queueFor(id, r.queues?.[id]); this.plans[id] = this.plansFor(id, r.plans?.[id]); }
+    this.linkSaved = readLinkFiles(this.missionDir);
+    for (const { target, saved } of this.linkSaved.values()) for (const commandId of saved?.link.open ?? [])
+      this.commanding[target].transported(commandId, 'unknown', 'not confirmed, outcome unknown: the server restarted');
     // the event log the consoles show: the last 500 events of the session
     this.events = readEventsSync(join(this.missionDir, 'events.jsonl')).filter((e) => e.target !== 'replay').slice(-500) as InstructorView['events'];
   }
@@ -354,7 +381,7 @@ export class Ground implements ReplayHost {
     return n;
   }
   /** The server stops: keep what arrived since the last save, such as verifications. */
-  close() { this.saveRun(); }
+  close() { this.saveRun(); this.saveLinks(); }
   private saveRun() {
     const sent: RunFile['sent'] = {};
     for (const id of ['sim', 'phone'] as const) { const x = this.t[id].scheduleSent; if (x) sent[id] = { ...x }; }
@@ -511,6 +538,7 @@ export class Ground implements ReplayHost {
     if (s.link) this.security({ kind: 'link_replaced', level: 'caution', target: id, source, text: 'A new connection took over the spacecraft link while the old one was open' });
     else this.security({ kind: 'link_opened', level: 'info', target: id, source, text: 'A spacecraft connected' });
     if (s.link) { try { s.link.close(4003, 'replaced by a new connection'); } catch { /* ignore */ } }
+    s.space?.link.disconnected('a new connection of the craft replaced the old one'); s.framed = false;
     s.link = link; s.hello = null; s.tm.connected(); this.acksOut[id].reset();
     const open = s.gaps[s.gaps.length - 1];
     if (open && open.endMs === null) open.endMs = this.now();
@@ -523,6 +551,7 @@ export class Ground implements ReplayHost {
     const s = this.t[id];
     if (s.link !== link) return;
     s.link = null;
+    s.space?.link.disconnected('the connection of the craft closed');
     s.gaps.push({ startMs: this.now(), endMs: null });
     this.ifaces.closed(id, reason);
     this.event('target_disconnected', id, { reason: this.ifaces.view([]).targets.find((x) => x.target === id)?.lastDisconnectReason ?? null });
@@ -531,7 +560,189 @@ export class Ground implements ReplayHost {
     const craft = s.id === 'sim' || s.id === 'phone' ? parseCraftRadio(hello?.craft?.radio) : null;
     if (craft && s.radio) s.radio.connected(craft);
     else s.radio = craft && this.newRadio(s, craft);
+    for (const direction of ['up', 'down'] as const) s.radio?.setNoise(direction, this.linkNoise[s.id]?.[direction] ?? 0);
   }
+
+  // ---------- space link (spaceLink.ts, linkSecurity.ts) ----------
+  private linkKeys: KeyFile | null;
+  /** By file name; null where the file was damaged. */
+  private linkSaved: ReturnType<typeof readLinkFiles> = new Map();
+  private readonly linkWritten = new Map<string, string>();
+  private readonly linkSaveFailed = new Set<SentTarget>();
+  private linksSavedAtMs = 0;
+  /** Until when a sent command may reach the craft, by command id. */
+  private readonly linkDeadlines = new Map<number, number>();
+  private readonly linkNoise: Partial<Record<TargetId, Partial<Record<LinkDirection, number>>>> = {};
+  private readonly cltuListeners = byTarget(() => new Set<(cltu: Uint8Array) => void>());
+  private readonly caduFilters = byTarget(() => new Set<CaduFilter>());
+
+  /** A craft that offers frames gets them. Returns whether it did. */
+  private applyLink(s: TargetState, hello: any): boolean {
+    const offer = hello?.capabilities?.link, id = s.id;
+    s.framed = (id === 'sim' || id === 'phone') && offer?.version === 1 && Number.isInteger(offer.scid) && offer.scid >= 0 && offer.scid <= 1023;
+    if (s.framed && s.space?.link.view().scid !== offer.scid) { s.space = this.newSpace(id as SentTarget, offer.scid); this.saveLink(id as SentTarget); }
+    if (s.radio) s.radio.framed = s.framed;
+    return s.framed;
+  }
+  private newSpace(id: SentTarget, scid: number): NonNullable<TargetState['space']> {
+    const known = this.linkSaved.get(linkFileName(id, scid));
+    try { return this.buildSpace(id, scid, known?.saved ?? undefined, known?.saved === null); }
+    // The file is complete JSON, but its content is damaged.
+    catch (e) { if (!known?.saved) throw e; return this.buildSpace(id, scid, undefined, true); }
+  }
+  private buildSpace(id: SentTarget, scid: number, saved: LinkSaved | undefined, damaged: boolean): NonNullable<TargetState['space']> {
+    const s = this.t[id];
+    const random = this.opts.randomBytes ?? ((size: number) => new Uint8Array(randomBytes(size))), save = () => this.saveLink(id);
+    if (damaged) this.security({ kind: 'link_security', level: 'caution', target: id, source: 'space link', text: 'The saved keys and numbers of the space link are damaged. No command can go out until the instructor resynchronizes the link.' });
+    const security: LinkSecurity = new LinkSecurity({
+      scid, random, save, now: () => this.now(), file: this.linkKeys ?? trainingKeyFileFor(scid),
+      uplink: { refusal: () => link.refusal(MAP.security), send: (unit) => link.sendSequenced(unit) },
+      report: (kind, level, text) => this.security({ kind, level, target: id, source: 'space link', text }),
+      saved: saved && { state: saved.security, keys: saved.keys }, damaged,
+      resetEnded: (problem, reason) => {
+        if (!problem) link.restart(reason);
+        this.event('link_reset', id, problem ? { state: 'failed', reason: problem } : { state: 'done' });
+      },
+    });
+    const link: SpaceLink = new SpaceLink({
+      scid, save, now: () => this.now(), random: this.opts.random ?? Math.random, protection: security, saved: saved?.link,
+      channel: { symbolErrorRate: (direction) => s.radio?.symbolErrorRate(direction) ?? null, count: (direction, arrived) => s.radio?.count(direction, arrived) },
+      deliver: (packet) => {
+        if (packet.length > 6 && (((packet[0] & 7) << 8) | packet[1]) === PROCEDURE_APID) security.receive(packet);
+        else this.acceptPacket(id, packet, true);
+      },
+      event: (kind, detail) => this.event(kind, id, detail),
+    });
+    link.onCltu((cltu) => { for (const listener of this.cltuListeners[id]) listener(cltu.slice()); });
+    link.onCadu((cadu) => filterCadus(this.caduFilters[id], cadu));
+    return { link, security };
+  }
+  /** Before each command frame and once a second for the telemetry numbers. Returns whether the present state is on the disk; it never throws. */
+  private saveLink(id: SentTarget): boolean {
+    const { space } = this.t[id];
+    // The first frame can not come before the space link is there.
+    if (!space) return true;
+    try {
+      const { scid } = space.link.view(), name = linkFileName(id, scid);
+      const saved: LinkSaved = { scid, link: space.link.snapshot(), security: space.security.snapshot(), keys: space.security.keyText() };
+      const text = JSON.stringify(saved);
+      // Frames that the ground rejected change nothing, so they cost no write.
+      if (this.linkWritten.get(name) !== text) {
+        writeLinkFile(this.missionDir, id, scid, text);
+        this.linkWritten.set(name, text);
+        this.linkSaved.set(name, { target: id, saved });
+      }
+      if (this.linkSaveFailed.delete(id)) this.event('link_save_restored', id);
+      return true;
+    } catch (e) {
+      if (!this.linkSaveFailed.has(id)) { this.linkSaveFailed.add(id); this.event('link_save_failed', id, { code: (e as NodeJS.ErrnoException).code ?? 'unknown' }); }
+      return false;
+    }
+  }
+  private saveLinks() { this.linksSavedAtMs = this.now(); this.saveLink('sim'); this.saveLink('phone'); }
+  /** T1, deadlines and the save of the telemetry numbers. */
+  private linkTick() {
+    let open = false;
+    for (const id of ['sim', 'phone'] as const) {
+      const { space, link } = this.t[id];
+      space?.link.tick(); space?.security.tick();
+      open ||= !!space && !!link;
+    }
+    if (open && this.now() - this.linksSavedAtMs >= LINK_SAVE_MS) this.saveLinks();
+  }
+  /** Why the space link can not take this command now, or null. Null also for a craft without frames. */
+  private linkRefusal(id: TargetId, opcode: number, args: CommandRecord['args'], expedited?: boolean): string | null {
+    const { framed, space } = this.t[id];
+    if (!framed || !space || INSTRUCTOR_OPS.has(opcode)) return null;
+    return this.goesExpedited(opcode, args, expedited) ? space.link.expeditedRefusal(KLSAT_COMMANDS.neverHeld(opcode, args)) : space.link.refusal();
+  }
+  /** SAFE waits for nothing, so it never depends on the sequence-controlled service. */
+  private goesExpedited(opcode: number, args: CommandRecord['args'], expedited?: boolean): boolean { return !!expedited || KLSAT_COMMANDS.neverHeld(opcode, args); }
+  private uplinkFramed(s: TargetState, link: SpaceLink, cmd: Command, data: Uint8Array) {
+    const { id } = s, { commandId } = cmd, rec = this.commanding[id].find(commandId);
+    const outcome = (state: LinkOutcome, reason: string | null) => {
+      this.commanding[id].transported(commandId, state, reason);
+      if (state === 'unknown' || state === 'not-sent') this.event('uplink_outcome', id, { commandId, outcome: state, reason });
+    };
+    // The time counts from the click: a command that waited in the network must not run after its console gave up.
+    const unit = { data, mapId: MAP.commands, commandId, deadlineMs: this.linkDeadlines.get(commandId) ?? this.now() + NO_RESPONSE_MS, outcome, always: KLSAT_COMMANDS.neverHeld(cmd.opcode, rec?.args ?? {}) };
+    const refused = this.goesExpedited(cmd.opcode, rec?.args ?? {}, rec?.expedited) ? link.sendExpedited(unit) : link.sendSequenced(unit);
+    if (refused) outcome('not-sent', refused);
+    return refused;
+  }
+  private linksView(role: Role, position: ConsolePosition): NonNullable<Snapshot['links']> {
+    const out: NonNullable<Snapshot['links']> = {};
+    for (const id of ['sim', 'phone'] as const) {
+      const { space, framed, hello } = this.t[id];
+      // Between a new connection and its hello the last state stays.
+      if (!space || (hello && !framed)) continue;
+      const view: SpaceLinkView = space.link.view();
+      out[id] = seesSecurity(role, position) ? { ...view, security: space.security.view() } : view;
+    }
+    return out;
+  }
+  private handleLink(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'cop1' | 'linkSecurity' }>, target?: TargetId): string | null {
+    const isCop1 = m.type === 'cop1';
+    if (position === 'WALL' || !(isCop1 ? mayOperateStation(role, position) : mayHoldCommands(role, position))) {
+      this.security({ kind: 'authority_refused', level: 'caution', target: null, source: `${role} at ${position}`, text: isCop1 ? 'Tried to control COP-1 without the authority' : 'Tried a key procedure without the authority' });
+      if (position === 'WALL') return 'the wall display is read-only';
+      return isCop1 ? 'COP-1 belongs to COMMS, FLIGHT or the instructor' : 'the keys of the space link belong to CYBER or the instructor';
+    }
+    if (target === 'replay') return 'a replay has no space link to control';
+    const s = m.target === 'sim' || m.target === 'phone' ? this.t[m.target] : null;
+    if (!s?.space || !s.framed) return 'this target has no space link with frames';
+    if (m.type === 'cop1') {
+      const value = m.directive === 'auto-start' ? m.on : m.value;
+      const refused = s.space.link.directive(m.directive, value);
+      if (!refused) this.event('cop1_directive', s.id, { directive: m.directive, value, role, position });
+      return refused;
+    }
+    const { procedure, masterKeyId, keyIds, keyId, spi, counter, window } = m;
+    const args: LinkProcedureArgs = { masterKeyId, keyIds, keyId, spi, counter, window };
+    const refused = s.space.security.start(procedure, args, `${role} at ${position}`);
+    if (!refused) this.event('link_security', s.id, { role, position, procedure, keyIds: keyIds ?? [], spi });
+    return refused;
+  }
+  /** Offers the craft new keys and numbers; both ends change to them when it accepts. The events say nothing about the contents. */
+  private resetLink(id: TargetId, reason = 'the link was resynchronized'): string | null {
+    const s = this.t[id];
+    if (!s?.link || !s.space || !s.framed) return 'this target has no space link with frames';
+    // Only the simulator does it. With another craft the two sides would have different keys from then on.
+    if (id !== 'sim') return 'only the simulator can be resynchronized';
+    s.link.send(JSON.stringify(s.space.security.reset(reason)));
+    return null;
+  }
+
+  // ---------- hooks for a simulation layer outside this repository ----------
+  // Generic access to the simulated radio path of a target with frames. None of them needs the craft to be connected yet.
+  /** Puts octets on the uplink as another transmitter would. The operators see only what the craft makes of them. */
+  airUplink(target: SentTarget, bytes: Uint8Array, options: { symbolErrorRate?: number } = {}) {
+    const s = this.t[target];
+    if (s.framed) s.space?.link.airForeign(bytes, options.symbolErrorRate ?? s.radio?.symbolErrorRate('up') ?? 0);
+  }
+  /** Calls [listener] with every CLTU the ground transmits. Returns a function that ends it. */
+  onCltu(target: SentTarget, listener: (cltu: Uint8Array) => void): () => void {
+    this.cltuListeners[target].add(listener);
+    return () => { this.cltuListeners[target].delete(listener); };
+  }
+  /**
+   * Calls [filter] with every CADU that reaches the receiver, before decoding. It returns null to drop the CADU, other octets to replace it,
+   * several CADUs in their order on the air to insert some, or nothing to leave it as it is. Returns a function that ends it.
+   */
+  onCadu(target: SentTarget, filter: CaduFilter): () => void {
+    this.caduFilters[target].add(filter);
+    return () => { this.caduFilters[target].delete(filter); };
+  }
+  /** Extra noise at the two receivers in dB, 0 for none; a direction that is left out keeps its value. It lowers the margin of the modeled radio path; a target without one is not affected. */
+  linkInterference(target: SentTarget, extra: { upDb?: number; downDb?: number }) {
+    for (const [direction, db] of [['up', extra.upDb], ['down', extra.downDb]] as const) {
+      if (db === undefined) continue;
+      if (!Number.isFinite(db) || db < 0) throw new RangeError('extra noise is 0 dB or more');
+      (this.linkNoise[target] ??= {})[direction] = db;
+      this.t[target].radio?.setNoise(direction, db);
+    }
+  }
+
   /** Goes on with the station of the earlier run, if there is one. */
   private newRadio(s: TargetState, craft: CraftRadio): RadioLink {
     const make = (saved?: RadioSaved) => new RadioLink(craft, `${this.missionId} ${s.id}`, () => this.scheduleMeta, () => this.now(), saved, s.contacts);
@@ -551,7 +762,12 @@ export class Ground implements ReplayHost {
       this.applyDevice(id, m);
       this.applyRadio(s, m);
       this.event('hello', id, m);
-      s.link?.send(JSON.stringify({ type: 'paired', missionId: this.missionId, playbackAck: true }));
+      const framed = this.applyLink(s, m), socket = s.link;
+      // A craft without its old state takes old frames for new ones, so both sides get new numbers before the first command.
+      // A damaged file of the ground is a case for the instructor.
+      if (framed && s.space!.security.connected() && id === 'sim') this.resetLink(id);
+      socket?.send(JSON.stringify({ type: 'paired', missionId: this.missionId, playbackAck: true, ...(framed ? { link: 1 } : {}) }));
+      if (framed && socket) s.space!.link.connected((bytes) => socket.send(bytes));
       if (this.selected === null && id !== 'replay') this.selected = id;
       if (this.autoSend) this.sendSchedule(id);
     } else if (m.type === 'sim_state') {
@@ -559,6 +775,8 @@ export class Ground implements ReplayHost {
       if (s.radio && !s.radio.stateMessage(m)) this.event('bad_control', id, 'sim_state');
     } else if ((m.type === 'contact_request' || m.type === 'sleep_notice') && s.radio && !s.radio.passes('down')) {
       return;
+    } else if (m.type === 'link_reset_ack') {
+      if (!s.space?.security.resetAnswer(m)) this.event('bad_control', id, 'link_reset_ack');
     } else if (m.type === 'schedule_ack') {
       if (s.scheduleSent) s.scheduleSent.ackAtMs = this.now();
       this.event('schedule_ack', id, m);
@@ -591,7 +809,7 @@ export class Ground implements ReplayHost {
       };
       this.releases.delete(s.id);
       // A released craft can go to sleep at once, so the commands before the release must be up first.
-      if (send.action === 'RELEASE' && (s.id === 'sim' || s.id === 'phone') && this.network?.busy(s.id, link)) this.releases.set(s.id, { link, go });
+      if (send.action === 'RELEASE' && (s.id === 'sim' || s.id === 'phone') && this.commandsUnderway(s.id, link)) this.releases.set(s.id, { link, go });
       else go();
     }
     if (changed) this.saveRun();
@@ -613,13 +831,14 @@ export class Ground implements ReplayHost {
   queueTick() { this.queues.sim.tick(); this.queues.phone.tick(); }
   /** The simulated network between mission control and the uplink. Null when commands go straight to the uplink. */
   readonly network: CommandNetwork | null = null;
+  private commandsUnderway(id: SentTarget, link: FlightLink): boolean { return !!this.network?.busy(id, link) || !!this.t[id].space?.link.busy; }
   /** Called by the server's broadcast timer: commands that came through the network go up. */
   networkTick() {
-    if (!this.network) return;
-    this.network.tick(this.now());
+    this.network?.tick(this.now());
+    this.linkTick();
     for (const id of ['sim', 'phone'] as const) {
       const waits = this.releases.get(id);
-      if (!waits || (this.t[id].link === waits.link && this.network.busy(id, waits.link))) continue;
+      if (!waits || (this.t[id].link === waits.link && this.commandsUnderway(id, waits.link))) continue;
       this.releases.delete(id);
       if (this.t[id].link === waits.link) waits.go();
     }
@@ -654,6 +873,14 @@ export class Ground implements ReplayHost {
   }
 
   flightBinary(id: TargetId, bytes: Uint8Array) {
+    const { framed, space } = this.t[id];
+    if (framed && space && isCadu(bytes)) {
+      space.link.receive(bytes);
+      if (id === 'sim' && space.security.craftLostState()) this.resetLink(id, 'the spacecraft lost its link state');
+    } else this.acceptPacket(id, bytes, false);
+  }
+  /** A packet alone in a message, or one out of the frames. */
+  private acceptPacket(id: TargetId, bytes: Uint8Array, fromFrame: boolean) {
     let p: Packet;
     try { p = decode(bytes); } catch (e) {
       this.ifaces.frameError(id, bytes.length);
@@ -663,7 +890,10 @@ export class Ground implements ReplayHost {
       return;
     }
     const s = this.t[id];
-    if (s.radio && !this.offLink(s, p) && !s.radio.passes('down')) return;
+    if (!fromFrame && !this.offLink(s, p)) {
+      // With frames, a bare packet is only the answer to an instructor's command: anything else would go around the radio and the keys.
+      if (s.framed || (s.radio && !s.radio.passes('down'))) return;
+    }
     if (s.link && PlaybackAck.confirms(p) && !this.acksOut[id].isNew(p, bytes)) return;
     this.ingestPacket(id, bytes, p);
   }
@@ -733,14 +963,14 @@ export class Ground implements ReplayHost {
     const key = `${hk.imageCount}/${hk.lastImageId}`;
     if (s.autoListKey === key) return;
     if (now - s.autoListAtMs < (this.opts.autoListMinMs ?? 10_000)) return;
-    if (this.commanding[s.id].refusal(OPCODE.LIST_IMAGES, 'operator') !== null || this.commanding[s.id].holdRefusal(OPCODE.LIST_IMAGES, {}) !== null) return;
+    if (this.commanding[s.id].refusal(OPCODE.LIST_IMAGES, 'operator') !== null || this.commanding[s.id].holdRefusal(OPCODE.LIST_IMAGES, {}) !== null || this.linkRefusal(s.id, OPCODE.LIST_IMAGES, {}) !== null) return;
     s.autoListKey = key; s.autoListAtMs = now;
     this.command('operator', { type: 'command', name: 'LIST_IMAGES' }, { auto: true, target: s.id });
   }
   /** State of the stored list for the console: 'current', or why it is not and what the ground is doing about it. */
   private listStatus(s: TargetState): ImageListStatus {
     if (!this.listOutOfDate(s)) return 'current';
-    if (this.commanding[s.id].refusal(OPCODE.LIST_IMAGES, 'operator') !== null) return 'waiting for contact';
+    if (this.commanding[s.id].refusal(OPCODE.LIST_IMAGES, 'operator') !== null || this.linkRefusal(s.id, OPCODE.LIST_IMAGES, {}) !== null) return 'waiting for contact';
     if (this.commanding[s.id].holdRefusal(OPCODE.LIST_IMAGES, {}) !== null) return 'commands on hold';
     return 'refreshing';
   }
@@ -804,6 +1034,10 @@ export class Ground implements ReplayHost {
   }
 
   // ---------- commands ----------
+  private holdView(id: TargetId): View['commandHold'] {
+    const { hold } = this.commanding[id], { space, framed } = this.t[id];
+    return hold && space && framed ? { ...hold, withCop1: space.link.pending } : hold;
+  }
   private commandLink(id: TargetId): CommandLink {
     const s = this.t[id];
     const disabled = id === 'bench' || id === 'hackrf' ? 'SignalBench is receive-only' : id === 'replay' ? 'replay: commands are disabled, the console shows a recording' : null;
@@ -822,11 +1056,17 @@ export class Ground implements ReplayHost {
       send: (bytes, cmd) => {
         const s = this.t[id];
         if (!INSTRUCTOR_OPS.has(cmd.opcode) && !this.commanding[id].find(cmd.commandId)?.auto) s.contacts.commandSent(cmd.commandId);
+        if (s.framed) {
+          this.linkDeadlines.set(cmd.commandId, this.now() + NO_RESPONSE_MS);
+          for (const [old, until] of this.linkDeadlines) if (until < this.now()) this.linkDeadlines.delete(old);
+        }
         // The instructor's commands are not part of the simulated ground segment.
         if (this.network && (id === 'sim' || id === 'phone') && !INSTRUCTOR_OPS.has(cmd.opcode)) {
           if (!this.network.send(id, bytes, this.now(), s.link)) this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'the operations machine is off' });
         } else this.uplink(id, bytes, s.link);
       },
+      linkRefusal: (rec) => this.linkRefusal(id, rec.opcode, rec.args, rec.expedited),
+      linkBlocked: (rec) => (this.t[id].framed && !INSTRUCTOR_OPS.has(rec.opcode) ? this.t[id].space?.security.problem ?? null : null),
       planRefusal: (rec) => (id === 'sim' || id === 'phone' ? this.plans[id].refusal(plannedPart(rec)) : null),
       planned: (rec) => {
         // Nobody plans what the ground asks for by itself or what the instructor does to the simulator.
@@ -867,7 +1107,10 @@ export class Ground implements ReplayHost {
       link = s.link;
     }
     if (!s.link || s.link !== link) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: s.link ? 'the connection changed' : 'no connection to the craft' }); return; }
-    if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link.send(bytes);
+    if (s.framed && s.space && !INSTRUCTOR_OPS.has(cmd.opcode)) {
+      // Refused here, it was not transmitted, so it is no traffic either.
+      if (this.uplinkFramed(s, s.space.link, cmd, bytes)) return;
+    } else if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link.send(bytes);
     // The counters are on every console. An instructor's command would show there as traffic that no operator sent.
     if (!INSTRUCTOR_OPS.has(cmd.opcode)) this.ifaces.tx(id, bytes.length, true);
     this.logPacket('tx', id, bytes, summarize(cmd));
@@ -1064,6 +1307,7 @@ export class Ground implements ReplayHost {
 
   handleInstructor(m: ClientMessage): string | null {
     switch (m.type) {
+      case 'link_reset': return this.resetLink(m.target);
       case 'link_mode':
         this.linkModeConfigured = m.mode;
         this.schedule.linkMode = m.mode;
@@ -1151,6 +1395,7 @@ export class Ground implements ReplayHost {
     const eff: TargetId | undefined = key && this.replayViewers.has(key) && this.replay.open ? 'replay' : undefined;
     if (this.isStationMessage(m)) return this.handleStation(role, position, m, eff === 'replay');
     // before the wall display branch, which treats what it gets as a command
+    if (m.type === 'cop1' || m.type === 'linkSecurity') return this.handleLink(role, position, m, eff);
     if (m.type === 'incident') return this.handleIncident(role, position, m);
     if (m.type === 'command_plan') return this.handlePlan(role, position, m, eff);
     if (position === 'WALL') {
@@ -1208,7 +1453,7 @@ export class Ground implements ReplayHost {
         return null;
       }
       case 'command': {
-        const r = this.command(role, m, { position, target: eff, holdOverride: m.holdOverride });
+        const r = this.command(role, m, { position, target: eff, holdOverride: m.holdOverride, expedited: m.expedited === true });
         if (m.name === 'SET_GPS' && role !== 'instructor') return 'instructor only';
         return r?.stage === 'refused' ? `${r.name} refused: ${r.reason}` : null; }
       case 'resend': {
@@ -1513,7 +1758,7 @@ export class Ground implements ReplayHost {
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
-      commandHold: this.commanding[id].hold,
+      commandHold: this.holdView(id),
       ...(id === 'sim' || id === 'phone' ? { commandQueue: this.queues[id].view(), commandPlans: this.plans[id].view() } : {}),
       commandAudit: operatorAudit(this.commanding[id].attempts),
       images, imageCatalog: this.imageCaches[id].catalog(), imageListedAtMs: this.imageCaches[id].listedAtMs(), imageListStatus: this.listStatus(s), linkGaps: s.gaps.slice(-10),
@@ -1545,6 +1790,7 @@ export class Ground implements ReplayHost {
       ...(this.opts.station && !viewing ? { station: { ...this.opts.station.view(), canOpen: this.stationControl(role, position, viewing) } } : {}),
       replay: this.replay.current(),
     };
+    if (!viewing) { const links = this.linksView(role, position); if (Object.keys(links).length) snap.links = links; }
     if (seesSecurity(role, position)) { snap.security = this.securityLog.view(); snap.incidents = this.incidents.view(); if (this.network) snap.network = this.network.view(); }
     if (role === 'instructor') {
       const id = sel;

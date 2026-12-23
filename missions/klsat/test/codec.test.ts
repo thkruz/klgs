@@ -48,6 +48,8 @@ describe('codec vs fixtures', () => {
           expect((e as CodecError).code).toBe(f.decoded.error);
         }
       });
+    } else if (f.decoded.kind === 'linkSecurityReply') {
+      it(`leaves ${f.name} to the space link`, () => { expect(() => decode(fromHex(f.hex))).toThrow(/apid 12/); });
     } else {
       it(`decodes and re-encodes ${f.name}`, () => {
         const p = decode(fromHex(f.hex));

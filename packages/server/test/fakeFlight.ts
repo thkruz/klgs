@@ -43,15 +43,18 @@ export class FakeFlight {
     this.ws.on('message', (data, isBinary) => {
       if (!isBinary) { this.messages.push(JSON.parse(data.toString())); return; }
       const buf = data as Buffer;
-      this.onCommand(decode(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)) as Command);
+      this.onBinary(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength).slice());
     });
     await new Promise<void>((ok, fail) => { this.ws.once('open', () => ok()); this.ws.once('error', fail); this.ws.once('close', () => ok()); });
   }
   /** Announce that GET_IMAGE takes chunk ranges, and lose the final message of a transfer. */
   imageRanges = false;
+  /** More capabilities for the hello. */
+  capabilities: Record<string, unknown> = {};
+  protected onBinary(bytes: Uint8Array) { this.onCommand(decode(bytes) as Command); }
   dropImageEnd = false;
   hello(protocol = 2, device?: { manufacturer: string; model: string }) {
-    this.ws.send(JSON.stringify({ type: 'hello', protocol, target: this.o.target, build: '0.0.0-test', capabilities: { battery: true, camera: true, ...(this.imageRanges ? { imageRanges: true } : {}) }, ...(device ? { device } : {}) }));
+    this.ws.send(JSON.stringify({ type: 'hello', protocol, target: this.o.target, build: '0.0.0-test', capabilities: { battery: true, camera: true, ...this.capabilities, ...(this.imageRanges ? { imageRanges: true } : {}) }, ...(device ? { device } : {}) }));
   }
   get open() { return this.ws.readyState === WebSocket.OPEN; }
 
@@ -91,7 +94,7 @@ export class FakeFlight {
     };
   }
   sendGps() { this.tx(this.gps()); }
-  private tx(p: Packet) { this.ws.send(encode(p)); }
+  protected tx(p: Packet) { this.ws.send(encode(p)); }
   /** One beacon: live when in contact (or ENGINEERING), recorded otherwise. */
   beacon() {
     this.met += 1;
@@ -115,7 +118,7 @@ export class FakeFlight {
     if (stage !== 1) this.finals.set(c.commandId, v);
     this.tx(v);
   }
-  private onCommand(c: Command) {
+  protected onCommand(c: Command) {
     this.received.push(c);
     const stored = this.finals.get(c.commandId);
     if (stored) { this.tx({ ...stored, seq: this.seq.next(9), stage: stored.stage, reason: 5 }); return; }

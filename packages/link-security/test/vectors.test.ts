@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { decodeEp } from '../src';
@@ -17,6 +18,17 @@ describe('vectors/security.json', () => {
     expect(all.length).toBeGreaterThan(50);
     expect(all.filter((c) => !/^(published: |own code|355\.[01] )/.test(c.source))).toEqual([]);
     expect(new Set(all.map((c) => c.name)).size).toBe(all.length);
+  });
+
+  it('has training keys that another SHA-256 gives as well', () => {
+    const common = JSON.parse(readFileSync(new URL('../src/link-keys.training.json', import.meta.url), 'utf8')) as { keys: { id: number; hex: string }[] };
+    expect(file.trainingKeys).toHaveLength(6);
+    for (const c of file.trainingKeys) {
+      const id = Number(c.keyId), text = Buffer.concat([Buffer.from(`${String(c.label)}\0${String.fromCharCode(Number(c.scid))}\0${String.fromCharCode(id)}`, 'latin1'), unhex(common.keys.find((k) => k.id === id)!.hex)]);
+      expect(text).toHaveLength(24 + 4 + 32);
+      expect(c.key).toBe(createHash('sha256').update(text).digest('hex'));
+    }
+    expect(new Set(file.trainingKeys.map((c) => c.key)).size).toBe(6);
   });
 
   it('has the CMAC values that NIST SP 800-38B publishes for AES-256', () => {

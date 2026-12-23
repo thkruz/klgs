@@ -58,6 +58,10 @@ export interface CommandHost<C extends CommandHeader> {
   prepare?(cmd: C, rec: CommandRecord): void;
   /** Why the plan of the pass stops this command, or null. Asked before the first sending only. */
   planRefusal?(rec: CommandRecord): string | null;
+  /** Why the space link can not take this command now, or null. */
+  linkRefusal?(rec: CommandRecord): string | null;
+  /** Why no command at all can go. It comes before the contact, because nobody can wait for a contact that needs a repair first. */
+  linkBlocked?(rec: CommandRecord): string | null;
   /** Compares a command that just went out for the first time with the plan. The answer goes in the log. */
   planned?(rec: CommandRecord): AttemptPlan | null;
   /** Puts the bytes on the link. Returning says nothing about whether the spacecraft got them. */
@@ -71,6 +75,8 @@ export interface CommandOptions {
   /** The ground sends this command by itself, so no console authority or confirmation applies. */
   auto?: boolean;
   procedure?: CommandRecord['procedure'];
+  /** Past COP-1. */
+  expedited?: boolean;
   /** Why this command must go out although commands are on hold. */
   holdOverride?: string;
 }
@@ -205,14 +211,14 @@ export class Commanding<C extends CommandHeader> {
     const rec: CommandRecord = {
       commandId: this.host.nextId(), name: req.name, opcode, args, channel: this.set.instructorOps.has(opcode) ? 'instructor' : 'operator',
       target: this.target, issuedAtMs: now, stage: 'sent', reason: null, duplicate: false, sends: 0, payloadText: null, updatedAtMs: now, auto: o.auto ? true : undefined,
-      sentBy: role, sentAt: position, stages: [{ stage: 'sent', t: now }], ...(o.procedure ? { procedure: o.procedure } : {}),
+      sentBy: role, sentAt: position, stages: [{ stage: 'sent', t: now }], ...(o.procedure ? { procedure: o.procedure } : {}), ...(o.expedited ? { expedited: true } : {}),
     };
     const hold = this.passHold(opcode, args, role, position, o.holdOverride);
     const refuse = first([
       ['authority', o.auto ? null : req.authority(role, position)],
       ['arguments', req.badArguments ? 'bad arguments' : null],
       ['confirmation', req.unconfirmed && !o.auto ? 'hazardous command needs the typed confirmation' : null],
-      ['hold', hold.refused], this.targetRule(opcode, role),
+      ['hold', hold.refused], ['target', this.host.linkBlocked?.(rec)], this.targetRule(opcode, role), ['target', this.host.linkRefusal?.(rec)],
       ['plan', o.auto || this.set.instructorOps.has(opcode) || this.set.neverHeld(opcode, args) ? null : this.host.planRefusal?.(rec)]]);
     this.append(rec);
     const attempt = { role, position, resend: false, holdOverride: hold.override };
@@ -235,7 +241,7 @@ export class Commanding<C extends CommandHeader> {
     if (!rec || !cmd) return null;
     const hold = this.passHold(rec.opcode, rec.args, role, position, holdOverride);
     const attempt = { role, position, resend: true, holdOverride: hold.override };
-    const refuse = first([['authority', this.set.resendAuthority(rec, role, position)], ['hold', hold.refused], this.targetRule(rec.opcode, role)]);
+    const refuse = first([['authority', this.set.resendAuthority(rec, role, position)], ['hold', hold.refused], ['target', this.host.linkBlocked?.(rec)], this.targetRule(rec.opcode, role), ['target', this.host.linkRefusal?.(rec)]]);
     if (refuse) { this.attempted(rec, attempt, refuse); return { record: rec, refused: refuse.reason }; }
     this.transmit({ ...cmd, seq: this.nextSeq() }, rec, attempt);
     return { record: rec, refused: null };
@@ -257,6 +263,14 @@ export class Commanding<C extends CommandHeader> {
     if (v.duplicate) rec.duplicate = true;
     if (v.payloadText !== null) rec.payloadText = v.payloadText;
     return rec;
+  }
+
+  /** What the space link knows about the transport of a command. The stage stays: only the spacecraft can say what it did. */
+  transported(commandId: number, state: NonNullable<CommandRecord['link']>['state'], text: string | null) {
+    const rec = this.find(commandId);
+    if (!rec) return;
+    rec.link = { state, text, atMs: this.host.now() };
+    rec.updatedAtMs = rec.link.atMs;
   }
 
   /** Add to the log. A command whose record left the log cannot be sent again, so its copy goes too. */

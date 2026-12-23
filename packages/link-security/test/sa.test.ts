@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WINDOW, KeyFile, KeyStore, MAX_COUNTER, SaTable, SecurityError, applySecurity, exportSecretKeyFile, highestTcNumbers, leavesWithoutSa, processSecurity, resynchronize, trainingKeyFile, type SaSnapshot } from '../src';
+import { DEFAULT_WINDOW, KeyFile, KeyStore, MAX_COUNTER, SaTable, SecurityError, applySecurity, exportSecretKeyFile, highestTcNumbers, leavesWithoutSa, processSecurity, provision, resynchronize, trainingKeyFile, type SaSnapshot } from '../src';
 import { PLAN, mission, seeded, single, tc, tcHeader, tm, tmHeader } from './helpers';
 
 const code = (fn: () => unknown): string => {
@@ -105,7 +105,7 @@ describe('numbers', () => {
     // A smaller reserve does not take numbers back.
     expect(next(craft, 0)).toMatchObject({ 17: '4100' });
     expect(() => craft.snapshot()).toThrow(/needs a reserve/);
-    expect(ground.snapshot().sas).toHaveLength(9);
+    expect(ground.snapshot().sas).toHaveLength(PLAN.length);
   });
   it('goes on after a restart without repeating an IV, and the ground still accepts it', () => {
     const ground = mission('ground');
@@ -278,37 +278,55 @@ describe('leavesWithoutSa', () => {
 });
 
 describe('resynchronize', () => {
-  it('moves TC numbers past the highest known one and gives TM new keys', () => {
-    const ground = mission('ground');
-    const craft = mission('craft');
-    const up = { link: 'tc', primaryHeader: tcHeader(0), segmentHeader: 0xc0 } as const;
+  const bytes = (t: SaTable, id: number) => t.keys.use(id, ['active'], (b) => b.slice());
+  const up = { link: 'tc', primaryHeader: tcHeader(0), segmentHeader: 0xc0 } as const, down = { link: 'tm', primaryHeader: tmHeader(0) } as const;
+
+  it('gives every SA a new key and starts all numbers again', () => {
+    const ground = mission('ground'), craft = mission('craft');
     const old = Array.from({ length: 20 }, () => applySecurity(ground, { ...up, data }));
-    processSecurity(craft, { ...up, ...old[4] });
-    // SA 1 is gone from the ground's table, but its numbers are still known.
-    ground.stop(1); ground.expire(1); ground.delete(1);
-    const highestTc = highestTcNumbers(ground.snapshot(), craft.snapshot({ reserve: 8 }));
-    expect(highestTc.get(1)).toBe(20n);
-    const next = resynchronize({ file: trainingKeyFile(), plan: PLAN, highestTc, margin: 10, oldKeys: [ground.keys, craft.keys], random: seeded(8) });
-    expect(next.ground.counter(1)).toBe(30n);
-    for (const f of old) expect(processSecurity(next.craft, { ...up, ...f }).status).toBe('bad-sequence');
+    expect(highestTcNumbers(ground.snapshot(), craft.snapshot({ reserve: 8 })).get(1)).toBe(20n);
+    const next = resynchronize({ file: trainingKeyFile(), plan: PLAN, oldKeys: [ground.keys, craft.keys], random: seeded(8) });
+    for (const table of [next.ground, next.craft]) expect(PLAN.map((p) => table.counter(p.spi))).toEqual(PLAN.map(() => 0n));
+    for (const f of old) expect(processSecurity(next.craft, { ...up, ...f }).status).toBe('bad-mac');
     expect(processSecurity(next.craft, { ...up, ...applySecurity(next.ground, { ...up, data }) }).status).toBe('ok');
-    const bytes = (t: SaTable, id: number) => t.keys.use(id, ['active'], (b) => b.slice());
-    for (const id of [131, 132, 133]) {
+    for (const id of [128, 129, 130, 131, 132, 133]) {
       expect(bytes(next.craft, id)).toEqual(bytes(next.ground, id));
       expect(bytes(next.craft, id)).not.toEqual(bytes(craft, id));
     }
-    expect(bytes(next.craft, 128)).toEqual(bytes(craft, 128));
-    expect(next.ground.keys.list().filter((k) => k.publicTraining).map((k) => k.id)).toEqual([1, 128, 129, 130]);
-    const down = { link: 'tm', primaryHeader: tmHeader(0) } as const;
+    expect(next.ground.keys.list().filter((k) => k.publicTraining).map((k) => k.id)).toEqual([1]);
     expect(processSecurity(next.ground, { ...down, ...applySecurity(craft, { ...down, data }) }).status).toBe('bad-mac');
     expect(processSecurity(next.ground, { ...down, ...applySecurity(next.craft, { ...down, data }) }).status).toBe('ok');
   });
-  it('refuses a random source that brings an old TM key back', () => {
-    const args = { file: trainingKeyFile(), plan: PLAN, highestTc: new Map<number, bigint>() };
+  it('repairs an SA whose numbers are used up', () => {
+    const ground = mission('ground');
+    ground.setCounter(4, MAX_COUNTER.tc);
+    expect(code(() => ground.takeNext(4))).toBe('SEQUENCE_EXHAUSTED');
+    expect(resynchronize({ file: trainingKeyFile(), plan: PLAN, oldKeys: [ground.keys], random: seeded(8) }).ground.takeNext(4)).toBe(1n);
+  });
+  it('keeps the retired keys and retires all session keys of the old stores', () => {
+    const file = trainingKeyFile(), random = seeded(8), first = provision('ground', file, PLAN);
+    const digestOf = (id: number) => first.keys.fingerprint(id);
+    const old = [128, 131].map(digestOf);
+    for (const id of [128, 131]) first.keys.put(id, random(32), { state: 'active' });
+    const replaced = [128, 129, 131].map(digestOf), master = digestOf(1);
+    const next = resynchronize({ file, plan: PLAN, oldKeys: [first.keys], random });
+    for (const table of [next.ground, next.craft]) {
+      expect(table.keys.retiredDigests()).toEqual(expect.arrayContaining([...old, ...replaced]));
+      expect(table.keys.retiredDigests()).not.toContain(master);
+    }
+    // A second resynchronization still knows them, and a snapshot can be restored with its own keys.
+    const again = resynchronize({ file, plan: PLAN, oldKeys: [next.ground.keys], random });
+    expect(again.ground.keys.retiredDigests()).toEqual(expect.arrayContaining([...old, ...replaced]));
+    const saved = KeyStore.fromFile(KeyFile.parse(exportSecretKeyFile(again.ground.keys)));
+    expect(SaTable.restore(again.ground.snapshot(), saved).keys.retiredDigests().sort()).toEqual(again.ground.keys.retiredDigests().sort());
+  });
+  it('refuses a random source that brings an old key back', () => {
+    const args = { file: trainingKeyFile(), plan: PLAN };
     const first = resynchronize({ ...args, random: seeded(8) });
     const again = resynchronize({ ...args, random: seeded(9), oldKeys: [first.craft.keys] });
-    const repeat = first.craft.keys.use(131, ['active'], (b) => b.slice());
-    expect(code(() => resynchronize({ ...args, random: () => repeat, oldKeys: [again.craft.keys, first.craft.keys] }))).toBe('DUPLICATE_KEY');
-    expect(code(() => resynchronize({ ...args, highestTc: new Map([[1, MAX_COUNTER.tc]]) }))).toBe('SEQUENCE_EXHAUSTED');
+    for (const id of [128, 131]) {
+      const repeat = bytes(first.craft, id);
+      expect(code(() => resynchronize({ ...args, random: () => repeat, oldKeys: [again.craft.keys, first.craft.keys] }))).toBe('DUPLICATE_KEY');
+    }
   });
 });
