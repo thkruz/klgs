@@ -145,6 +145,16 @@ The team records a security matter as an incident: a title, copies of the securi
 - A session holds at most 30 incidents. An incident holds at most 50 notes and 50 events. A title has at most 80 characters, a note or a finding 500. At a limit the server refuses, and nothing is dropped.
 - An incident changes nothing else. Every change is in the session's event log, and a restarted server keeps the incidents.
 
+## Command plan
+
+`@klgs/mission/commandPlan` holds a command plan for each pass. The server does not use it yet.
+
+- The team edits a draft. FLIGHT or the instructor approves it as a numbered revision, and only the last revision is in force. A change to the draft, also a cancelled command, has no effect before the next approval. To stop a plan at once, withdraw it.
+- Whoever creates, changes, cancels or deletes a planned command needs the authority to send that command.
+- Each change is kept with its time, role and position, and the command before and after it. A plan takes at most 50 commands and 500 changes. At a limit a change is refused, and nothing is dropped. A plan that is full can still be withdrawn.
+- An approval names the draft that the approver saw. When somebody changed it since, the approval is refused. A revision also says when its approver made changes to it.
+- Each planned command has a time window inside the pass and may go out once. `checkAgainstPlan` compares a command with a revision and gives the planned command or a reason, such as `not in the plan`, `other arguments` or `too late`. It stops nothing: the caller decides, and must always let a command through that makes the spacecraft safe.
+
 ## KLSAT protocol
 
 The `klsat` repository owns the wire protocol. `missions/klsat/protocol` is a copy, and `SOURCE` in that folder names the commit it came from. Change the protocol in `klsat`, then run `npm run protocol:sync`.

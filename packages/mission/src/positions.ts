@@ -45,6 +45,9 @@ export const mayOperateStation = (role: Role, position: PositionId | 'WALL') => 
 /** Who may send a single command through a hold. */
 export const mayOverrideHold = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'FLIGHT');
 
+/** Who may approve the command plan of a pass, and take it out of force. */
+export const mayApprovePlans = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'FLIGHT');
+
 /** The authority key of a command message, or null for a message that is not a command. */
 export function authKey(m: ClientMessage): AuthKey | null {
   if (m.type !== 'command') return null;
