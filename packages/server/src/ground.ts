@@ -1,6 +1,6 @@
 import { klsatRoot } from './paths';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
 import {
@@ -91,6 +91,14 @@ const INSTRUCTOR_NAMES: ReadonlySet<string> = new Set([...INSTRUCTOR_OPS].map((o
 /** What a plan has of a command. `chunks` says how much of a picture was still missing, and nobody planned that. */
 const plannedPart = ({ name, args: { chunks: _, ...args } }: CommandRecord) => ({ name, args });
 const hex32 = (v: number) => v.toString(16).padStart(8, '0');
+/** A file that is complete under its name once this returns. */
+function writeDurably(path: string, data: Uint8Array) {
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, data);
+  const fd = openSync(tmp, 'r+');
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+  renameSync(tmp, path);
+}
 const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
 /** The messages that act on the modeled ground station. */
 type StationMessage = Extract<ClientMessage, { type: 'station_switch' | 'station_dish' | 'station_fault' | 'station_rain' }>;
@@ -868,6 +876,7 @@ export class Ground implements ReplayHost {
       if (framed && s.space!.security.connected() && id === 'sim') this.resetLink(id, undefined, true);
       socket?.send(JSON.stringify({ type: 'paired', missionId: this.missionId, playbackAck: true, ...(framed ? { link: 1 } : {}), ...(this.filesOn(s) ? { files: 1 } : {}) }));
       if (this.filesOn(s)) this.files.of(id as FileTarget).craft(m.capabilities.files.entity);
+      else if (id === 'sim' || id === 'phone') this.files.of(id).noFiles();
       if (framed && socket) s.space!.link.connected((bytes) => socket.send(bytes));
       if (this.selected === null && id !== 'replay') this.selected = id;
       if (this.autoSend) this.sendSchedule(id);
@@ -951,7 +960,7 @@ export class Ground implements ReplayHost {
   queueTick() { this.queues.sim.tick(); this.queues.phone.tick(); }
   /** The simulated network between mission control and the uplink. Null when commands go straight to the uplink. */
   readonly network: CommandNetwork | null = null;
-  private commandsUnderway(id: SentTarget, link: FlightLink): boolean { return !!this.network?.busy(id, link) || !!this.t[id].space?.link.busy; }
+  private commandsUnderway(id: SentTarget, link: FlightLink): boolean { return !!this.network?.busy(id, link) || !!this.t[id].space?.link.commanding; }
   /** Called by the server's broadcast timer: commands that came through the network go up. */
   networkTick() {
     this.network?.tick(this.now());
@@ -1008,7 +1017,8 @@ export class Ground implements ReplayHost {
   }
   /** Contact as the station sees it. */
   private fileContact(s: TargetState): boolean {
-    if (!s.link || !this.filesOn(s) || (s.radio && s.radio.view().state !== 'locked')) return false;
+    // 'cable' is the radio that is not modeled: the ENGINEERING link, or a schedule whose contacts are not real passes.
+    if (!s.link || !this.filesOn(s) || (s.radio && !['locked', 'cable'].includes(s.radio.view().state))) return false;
     const contact = s.tm.contact();
     return contact.yes && contact.fresh;
   }
@@ -1031,7 +1041,7 @@ export class Ground implements ReplayHost {
     const space = this.t[id].space!;
     const data = encodeFilePdu(pdu, this.fileSeq++, 1);
     // No deadline: a PDU that ran out of time would end the service under the commands. The CFDP timers repeat what gets lost.
-    const refused = space.link.sendSequenced({ data, mapId: MAP.commands, commandId: null, deadlineMs: Number.POSITIVE_INFINITY, outcome: () => undefined, always: false });
+    const refused = space.link.sendSequenced({ data, mapId: MAP.commands, commandId: null, deadlineMs: Number.POSITIVE_INFINITY, outcome: () => undefined, always: false, file: true });
     if (refused) return;
     this.ifaces.tx(id, data.length, true);
     this.logPacket('tx', id, data, 'FILE PDU');
@@ -1045,8 +1055,8 @@ export class Ground implements ReplayHost {
   /** A picture that came as a file takes the same way as one of chunks. */
   private storeFilePicture(s: TargetState, p: ArrivedPicture): { computed: number; problem: string | null } {
     // The mission time the craft sent counts only where this ground would tell one itself.
-    const missionMsOfCapture = p.capturedMissionMs > 0 && captureMissionMs(s, p.capturedUtcMs) !== null ? p.capturedMissionMs : undefined;
-    const r = this.keepPicture(s, p.imageId, p.data, p.data.length, p.crc32, p.capturedUtcMs, missionMsOfCapture);
+    const missionMsOfCapture = p.capturedMissionMs !== null && p.capturedMissionMs > 0 && p.capturedUtcMs !== null && captureMissionMs(s, p.capturedUtcMs) !== null ? p.capturedMissionMs : undefined;
+    const r = this.keepPicture(s, p.imageId, p.data, p.data.length, p.crc32, p.capturedUtcMs ?? undefined, missionMsOfCapture);
     this.event(r.problem ? 'image_bad' : 'image_ok', s.id, { imageId: p.imageId, detail: r.problem ?? 'length and CRC-32 verified', crc32: hex32(p.crc32) });
     return r;
   }
@@ -1199,7 +1209,8 @@ export class Ground implements ReplayHost {
     if (s.id !== 'replay') {
       const dir = join(this.missionDir, 'images', s.id);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, `${imageId}.jpg`), data);
+      // On the disk before anything says so: a craft that hears of it may delete its copy.
+      writeDurably(join(dir, `${imageId}.jpg`), data);
     }
     const cache = this.imageCaches[s.id];
     cache.put(imageId, data, computed, listed?.capturedUtcMs ?? cache.capturedFor(imageId, computed) ?? capturedUtcMs ?? null, this.now(), capturedMissionMs);
@@ -1218,6 +1229,7 @@ export class Ground implements ReplayHost {
       if (a && a.status === 'receiving') { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
       if (!a) s.assemblies.set(v.payload.imageId, { chunkCount: v.payload.chunkCount, totalLength: 0, crc: 0, chunks: new Map(), status: 'incomplete', computed: null, detail: 'no chunks received', lastChunkAt: 0 });
     }
+    if (rec.auto && rec.opcode === OPCODE.GET_IMAGE && rec.stage === 'rejected' && rec.reason !== 'DUPLICATE' && (s.id === 'sim' || s.id === 'phone')) this.files.of(s.id).rejected(rec.args.imageId);
     if (v.payload.type === 'getImageFile' && !rec.duplicate && (s.id === 'sim' || s.id === 'phone') && this.filesOn(s)) {
       const sentBy = rec.auto || !rec.sentBy || !rec.sentAt ? null : { role: rec.sentBy, position: rec.sentAt };
       this.files.of(s.id).answered(s.hello.capabilities.files.entity, v.payload.imageId, v.payload.transaction, sentBy, rec.issuedAtMs);
@@ -1454,9 +1466,10 @@ export class Ground implements ReplayHost {
     } else if (this.pending) {
       this.schedule = this.pending.schedule; this.scheduleMeta = this.pending.meta; this.scheduleSource = 'generated by instructor'; this.pending = null;
     }
-    const sched = this.schedule;
-    sched.missionId = this.missionId;
-    if (!moved) sched.linkMode = this.linkModeConfigured;
+    this.schedule.missionId = this.missionId;
+    if (!moved) this.schedule.linkMode = this.linkModeConfigured;
+    // A copy: what was sent to a craft stays what it got.
+    const sched = structuredClone(this.schedule);
     s.scheduleSent = { sentAtMs: this.now(), ackAtMs: null, missionId: this.missionId, schedule: sched, contactsBefore: s.contacts.records().find((c) => !c.open)?.id };
     s.clockAnchor = { realMs: this.now(), missionS: 0 }; s.positions = [];
     if (target === 'sim' || target === 'phone') for (const plan of this.plans[target].scheduleSent(!!moved)) this.append('plans.jsonl', JSON.stringify({ target, ...plan }));

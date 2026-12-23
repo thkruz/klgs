@@ -70,6 +70,8 @@ export interface UplinkUnit {
   deadlineMs: number;
   /** The command number, or null for a security procedure. */
   commandId: number | null;
+  /** A PDU of a file: nothing waits for it, a contact release included. */
+  file?: boolean;
   /** SAFE: it goes out also when its number can not be stored. */
   always?: boolean;
   outcome(outcome: LinkOutcome, reason: string | null): void;
@@ -263,6 +265,8 @@ export class SpaceLink {
   get pending(): number { return [...this.jobs].filter((j) => j.unit.commandId !== null).length; }
   /** Whether anything still waits for its confirmation. */
   get busy(): boolean { return this.jobs.size > 0; }
+  /** Something other than a PDU of a file is waiting for its confirmation. */
+  get commanding(): boolean { return [...this.jobs].some((j) => !j.unit.file); }
 
   /** No frame of a command goes out after its deadline, so this runs before everything that could repeat one. */
   private expire() {

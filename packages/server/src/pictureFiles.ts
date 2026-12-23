@@ -15,6 +15,12 @@ const ENDED_SHOWN = 10;
 /** Automatic requests for one picture after the craft lost its transaction. */
 export const MAX_RETRIES = 2;
 const INACTIVITY_MS = 600_000;
+/** How long a picture that can not be written is tried again, and how often. */
+const STORE_LIMIT_MS = 60_000;
+const STORE_RETRY_MS = 5000;
+/** Contact time for the answer to an automatic request, and the pause before asking again. */
+const ANSWER_MS = 60_000;
+const ASK_AGAIN_MS = 30_000;
 /** A NAK PDU fits one TC frame with its headers and security. */
 const SETTINGS = { ackTimeoutMs: 5000, nakTimeoutMs: 10_000, inactivityMs: INACTIVITY_MS, maxPduSize: 900 };
 
@@ -22,7 +28,7 @@ export type FileTarget = 'sim' | 'phone';
 const TARGETS: FileTarget[] = ['sim', 'phone'];
 export type SentBy = FileTransfer['sentBy'];
 
-export interface ArrivedPicture { imageId: number; data: Uint8Array; crc32: number; capturedUtcMs: number; capturedMissionMs: number }
+export interface ArrivedPicture { imageId: number; data: Uint8Array; crc32: number; capturedUtcMs: number | null; capturedMissionMs: number | null }
 export interface PictureFilesHost {
   /** Folder of the session. */
   dir: string;
@@ -53,18 +59,23 @@ interface Kept extends FileTransfer {
   /** Asked before the first PDU was here. */
   cancelAsked: boolean;
   suspendAsked: boolean;
+  /** All the data are here, the picture is not written yet: Finished waits. */
+  unstored?: boolean;
 }
-interface Want { imageId: number; sentBy: SentBy; retries: number }
+/** A picture to ask for: not before the receiver `after` has closed, nor before `delayMs` of contact. */
+interface Want { imageId: number; sentBy: SentBy; retries: number; after?: { source: number; transaction: number }; delayMs?: number }
 interface Saved { version: 1; boot: number | null; transfers: Kept[]; receivers: ReceiverSnapshot[]; wanted: Want[] }
 
 const conditionName = (c: number) => Object.entries(Condition).find(([, v]) => v === c)?.[0] ?? `condition ${c}`;
 const hex32 = (v: number) => v.toString(16).padStart(8, '0');
 
 /** The Metadata message to user: ASCII KLIM, u64 real time and u64 mission time of the capture, u32 CRC-32. */
-export function readKlim(value: Uint8Array): { utcMs: number; missionMs: number; crc32: number } | null {
+export function readKlim(value: Uint8Array): { utcMs: number | null; missionMs: number | null; crc32: number } | null {
   if (value.length !== 24 || String.fromCharCode(...value.subarray(0, 4)) !== 'KLIM') return null;
   const v = new DataView(value.buffer, value.byteOffset, value.byteLength);
-  return { utcMs: Number(v.getBigUint64(4)), missionMs: Number(v.getBigUint64(12)), crc32: v.getUint32(20) };
+  // A time that no Date can hold is no time.
+  const time = (offset: number) => { const t = Number(v.getBigUint64(offset)); return t <= 8.64e15 ? t : null; };
+  return { utcMs: time(4), missionMs: time(12), crc32: v.getUint32(20) };
 }
 const imageOfName = (name: string): number | null => {
   const m = /^images\/([1-9][0-9]{0,4})\.jpg$/.exec(name);
@@ -76,7 +87,11 @@ class TargetFiles {
   private kept: Kept[] = [];
   private wanted: Want[] = [];
   /** Requests that went out and have no answer yet. */
-  private asked = new Map<number, Want>();
+  private asked = new Map<number, Want & { waitedMs: number }>();
+  /** The `.part` files that are open. */
+  private readonly files = new Map<number, number>();
+  /** When the writing of a picture failed first, and when to try it again. */
+  private readonly storing = new Map<number, { since: number; next: number }>();
   /** Transactions of an earlier run of the server that are over: their late PDUs start nothing. */
   private old = new Set<string>();
   private boot: number | null = null;
@@ -96,6 +111,7 @@ class TargetFiles {
   }
 
   private newEntity() {
+    this.closeParts();
     this.entity = new Entity({ id: GROUND_ENTITY, maxTransactions: MAX_OPEN, maxFileSize: MAX_PICTURE, maxRanges: 512, settings: SETTINGS, openStore: (id) => this.openStore(id) });
     if (this.frozen) this.entity.freeze(this.host.clock());
   }
@@ -106,15 +122,26 @@ class TargetFiles {
   private openStore(id: TransactionId) {
     const transaction = Number(id.sequenceNumber), path = this.part(transaction);
     mkdirSync(this.folder, { recursive: true });
+    this.closePart(transaction);
     if (!this.restoring || !existsSync(path)) writeFileSync(path, new Uint8Array(0));
     return {
       write: (offset: number, data: Uint8Array) => {
-        const fd = openSync(path, 'r+');
-        try { for (let done = 0; done < data.length;) done += writeSync(fd, data, done, data.length - done, offset + done); } finally { closeSync(fd); }
+        let fd = this.files.get(transaction);
+        if (fd === undefined) this.files.set(transaction, fd = openSync(path, 'r+'));
+        try { for (let done = 0; done < data.length;) done += writeSync(fd, data, done, data.length - done, offset + done); }
+        catch (e) { this.closePart(transaction); throw e; }
         this.unsynced.add(transaction);
       },
     };
   }
+
+  private closePart(transaction: number) {
+    const fd = this.files.get(transaction);
+    if (fd === undefined) return;
+    this.files.delete(transaction);
+    closeSync(fd);
+  }
+  private closeParts() { for (const transaction of [...this.files.keys()]) this.closePart(transaction); }
 
   private load() {
     if (!existsSync(this.stateFile())) return;
@@ -126,14 +153,18 @@ class TargetFiles {
     this.kept = saved.transfers; this.wanted = saved.wanted; this.boot = saved.boot;
     this.restoring = true;
     for (const snapshot of saved.receivers) {
-      try { this.entity.restore(snapshot, this.host.clock()); }
+      try {
+        const r = this.entity.restore(snapshot, this.host.clock());
+        if (this.find(Number(snapshot.sequenceNumber))?.unstored) r.hold();
+      }
       catch (e) {
         const k = this.find(Number(snapshot.sequenceNumber));
         if (k) this.end(k, 'failed', null, `its state could not be read: ${(e as Error).message}`);
       }
     }
     this.restoring = false;
-    for (const k of this.kept) if (!this.receiver(k)) this.old.add(transactionKey(idOf(k)));
+    // A cancel that no PDU has met yet still waits for the first one.
+    for (const k of this.kept) if (k.endedAtMs !== null && !this.receiver(k) && !(k.cancelAsked && k.lastPduAtMs === null)) this.old.add(transactionKey(idOf(k)));
   }
 
   /** The order matters: the octets are on the disk before the state that names them. */
@@ -143,14 +174,20 @@ class TargetFiles {
     if (!this.kept.length && !this.wanted.length && !this.asked.size && !existsSync(this.stateFile())) return true;
     try {
       mkdirSync(this.folder, { recursive: true });
-      for (const transaction of this.unsynced) sync(this.part(transaction));
+      for (const transaction of this.unsynced) {
+        const fd = this.files.get(transaction);
+        if (fd === undefined) sync(this.part(transaction)); else fsyncSync(fd);
+      }
       this.unsynced.clear();
       const receivers = this.kept.flatMap((k) => this.receiver(k)?.snapshot() ?? []);
-      const saved: Saved = { version: 1, boot: this.boot, transfers: this.kept, receivers, wanted: [...this.wanted, ...this.asked.values()] };
+      // A request without an answer counts as one more attempt after a restart of the server.
+      const again = [...this.asked.values()].filter((w) => w.retries < MAX_RETRIES).map(({ imageId, sentBy, retries }) => ({ imageId, sentBy, retries: retries + 1 }));
+      const saved: Saved = { version: 1, boot: this.boot, transfers: this.kept, receivers, wanted: [...this.wanted, ...again] };
       const tmp = `${this.stateFile()}.tmp`;
       writeFileSync(tmp, JSON.stringify(saved));
       sync(tmp);
       renameSync(tmp, this.stateFile());
+      for (const transaction of [...this.files.keys()]) { const k = this.find(transaction); if (!k || !this.receiver(k)) this.closePart(transaction); }
       for (const k of this.kept) if (k.endedAtMs !== null && !this.receiver(k)) rmSync(this.part(k.transaction), { force: true });
       this.dirty = false;
       if (this.saveFailed) { this.saveFailed = false; this.host.event('file_save_restored', this.target, {}); }
@@ -161,7 +198,7 @@ class TargetFiles {
     }
   }
 
-  close() { this.save(); }
+  close() { this.save(); this.closeParts(); }
 
   private find(transaction: number) { return this.kept.find((k) => k.transaction === transaction); }
   private receiver(k: Kept): Receiver | undefined { return this.entity.receiver(idOf(k)); }
@@ -188,12 +225,14 @@ class TargetFiles {
     if (want) { k.sentBy = want.sentBy; k.retries = want.retries; this.asked.delete(imageId); }
   }
 
-  private end(k: Kept, state: FileTransfer['state'], condition: string | null, detail: string) {
+  /** [logged]: the store has told of the bad picture already. */
+  private end(k: Kept, state: FileTransfer['state'], condition: string | null, detail: string, logged = false) {
     if (k.endedAtMs !== null) return;
-    k.state = state; k.condition = condition; k.detail = detail; k.endedAtMs = this.host.now(); k.suspended = false;
+    k.state = state; k.condition = condition; k.detail = detail; k.endedAtMs = this.host.now(); k.suspended = false; k.frozen = false; k.unstored = false;
+    this.storing.delete(k.transaction);
     this.dirty = true;
     this.host.event('file_transfer_ended', this.target, { transaction: k.transaction, imageId: k.imageId, state, condition, detail, received: k.received, size: k.size });
-    if (state !== 'complete' && k.imageId !== null) this.host.event('image_bad', this.target, { imageId: k.imageId, detail });
+    if (state !== 'complete' && k.imageId !== null && !logged) this.host.event('image_bad', this.target, { imageId: k.imageId, detail });
   }
 
   /** The craft no longer has the transaction: ask for the picture again, a few times at most. */
@@ -220,9 +259,11 @@ class TargetFiles {
     if (!known && r) {
       // A new transaction; the answer to GET_IMAGE may have named it already.
       const k = this.find(transaction) ?? this.add(scid, transaction);
-      if (k.endedAtMs !== null) Object.assign(k, this.add(scid, transaction));
-      if (k.suspendAsked) r.suspend(this.host.clock());
-      if (k.cancelAsked) this.entity.receiver(pdu)!.cancel(this.host.clock());
+      // Canceled before this, its first PDU: the entry stays and the craft hears the cancel now.
+      const late = k.cancelAsked && k.lastPduAtMs === null;
+      const now = k.endedAtMs !== null && !late ? this.add(scid, transaction) : k;
+      if (now.suspendAsked && !late) r.suspend(this.host.clock());
+      if (now.cancelAsked) r.cancel(this.host.clock());
     }
     const k = this.find(transaction);
     if (k && (known || r)) {
@@ -236,7 +277,29 @@ class TargetFiles {
 
   private events() {
     for (const e of this.entity.takeEvents()) this.apply(e);
-    for (const k of this.kept) this.measure(k);
+    for (const k of this.kept) { this.measure(k); this.settle(k); }
+  }
+
+  /** Writes a picture whose data are all here, and only then lets Finished go. Waits while the transfer is suspended. */
+  private settle(k: Kept) {
+    if (!k.unstored || k.endedAtMs !== null) return;
+    const r = this.receiver(k), now = this.host.clock(), failed = this.storing.get(k.transaction);
+    if (r?.report().suspended || (failed && now < failed.next)) return;
+    try {
+      const data = new Uint8Array(readFileSync(this.part(k.transaction)));
+      const { computed, problem } = this.host.store(this.target, { imageId: k.imageId!, data, crc32: k.crc32!, capturedUtcMs: k.capturedUtcMs, capturedMissionMs: k.capturedMissionMs });
+      k.computed = computed; k.received = data.length; k.size = data.length; k.gaps = [];
+      r?.release();
+      this.end(k, problem ? 'bad' : 'complete', null, problem ?? 'length and CRC-32 verified', true);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? (e as Error).message, since = failed?.since ?? now;
+      if (!failed) this.host.event('file_store_failed', this.target, { transaction: k.transaction, imageId: k.imageId, code });
+      this.storing.set(k.transaction, { since, next: now + STORE_RETRY_MS });
+      this.dirty = true;
+      if (now - since < STORE_LIMIT_MS) return;
+      r?.reject(now, Condition.filestoreRejection);
+      this.end(k, 'failed', conditionName(Condition.filestoreRejection), `the picture could not be written: ${code}`);
+    }
   }
 
   private measure(k: Kept) {
@@ -251,7 +314,7 @@ class TargetFiles {
 
   private apply({ id, event }: EntityEvent) {
     const k = this.find(Number(id.sequenceNumber));
-    if (!k || k.endedAtMs !== null) return;
+    if (!k || k.endedAtMs !== null || k.unstored) return;
     if (event.type === 'metadata') {
       const imageId = imageOfName(event.destinationName);
       if (imageId === null) { this.end(k, 'failed', null, 'the file is not a picture'); this.entity.receiver(id)?.cancel(this.host.clock()); return; }
@@ -265,27 +328,41 @@ class TargetFiles {
       this.lost(k, conditionName(event.condition), 'nothing came from the spacecraft for 10 minutes of contact');
     } else if (event.type === 'finished' || event.type === 'abandoned') {
       this.measure(k);
-      if (event.type === 'finished' && event.condition === Condition.noError && event.delivery === 'complete') this.complete(k);
+      if (event.type === 'finished' && event.condition === Condition.noError && event.delivery === 'complete') {
+        if (k.imageId === null || k.crc32 === null) this.end(k, 'bad', null, 'no CRC-32 came with the picture');
+        else { k.unstored = true; this.entity.receiver(id)?.hold(); this.dirty = true; }
+      }
       else this.end(k, event.condition === Condition.cancelReceived ? 'canceled' : 'failed', conditionName(event.condition), `file transfer ended: ${conditionName(event.condition)}`);
     }
-  }
-
-  private complete(k: Kept) {
-    if (k.imageId === null || k.crc32 === null) { this.end(k, 'bad', null, 'no CRC-32 came with the picture'); return; }
-    let data: Uint8Array;
-    try { data = new Uint8Array(readFileSync(this.part(k.transaction))); } catch (e) { this.end(k, 'failed', null, `the file could not be read: ${(e as Error).message}`); return; }
-    const { computed, problem } = this.host.store(this.target, { imageId: k.imageId, data, crc32: k.crc32, capturedUtcMs: k.capturedUtcMs!, capturedMissionMs: k.capturedMissionMs! });
-    k.computed = computed; k.received = data.length; k.size = data.length; k.gaps = [];
-    this.end(k, problem ? 'bad' : 'complete', null, problem ?? 'length and CRC-32 verified');
   }
 
   /** The answer to GET_IMAGE named the transaction. [askedAtMs] is when the command was given. */
   answered(scid: number, imageId: number, transaction: number, sentBy: SentBy, askedAtMs: number) {
     let k = this.find(transaction);
+    const id = idOf({ source: scid, transaction });
     // A craft that lost its storage counts from 1 again.
-    if (k && k.endedAtMs !== null && askedAtMs > k.endedAtMs) { this.entity.forget(idOf(k)); this.kept = this.kept.filter((x) => x !== k); k = undefined; }
+    const reused = !!k && k.imageId !== null && k.imageId !== imageId;
+    if (k && k.endedAtMs === null && reused) {
+      this.end(k, 'failed', 'numberReused', 'the spacecraft gave the number of this transfer to another picture');
+      this.entity.drop(id);
+      k = undefined;
+    } else if (k && k.endedAtMs !== null && askedAtMs >= k.endedAtMs) {
+      if (this.entity.receiver(id) && !reused) {
+        // This end still runs the old transaction, so the craft may too: the answer names that one.
+        const retried = this.asked.get(imageId);
+        this.asked.delete(imageId);
+        if (k.state !== 'complete' && k.state !== 'bad' && !this.wanted.some((w) => w.imageId === imageId)) {
+          this.wanted.push({ imageId, sentBy: retried?.sentBy ?? sentBy, retries: retried?.retries ?? 0, after: { source: scid, transaction } });
+        }
+        this.dirty = true;
+        return;
+      }
+      this.entity.drop(id);
+      k = undefined;
+    }
     if (!k) {
-      this.old.delete(transactionKey({ sourceId: BigInt(scid), sequenceNumber: BigInt(transaction) }));
+      this.old.delete(transactionKey(id));
+      this.entity.forget(id);
       k = this.add(scid, transaction);
     }
     const retried = this.asked.get(imageId);
@@ -293,6 +370,29 @@ class TargetFiles {
     this.asked.delete(imageId);
     k.sentBy ??= retried?.sentBy ?? sentBy;
     this.dirty = true;
+  }
+
+  /** The craft turned an automatic request away. */
+  rejected(imageId: number) { this.unanswered(imageId); }
+
+  private unanswered(imageId: number) {
+    const want = this.asked.get(imageId);
+    if (!want) return;
+    this.asked.delete(imageId);
+    this.dirty = true;
+    if (want.retries < MAX_RETRIES) this.wanted.push({ imageId, sentBy: want.sentBy, retries: want.retries + 1, delayMs: ASK_AGAIN_MS });
+    else this.host.event('file_request_dropped', this.target, { imageId });
+  }
+
+  /** The craft of a new connection does not send files: nothing that runs can go on. */
+  noFiles() {
+    for (const k of this.kept) {
+      this.end(k, 'failed', 'filesNotOffered', 'the spacecraft no longer sends files');
+      this.entity.drop(idOf(k));
+    }
+    if (this.wanted.length || this.asked.size) this.dirty = true;
+    this.wanted = [];
+    this.asked.clear();
   }
 
   /** A person asks for the picture: the automatic attempts count anew. */
@@ -315,10 +415,11 @@ class TargetFiles {
     this.boot = bootCount;
     this.dirty = true;
     if (before === null) return;
-    for (const k of this.kept.filter((x) => x.endedAtMs === null)) {
+    for (const k of this.kept) {
       this.measure(k);
-      this.lost(k, 'spacecraftRestarted', 'the spacecraft restarted');
-      this.receiver(k)?.cancel(this.host.clock());
+      // A picture whose data are all here is still written.
+      if (!k.unstored && k.endedAtMs === null) this.lost(k, 'spacecraftRestarted', 'the spacecraft restarted');
+      this.entity.drop(idOf(k));
     }
     this.events();
   }
@@ -334,7 +435,10 @@ class TargetFiles {
     const k = this.find(transaction);
     if (!k || (action !== 'report' && k.endedAtMs !== null)) return { refused: 'no file transfer with that number is running' };
     const r = this.receiver(k), now = this.host.clock();
-    if (action === 'suspend') { k.suspendAsked = true; k.suspended = true; r?.suspend(now); }
+    if (action === 'cancel' && k.unstored) {
+      r?.reject(now, Condition.cancelReceived);
+      this.end(k, 'canceled', 'cancelReceived', 'canceled before the picture was written');
+    } else if (action === 'suspend') { k.suspendAsked = true; k.suspended = true; r?.suspend(now); }
     else if (action === 'resume') { k.suspendAsked = false; k.suspended = false; r?.resume(now); }
     else if (action === 'cancel') {
       k.cancelAsked = true;
@@ -361,26 +465,40 @@ class TargetFiles {
     this.entity.tick(now);
     this.events();
     for (const k of this.kept) {
-      if (k.endedAtMs !== null || k.suspended || this.receiver(k)) continue;
+      if (k.endedAtMs !== null || k.suspended || k.unstored || this.receiver(k)) continue;
       if ((k.silentMs += passed) >= INACTIVITY_MS) this.lost(k, 'inactivity', 'nothing came from the spacecraft for 10 minutes of contact');
     }
-    if (contact && this.wanted.length) {
-      const want = this.wanted[0]!, outcome = this.host.request(this.target, want.imageId);
-      if (outcome !== 'wait') {
-        this.wanted.shift(); this.dirty = true;
-        if (outcome === 'sent') this.asked.set(want.imageId, want);
-      }
-    }
+    for (const [imageId, want] of this.asked) if ((want.waitedMs += passed) >= ANSWER_MS) this.unanswered(imageId);
+    for (const want of this.wanted) if (want.delayMs) want.delayMs = Math.max(0, want.delayMs - passed);
+    // What waits to go up goes before a request is made.
+    if (!this.sendNext(now) && contact && !this.entity.hasOutput) this.askAgain();
+  }
+
+  private askAgain() {
+    const i = this.wanted.findIndex((w) => !w.delayMs && !(w.after && this.entity.receiver(idOf(w.after))));
+    const want = this.wanted[i];
+    if (!want) return;
+    // Noted before the command goes: its answer may come while it does.
+    this.asked.set(want.imageId, { imageId: want.imageId, sentBy: want.sentBy, retries: want.retries, waitedMs: 0 });
+    const outcome = this.host.request(this.target, want.imageId);
+    if (outcome !== 'sent') this.asked.delete(want.imageId);
+    if (outcome === 'wait') return;
+    this.wanted.splice(this.wanted.indexOf(want), 1); this.dirty = true;
+    this.save();
+  }
+
+  private sendNext(now: number): boolean {
     // Nothing is acknowledged that the disk does not know.
-    if (!this.save() || this.frozen || !this.host.canSend(this.target)) return;
+    if (!this.save() || this.frozen || !this.host.canSend(this.target)) return false;
     const bytes = this.entity.nextPdu(now);
-    if (!bytes) return;
+    if (!bytes) return false;
     const pdu = decodePdu(bytes);
     const k = this.find(Number(pdu.sequenceNumber));
     if (k && pdu.type === 'nak') { k.nakCount++; this.dirty = true; }
     this.host.send(this.target, bytes);
     // An acknowledgment of Finished, or the last answer, can end a transaction.
     this.events();
+    return true;
   }
 
   transfers(): FileTransfer[] {

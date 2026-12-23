@@ -9,6 +9,9 @@ import type { Report, Settings } from './transaction';
 
 /** Most separate pieces waiting to be sent again. What a NAK asks for beyond this is dropped: the NAK timer asks again. */
 export const MAX_RESEND_RANGES = 1024;
+/** Once the whole file has gone out, at most this many file sizes plus this many octets are sent again. */
+const REPEAT_FILES = 8;
+const REPEAT_FLOOR = 256 * 1024;
 
 /**
  * The file to send. `read` must return exactly `length` octets. A `read` that throws, or returns another
@@ -48,6 +51,9 @@ export class Sender extends Transaction {
   /** Octets sent in the first pass, and their checksum. */
   private sent = 0;
   private sum = 0;
+  /** Octets sent again, and whether the last file data was such a repeat. */
+  private repeated = 0;
+  private repeatedLast = false;
   private readonly resend = new RangeSet();
   /** Ranges looked at while taking NAKs: the measure of that work. */
   nakWork = 0;
@@ -209,8 +215,16 @@ export class Sender extends Transaction {
     }
     // A repeat of the EOF goes before repeated file data.
     if (this.eofSent && this.eofDue) return this.issueEof();
-    const again = this.resend.shift(this.settings.segmentSize);
+    // While some of the file is still unsent, repeats and new segments take turns.
+    const again = this.repeatedLast && this.sent < this.file.size ? undefined : this.resend.shift(this.settings.segmentSize);
     if (again) {
+      this.repeatedLast = true;
+      // A receiver that keeps asking would otherwise keep the transaction for ever.
+      if (this.sent >= this.file.size && this.repeated + again.end - again.start > REPEAT_FILES * this.file.size + REPEAT_FLOOR) {
+        this.fault(Condition.nakLimit, nowMs);
+        return this.unreadable();
+      }
+      this.repeated += again.end - again.start;
       const data = this.read(again.start, again.end - again.start, nowMs);
       return data ? { type: 'fileData', offset: again.start, data } : this.unreadable();
     }
@@ -220,6 +234,7 @@ export class Sender extends Transaction {
       if (!data) return this.unreadable();
       this.sum = modularAdd(this.sum, offset, data);
       this.sent += data.length;
+      this.repeatedLast = false;
       return { type: 'fileData', offset, data };
     }
     return this.eofDue ? this.issueEof() : undefined;

@@ -51,6 +51,8 @@ A receiver remembers ended transactions; `Entity.forget` drops one, for a peer t
 | Status of a cancelled reception | 4.11.1.2.2 b | yes | `cancelledFileStatus`; the library only reports it, discarding the data is the caller's job; transaction: reports the chosen file status |
 | One file at a time | - | yes | `Entity` finishes the data of one file before it starts the next; entity: sends one file after another |
 | Resend list limit | 4.6.4.2.2 | yes | requests are rounded out to segment boundaries; at most 1024 pieces wait, the rest are asked for again by the NAK timer; transaction: bounds the work of hostile NAK PDUs |
+| Limit on repeated data (addition) | 4.6.4.2 | yes | while data are unsent, repeats and new segments take turns; once the whole file has gone out, above 8 file sizes plus 262,144 repeated octets the sender declares NAK Limit Reached; transaction: takes turns between repeats and new segments |
+| Finished kept back or file rejected by the user | 4.6.1.2 | yes | `Receiver.hold`, `release` and `reject`, for a caller that still has to store the file; not in a snapshot. The KLGS server: pictureFiles: writes the picture again after a failed write |
 | Unreadable file source | 4.8 | yes | filestore rejection; transaction: rejects a source that cannot be read. With the `ignore` handler the read is tried again at the next turn |
 
 ## Timer values

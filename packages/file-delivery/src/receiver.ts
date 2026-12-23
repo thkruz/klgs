@@ -88,6 +88,8 @@ export class Receiver extends Transaction {
   private acks: PduBody[] = [];
   private naks: PduBody[] = [];
   private keepAliveDue = false;
+  /** The caller keeps Finished back (not in a snapshot: hold again after a restore). */
+  private withheld = false;
   /** Where the last NAK sequence ended. */
   private scope = 0;
   /** A NAK sequence has been made, so missing Metadata has been asked for. */
@@ -118,7 +120,20 @@ export class Receiver extends Transaction {
   get ranges(): Range[] { return this.held.list.map((r) => ({ ...r })); }
 
   get hasOutput(): boolean {
-    return this.acks.length > 0 || this.finishedDue || (!this.finishedAll && (this.naks.length > 0 || this.keepAliveDue));
+    return this.acks.length > 0 || (this.finishedDue && !this.suspended && !this.withheld) || (!this.finishedAll && (this.naks.length > 0 || this.keepAliveDue));
+  }
+
+  /** Keeps the Finished PDU back until `release`, while the caller puts the file where it belongs. */
+  hold(): void { this.withheld = true; }
+  release(): void { this.withheld = false; }
+
+  /** The caller can not keep the file, or no longer wants it: Finished says that delivery is incomplete. */
+  reject(nowMs: number, condition: ConditionCode): void {
+    this.advance(nowMs);
+    this.withheld = false;
+    if (this.finishedAll || !this.acknowledged) return;
+    this.finished = undefined;
+    this.startCancel(condition);
   }
 
   /** Reception of a class 1 transaction is not frozen (4.12.2.6). */
@@ -189,7 +204,7 @@ export class Receiver extends Transaction {
   protected produce(): PduBody | undefined {
     const ack = this.acks.shift();
     if (ack) return ack;
-    if (this.finishedDue && !this.suspended) {
+    if (this.finishedDue && !this.suspended && !this.withheld) {
       this.finishedDue = false;
       if (this.acknowledged) this.ackTimer = this.after(this.settings.ackTimeoutMs);
       return this.finishedPdu();

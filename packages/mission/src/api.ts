@@ -663,7 +663,7 @@ export interface FileTransfer {
   /** Stands still without contact. */
   frozen: boolean;
   suspended: boolean;
-  /** Why it did not complete: a CFDP condition code by name, or spacecraftRestarted. */
+  /** Why it did not complete: a CFDP condition code by name, spacecraftRestarted, numberReused or filesNotOffered. */
   condition: string | null;
   endedAtMs: number | null;
 }

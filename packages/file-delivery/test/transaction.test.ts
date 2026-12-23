@@ -262,6 +262,26 @@ describe('limits and restarts', () => {
     expect(hex(p.store.bytes())).toBe(hex(p.data));
   });
 
+  it('takes turns between repeats and new segments, and ends a file that is asked for without end', () => {
+    const data = file(4096);
+    const s = new Sender({ sourceId: 1n, destinationId: 2n, sequenceNumber: 1n, file: bytesSource(data), sourceName: 'a', destinationName: 'b', settings: { segmentSize: 1024 } });
+    const next = () => { const b = s.nextPdu(0); return b && decodePdu(b); };
+    const nak = () => s.receive({ type: 'nak', direction: 'toSender', sourceId: 1n, destinationId: 2n, sequenceNumber: 1n, entityIdLength: 1, sequenceLength: 1, mode: 'acknowledged', crc: false, largeFile: false, segmentationControl: false, scope: { start: 0, end: 4096 }, requests: [{ start: 0, end: 2048 }] }, 0);
+    next(); next(); next(); // Metadata and two segments
+    nak();
+    const offsets = [next(), next(), next(), next()].map((p) => (p!.type === 'fileData' ? p!.offset : -1));
+    expect(offsets).toEqual([0, 2048, 1024, 3072]);
+    let repeated = 2048;
+    let p = next();
+    for (; s.report().condition === Condition.noError; p = next()) {
+      if (p?.type === 'fileData') repeated += p.data.length;
+      else nak();
+    }
+    expect(s.report().condition).toBe(Condition.nakLimit);
+    expect(repeated).toBe(8 * 4096 + 262144);
+    expect(p).toMatchObject({ type: 'eof', condition: Condition.nakLimit });
+  });
+
   it('repeats an acknowledged EOF once before it declares inactivity', () => {
     const s = new Sender({ sourceId: 1n, destinationId: 2n, sequenceNumber: 1n, file: bytesSource(file(4)), sourceName: 'a', destinationName: 'b', settings: { inactivityMs: 1000 } });
     while (s.nextPdu(0));
