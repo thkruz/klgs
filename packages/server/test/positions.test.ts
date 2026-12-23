@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Ground } from '../src/ground';
-import { GoBoard, POSITIONS, authKey, authKeyOfRecord, authorityRefusal, parsePosition } from '../src/positions';
+import { GoBoard, POSITIONS, POSITION_IDS, authKey, authKeyOfRecord, authorityRefusal, onlyObserves, parsePosition } from '../src/positions';
 import type { AuthKey } from '../src/positions';
 import type { ClientMessage, ConsolePosition } from '@klgs/mission/api';
 
@@ -20,12 +20,13 @@ describe('position authority table', () => {
   it('EPS: SET_MODE NOMINAL and POWER_SAVE only', () => { expect(allowed('operator', 'EPS')).toEqual(['NOMINAL', 'POWER_SAVE']); });
   it('COMMS: PING only (link and schedule commands are instructor functions)', () => { expect(allowed('operator', 'COMMS')).toEqual(['PING']); });
   it('PAYLOAD: CAPTURE, LIST_IMAGES, GET_IMAGE (SET_GPS is instructor only)', () => { expect(allowed('operator', 'PAYLOAD')).toEqual(['CAPTURE', 'LIST_IMAGES', 'GET_IMAGE']); });
+  it('CYBER and ANALYSIS: no command at all', () => { expect(allowed('operator', 'CYBER')).toEqual([]); expect(allowed('operator', 'ANALYSIS')).toEqual([]); });
   it('only FLIGHT may command SAFE', () => {
-    for (const p of ['EPS', 'COMMS', 'PAYLOAD'] as const) expect(authorityRefusal('operator', p, 'SAFE')).toMatch(/only the FLIGHT position/);
+    for (const p of ['EPS', 'COMMS', 'PAYLOAD', 'CYBER', 'ANALYSIS'] as const) expect(authorityRefusal('operator', p, 'SAFE')).toMatch(/only the FLIGHT position/);
     expect(authorityRefusal('operator', 'FLIGHT', 'SAFE')).toBeNull();
   });
   it('the instructor keeps full authority at every position, but the wall has none', () => {
-    for (const p of ['FLIGHT', 'EPS', 'COMMS', 'PAYLOAD'] as const) expect(allowed('instructor', p)).toEqual(ALL);
+    for (const p of POSITION_IDS) expect(allowed('instructor', p)).toEqual(ALL);
     expect(allowed('operator', 'WALL')).toEqual([]);
     expect(allowed('instructor', 'WALL')).toEqual([]);
     expect(authorityRefusal('operator', 'WALL', 'PING')).toMatch(/read-only/);
@@ -46,16 +47,25 @@ describe('position authority table', () => {
     expect(authKeyOfRecord('GET_IMAGE', { imageId: 3 })).toBe('GET_IMAGE');
     expect(authKeyOfRecord('SET_POINTING', { pointing: 2 })).toBe('SET_POINTING');
   });
-  it('parses positions, default FLIGHT', () => {
-    expect(parsePosition('eps')).toBe('EPS'); expect(parsePosition('wall')).toBe('WALL'); expect(parsePosition('nonsense')).toBe('FLIGHT'); expect(parsePosition(null)).toBe('FLIGHT');
+  it('gives every position but the wall a team', () => {
+    expect(Object.fromEntries(Object.values(POSITIONS).map((p) => [p.id, p.team]))).toEqual({
+      FLIGHT: 'MISSION_CONTROL', EPS: 'MISSION_CONTROL', COMMS: 'GROUND_LINK', PAYLOAD: 'PAYLOAD', CYBER: 'CYBERSECURITY', ANALYSIS: 'ANALYSIS', WALL: null });
+  });
+  it('only a position without commands observes, and the instructor never does', () => {
+    expect(Object.keys(POSITIONS).filter((p) => onlyObserves('operator', p as ConsolePosition))).toEqual(['CYBER', 'ANALYSIS', 'WALL']);
+    expect(POSITION_IDS.some((p) => onlyObserves('instructor', p))).toBe(false);
+  });
+  it('parses positions: FLIGHT when none is named, null when there is no such position', () => {
+    expect(parsePosition('eps')).toBe('EPS'); expect(parsePosition('wall')).toBe('WALL'); expect(parsePosition('Cyber')).toBe('CYBER'); expect(parsePosition(null)).toBe('FLIGHT');
+    for (const v of ['nonsense', '', 'constructor', 7]) expect(parsePosition(v)).toBeNull();
   });
 });
 
 describe('GO / NO-GO board', () => {
-  it('starts at no report and only EPS, COMMS and PAYLOAD report', () => {
+  it('starts at no report and only EPS, COMMS, PAYLOAD and CYBER report', () => {
     const b = new GoBoard();
-    expect(b.view(() => false).map((e) => [e.position, e.status])).toEqual([['EPS', 'none'], ['COMMS', 'none'], ['PAYLOAD', 'none']]);
-    expect(b.set('FLIGHT', 'GO', 1)).toBe(false); expect(b.set('WALL', 'GO', 1)).toBe(false);
+    expect(b.view(() => false).map((e) => [e.position, e.status])).toEqual([['EPS', 'none'], ['COMMS', 'none'], ['PAYLOAD', 'none'], ['CYBER', 'none']]);
+    expect(b.set('FLIGHT', 'GO', 1)).toBe(false); expect(b.set('WALL', 'GO', 1)).toBe(false); expect(b.set('ANALYSIS', 'GO', 1)).toBe(false);
   });
   it('holds status and time, and a poll resets to no report', () => {
     const b = new GoBoard();
@@ -117,6 +127,34 @@ describe('Ground: positions on the server', () => {
     expect(after.sys.events.map((e) => e.text).some((x) => x.startsWith('Flight polled'))).toBe(true);
     g.consoleClosed(k1);
     expect(g.snapshot('operator', 0, 'FLIGHT').view!.board.find((e) => e.position === 'EPS')!.connected).toBe(false);
+  });
+  it('CYBER and ANALYSIS watch the live operation and may use a replay', async () => {
+    for (const p of ['CYBER', 'ANALYSIS'] as const) {
+      expect(rec(p, 'operator', { type: 'command', name: 'PING' })).toMatchObject({ stage: 'refused', sentAt: p });
+      expect(g.handleMessage('operator', { type: 'ack_caution' }, p)).toMatch(/may not acknowledge/);
+      expect(g.handleMessage('instructor', { type: 'ack_caution' }, p)).toBeNull();
+      expect(g.handleMessage('operator', { type: 'select', target: 'phone' }, p)).toMatch(/may not change the target/);
+      expect(g.handleMessage('operator', { type: 'select', target: 'sim' }, p)).toBeNull();
+      expect(g.handleMessage('operator', { type: 'new_token' }, p)).toMatch(/may not/);
+      expect(g.handleMessage('operator', { type: 'proc', action: 'start', procedureId: 'any' }, p)).toMatch(/may not start a procedure/);
+      expect(await g.handleReplay('operator', p, { type: 'replay_open', session: 'm-none' })).not.toMatch(/position|read-only/);
+    }
+    expect(g.handleMessage('operator', { type: 'go_status', status: 'GO' }, 'CYBER')).toBeNull();
+    expect(g.handleMessage('operator', { type: 'go_status', status: 'GO' }, 'ANALYSIS')).toMatch(/does not report/);
+  });
+  it('a command hold: every console sees it and the tries it stopped, and the wall is logged too', () => {
+    const view = () => g.snapshot('operator', 0, 'ANALYSIS').view!;
+    expect(g.handleMessage('operator', { type: 'command_hold', action: 'place', reason: 'odd carrier' }, 'FLIGHT')).toMatch(/only the CYBER/);
+    expect(g.handleMessage('operator', { type: 'command_hold', action: 'place', reason: 'odd carrier' }, 'CYBER')).toBeNull();
+    expect(view().commandHold).toEqual({ placedAtMs: t, role: 'operator', position: 'CYBER', reason: 'odd carrier' });
+    expect(g.handleMessage('operator', { type: 'command', name: 'PING' }, 'COMMS')).toMatch(/on hold \(CYBER: odd carrier\)/);
+    expect(g.handleMessage('operator', { type: 'command', name: 'PING' }, 'WALL')).toMatch(/read-only/);
+    expect(g.handleMessage('operator', { type: 'command', name: 'SET_GPS', gpsReceiver: true, gpsReal: false }, 'FLIGHT')).toBe('instructor only');
+    expect(view().commandAudit.slice(0, 3).map((a) => [a.name, a.position, a.outcome])).toEqual([['instructor command', 'FLIGHT', 'refused'], ['PING', 'WALL', 'refused'], ['PING', 'COMMS', 'refused']]);
+    expect(g.handleMessage('operator', { type: 'contact_hold', action: 'arm', durationS: 40, target: 'sim' }, 'FLIGHT')).toBeNull(); // manages the radio contact, no command
+    expect(view().sys.events.map((e) => e.text)).toContain('Command hold placed by CYBER: odd carrier');
+    expect(g.handleMessage('operator', { type: 'command_hold', action: 'lift' }, 'CYBER')).toBeNull();
+    expect(view().commandHold).toBeNull();
   });
   it('the master caution ACK records the position', () => {
     g.handleMessage('operator', { type: 'ack_caution' }, 'COMMS');

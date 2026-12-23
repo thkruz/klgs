@@ -36,6 +36,10 @@ describe('reading a console message', () => {
     expect([cmd('SET_MODE', { mode: 0 }), cmd('SET_MODE', { mode: 2 }), cmd('SET_GPS', off), cmd('SET_MODE', { mode: 1 }), cmd('SET_GPS', { ...off, confirmed: true })].map((r) => r.unconfirmed)).toEqual([true, true, true, false, false]);
   });
   it('is null for anything else', () => { expect(cmd('BOGUS')).toBeNull(); expect(read({ type: 'poll' })).toBeNull(); });
+  it('a command hold never stops SAFE, and nothing else is exempt', () => {
+    expect([0, 1, 2].map((mode) => KLSAT_COMMANDS.neverHeld(OPCODE.SET_MODE, { mode }))).toEqual([true, false, false]);
+    expect(KLSAT_COMMANDS.neverHeld(OPCODE.PING, {})).toBe(false);
+  });
   it('a resend asks for the same authority as the command', () => {
     const rec = { name: 'SET_MODE', args: { mode: 0 } } as unknown as CommandRecord;
     expect(cmd('SET_MODE', { mode: 0 }).authority('operator', 'EPS')).toBe('only the FLIGHT position may command SAFE');

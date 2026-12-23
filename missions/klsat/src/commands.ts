@@ -64,6 +64,7 @@ function read(m: ClientMessage): CommandRequest<Command> | null {
 }
 
 export const KLSAT_COMMANDS: CommandSet<Command> = {
+  neverHeld: (opcode, args) => opcode === OPCODE.SET_MODE && args.mode === 0,
   read, encode, instructorOps: INSTRUCTOR_OPS, sequenceCounts: 0x4000,
   resendAuthority: (rec, role, position) => { const key = authKeyOfRecord(rec.name, rec.args); return key ? authorityRefusal(role, position, key) : null; },
 };
