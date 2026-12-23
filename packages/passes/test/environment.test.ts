@@ -40,6 +40,32 @@ describe('ootk version and API', () => {
   });
 });
 
+/** The orbit that the simulated craft flies: gravity with J2 to J4 and no drag, from its state at the epoch (km, km/s). It has the step of the craft, 10 s. */
+function craftOrbit(days: number): number[] {
+  const MU = 398600.4415, RE = 6378.1363, J2 = 1.0826267e-3, J3 = -2.5326565e-6, J4 = -1.6196216e-6;
+  const rate = (s: number[]) => {
+    const [x, y, z, vx, vy, vz] = s, r2 = x * x + y * y + z * z, r = Math.sqrt(r2), u = (z * z) / r2;
+    const g = -MU / (r2 * r), k2 = (-1.5 * J2 * MU * RE ** 2) / (r2 ** 2 * r), k3 = (-2.5 * J3 * MU * RE ** 3) / (r2 ** 3 * r), k4 = (1.875 * J4 * MU * RE ** 4) / (r2 ** 3 * r);
+    const xy = g + k2 * (1 - 5 * u) + k3 * z * (3 - 7 * u) + k4 * (1 - 14 * u + 21 * u * u);
+    return [vx, vy, vz, x * xy, y * xy, z * (g + k2 * (3 - 5 * u) + k4 * (5 - (70 * u) / 3 + 21 * u * u)) + k3 * (6 * z * z - 7 * z * z * u - 0.6 * r2)];
+  };
+  const h = Math.sign(days) * 10, to = (s: number[], k: number[], f: number) => s.map((x, i) => x + k[i] * f);
+  let s = [-1461.4392202008657, 4015.271257407251, 5387.381291669464, -7.1557667365374265, -2.6044860954518247, 0];
+  for (let i = 0; i < (Math.abs(days) * 86400) / 10; i++) {
+    const a = rate(s), b = rate(to(s, a, h / 2)), c = rate(to(s, b, h / 2)), d = rate(to(s, c, h));
+    s = s.map((x, j) => x + ((a[j] + 2 * b[j] + 2 * c[j] + d[j]) * h) / 6);
+  }
+  return s;
+}
+
+describe('the elements against the orbit of the simulated craft', () => {
+  // The beam of the 3.7 m dish is about 2.5 degrees wide at S band, which is 22 km at a distance of 500 km.
+  it.each([-90, -30, 12, 30, 90])('%i days from the epoch the dish still finds the craft', (days) => {
+    const [x, y, z] = craftOrbit(days), p = model.sat.eci(new Date(T0 + days * 86_400_000))!.position;
+    expect(Math.hypot(p.x - x, p.y - y, p.z - z)).toBeLessThan(4);
+  });
+});
+
 describe('fixed UTC cases (fictional TLE, Wallops Island, 5 degree mask)', () => {
   it('geodetic position is low earth orbit and within inclination', () => {
     const g = model.geodetic(T0);

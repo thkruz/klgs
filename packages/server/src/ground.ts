@@ -2052,8 +2052,9 @@ export class Ground implements ReplayHost {
       mission: { id: this.missionId, station: this.scheduleMeta.station ?? DEFAULT_STATION, ootk: this.opts.ootkVersion, protocol: dictionary.protocol },
       pairing: { token: tok.token, expiresAtMs: tok.expiresAtMs, hosts: this.opts.hosts, port, devToken: !!this.opts.devToken },
       selected: sel, replayViewing: viewing,
-      targets: Object.fromEntries(TARGETS.map((id) => [id, {
-        connected: this.connected(this.t[id]), build: this.t[id].hello?.build ?? null, craft: craftFromHello(this.t[id].hello),
+      // With the replay, never connected: a page needs the name and the parts of the recorded craft.
+      targets: Object.fromEntries([...TARGETS, 'replay' as const].map((id) => [id, {
+        connected: id !== 'replay' && this.connected(this.t[id]), build: this.t[id].hello?.build ?? null, craft: craftFromHello(this.t[id].hello),
         frameAgeMs: this.t[id].tm.frameAgeMs(),
       }])) as Snapshot['targets'],
       view: sel ? this.buildView(sel, { role, position }) : null,

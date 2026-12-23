@@ -1,8 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { S_BAND_LEO_STATION, withoutFading } from '@klgs/station';
 import { RadioLink } from '../src/radioLink';
 import recorded from './fixtures/linkPass.json';
 import { PASS_CRAFT, PASS_SEED, flyPass, passMeta } from './passHarness';
+
+// The record was made with these elements. It stays the measure, so this file flies the same orbit.
+vi.mock('@klgs/passes/tle', async (original) => ({
+  ...(await original<typeof import('@klgs/passes/tle')>()),
+  KLSAT_TLE: ['1 99001U 26001A   26353.00000000  .00000000  00000-0  10000-3 0  9991', '2 99001  51.6000  20.0000 0001000  90.0000   0.0000 15.20000000    14'],
+}));
 
 describe('one whole pass against the recorded link', () => {
   // The record is from steady air.

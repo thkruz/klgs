@@ -149,6 +149,8 @@ describe('replay through the ground station', () => {
     c.send({ type: 'replay_seek', ms: T0 + 40_000 });
     await c.wait(() => c.snap.replay.positionMs === T0 + 40_000, 'seek');
     await c.wait(() => c.snap.view.channels.find((x: any) => x.id === 'BATT_SOC')?.value !== null, 'values');
+    // The page finds which craft was recorded, and a recording is no connection.
+    expect(c.snap.targets.replay).toMatchObject({ connected: false, build: expect.any(String) });
     expect(c.snap.view.channels.find((x: any) => x.id === 'BATT_SOC').value).toBeCloseTo(78, 1);
     // a command to the replay target is refused with a reason
     c.send({ type: 'command', name: 'PING' });
