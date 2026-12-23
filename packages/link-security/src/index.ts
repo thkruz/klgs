@@ -1,7 +1,7 @@
 export { SecurityError, type SecurityErrorCode } from './errors';
 export { IV_BYTES, KEY_BYTES, MAC_BYTES, aesCmac, cmacSubkeys, gcmOpen, gcmSeal, systemRandom, type RandomSource } from './crypto';
 export { KeyStore, MAX_KEY_ID, MAX_MASTER_KEY_ID, keyKind, type KeyKind, type KeyState, type KeyUse, type KeyView } from './keys';
-export { KeyFile, exportSecretKeyFile, trainingKeyFile } from './key-file';
+export { KeyFile, exportSecretKeyFile, trainingKeyFile, trainingKeyFileFor } from './key-file';
 export {
   DEFAULT_WINDOW, MAX_COUNTER, MAX_WINDOW, SA_STATE_CODE, SaTable, channelName, leavesWithoutSa, sameChannel, stateOfStatus,
   type Channel, type Link, type SaAction, type SaSnapshot, type SaState, type SaView, type Side,
@@ -16,4 +16,4 @@ export {
   type EpKind, type EpPdu, type LogEvent,
 } from './ep';
 export { EpInitiator, EpRecipient, LogTag, cryptoSelfTest, type EpCommand, type EpOutcome, type EpRecipientOptions, type EpReply } from './procedures';
-export { highestTcNumbers, provision, resynchronize, type ResyncOptions, type SaPlan } from './resync';
+export { highestTcNumbers, missionPlan, provision, resynchronize, type ResyncOptions, type SaPlan } from './resync';

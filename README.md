@@ -35,6 +35,10 @@ npm start       # ground server on port 8787, without a web page
 
 The flight simulator that connects to it is in the `klsat` repository. Set `KLSAT_DEV_TOKEN=dev` before `npm start` to accept a fixed pairing token while developing. The server listens on every network interface for the `/flight` link. All other routes answer this computer only.
 
+Set `KLSAT_LINK_KEYS` to a key file to give the simulated craft its own first keys for the protected space link, in place of the public training keys. The file has one set of keys with the spacecraft ID as `scid` beside its `keys`, or a list of such sets. The simulator needs the same file. A phone always uses the training keys. The server saves the keys and numbers of each link in `_link-secrets` in the sessions folder, and they stay in use when the variable changes. The server then says so at its start and in the security log, and names the files to move away.
+
+Only one server can use a sessions folder. A lock file with the process number keeps a second one out. Two containers can have the same process number, and then the lock does not work, so give each container its own sessions folder.
+
 Set `KLSAT_NETWORK=1` to send commands through a simulated ground network: signed bundles over TCPCL with TLS to the station, then LTP to the uplink. Instructor commands, the schedule upload and the contact handshake do not use it: a schedule sent right after a command can arrive first, and a RELEASE waits until the commands before it are up. A command is lost when the craft connected again while it was on its way. `/api/network/capture?pos=CYBER` gives the traffic as a PCAPNG file for Wireshark; add `&keys=1` for a file that can be decrypted, or `&site=control` or `&site=station` for one site. The bundle logs are in `bundles.jsonl` in the session folder. After a restart the network starts empty: a command that was still on its way is lost and shows no answer.
 
 ## Import rules
@@ -126,7 +130,7 @@ An operator can queue commands for a spacecraft before contact. The ground sends
 - One command goes out at a time. The next one follows when the spacecraft reports the last one completed.
 - A rejection, a refusal, or 20 seconds without an answer pauses the queue, and the view says why. An operator then resumes, skips the command or clears the queue. Nothing is sent again without that decision.
 - Resuming after a missing answer sends the same command number, so a spacecraft that did receive it does not act twice.
-- A command hold stops the whole queue. The queue goes on when the hold is lifted. SAFE can still be sent directly.
+- A command hold stops the queue, and it goes on when the hold is lifted. SAFE goes out during a hold when it is the next command; it never passes the ones before it, but it can still be sent directly.
 - A command can have an expiry of up to 7 days. One that is not sent by then is dropped, and the log says so.
 - A queue holds at most 30 commands. The instructor's simulator commands cannot be queued, and a replay has no queue.
 - To change the queue, a position needs the authority to send the commands it changes. Every action is logged with its console and position.

@@ -35,11 +35,11 @@ const SAFE: CommandMessage = { type: 'command', name: 'SET_MODE', mode: 0, confi
 interface Saved { commanding: CommandingSnapshot<TestCommand>; queue: QueueSnapshot }
 function rig(o: { contact?: boolean; saved?: Saved; t?: number } = {}) {
   const h = {
-    t: o.t ?? 1000, id: o.saved ? 80 : 50, fresh: true, progress: null as number | null, sent: [] as TestCommand[], events: [] as QueueEvent[], onSend: () => {},
+    t: o.t ?? 1000, wall: 0, id: o.saved ? 80 : 50, fresh: true, progress: null as number | null, sent: [] as TestCommand[], events: [] as QueueEvent[], onSend: () => {},
     link: { disabled: null, connected: true, linkMode: 'MISSION', inContact: o.contact ?? true } as CommandLink,
   };
   const c = new Commanding<TestCommand>('sim', set, { now: () => h.t, nextId: () => h.id++, link: () => h.link, send: (_bytes, cmd) => { h.sent.push(cmd); h.onSend(); }, event: () => {} }, o.saved?.commanding);
-  const q = new CommandQueue<TestCommand>(set, c, { now: () => h.t, link: () => h.link, fresh: () => h.fresh, progressAt: () => h.progress, event: (e) => { h.events.push(e); } }, o.saved?.queue);
+  const q = new CommandQueue<TestCommand>(set, c, { now: () => h.t + h.wall, clock: () => h.t, link: () => h.link, fresh: () => h.fresh, progressAt: () => h.progress, event: (e) => { h.events.push(e); } }, o.saved?.queue);
   const add = (command: CommandMessage, expiresInS?: number, position: ConsolePosition = 'FLIGHT', role: Role = 'operator') => q.act(role, position, { type: 'command_queue', action: 'add', command, expiresInS });
   const act = (action: 'resume' | 'skip' | 'clear' | 'pause', position: ConsolePosition = 'FLIGHT') => q.act('operator', position, { type: 'command_queue', action });
   const answer = (stage: string, reason: string | null = null, commandId = h.sent.at(-1)!.commandId) => { c.verify({ commandId, stage, reason, duplicate: reason === 'DUPLICATE', payloadText: null }); };
@@ -130,8 +130,19 @@ describe('sending from the queue', () => {
     const { h, q, add } = rig({ contact: false }); h.link.linkMode = 'ENGINEERING'; h.fresh = false; add(PING); q.tick(); expect(h.sent).toEqual([]);
     h.fresh = true; q.tick(); expect(h.sent).toHaveLength(1);
   });
+  it('sends SAFE at the head during a hold, and the next one waits', () => {
+    const { c, q, add, answer, ops } = rig(); add(SAFE); add(PING); c.placeHold('operator', 'CYBER', 'check');
+    q.tick(); q.tick(); expect(ops()).toEqual([OPS.SET_MODE]);
+    answer('completed'); q.tick(); q.tick(); expect(ops()).toEqual([OPS.SET_MODE]);
+    expect(q.view()).toMatchObject({ paused: null, waitingFor: 'commands are on hold (CYBER: check)' });
+  });
+  it('keeps SAFE in its place behind a command that is on hold', () => {
+    const { c, q, add, names, ops } = rig(); add(PING); add(SAFE); c.placeHold('operator', 'CYBER', 'check'); q.tick();
+    expect(ops()).toEqual([]); expect(q.view().waitingFor).toBe('commands are on hold (CYBER: check)'); expect(names()).toEqual(['PING', 'SET_MODE']);
+    c.liftHold('operator', 'CYBER'); q.tick(); expect(ops()).toEqual([OPS.PING]);
+  });
   it('a hold stops the whole queue, and it goes on when the hold is lifted', () => {
-    const { h, c, q, add } = rig(); add(SAFE); add(PING);
+    const { h, c, q, add } = rig(); add(PING); add(SAFE);
     c.placeHold('operator', 'CYBER', 'check'); q.tick();
     expect(h.sent).toEqual([]); expect(q.view()).toMatchObject({ paused: null, waitingFor: 'commands are on hold (CYBER: check)' });
     c.liftHold('operator', 'CYBER'); q.tick(); expect(h.sent).toHaveLength(1);
@@ -156,6 +167,13 @@ describe('a command that fails', () => {
     expect(h.sent).toHaveLength(1);
     expect(q.view()).toMatchObject({ paused: { reason: 'CAPTURE was rejected (WRONG_MODE)', role: null, position: null }, entries: [{ state: 'rejected' }, { state: 'queued' }] });
     expect(h.events.at(-1)).toMatchObject({ action: 'pause', auto: true, name: 'CAPTURE', commandId: 50, reason: 'CAPTURE was rejected (WRONG_MODE)' });
+  });
+  it('waits 20 s also when the clock of the computer is set meanwhile', () => {
+    for (const jump of [3_600_000, -3_600_000]) {
+      const { h, q, add } = rig(); add(CAPTURE); q.tick(); h.wall = jump;
+      h.t += NO_RESPONSE_MS; q.tick(); expect(q.view().paused).toBeNull();
+      h.t += 1; q.tick(); expect(q.view().paused).toMatchObject({ reason: 'CAPTURE got no answer in 20 s', atMs: h.t + jump });
+    }
   });
   it('no answer pauses the queue, and nothing goes out again by itself', () => {
     const { h, q, add } = rig(); add(CAPTURE); add(PING); q.tick();

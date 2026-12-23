@@ -18,7 +18,11 @@ export type Band = 'green' | 'yellow' | 'red' | 'none';
 export type ImageListStatus = 'current' | 'refreshing' | 'waiting for contact' | 'commands on hold';
 
 /** A stop on commands to one target, placed by CYBER or the instructor. SAFE and the instructor's simulator commands still go out. */
-export interface CommandHold { placedAtMs: number; role: Role; position: ConsolePosition; reason: string }
+export interface CommandHold {
+  placedAtMs: number; role: Role; position: ConsolePosition; reason: string;
+  /** Commands that COP-1 already had. The hold does not stop these. Absent without the space link. */
+  withCop1?: number;
+}
 
 /** A command that waits in the queue of a target. */
 export interface QueuedCommand {
@@ -64,6 +68,10 @@ export type SecurityKind =
   /** The spacecraft answered a command that is not in this ground's log. */
   | 'unknown_command'
   | 'invalid_packet'
+  /** Frame security refused a frame, here or on the spacecraft. */
+  | 'frame_rejected'
+  /** A key or a security association changed, or a try to do that failed. */
+  | 'link_security'
   | 'token_replaced';
 
 /** One row of the security log. The same thing again soon after joins the row and raises count. */
@@ -176,6 +184,10 @@ export interface CommandRecord {
   sentAt: ConsolePosition;
   /** Set when a procedure run sent this command: procedure id and 1 based step number. */
   procedure?: { id: string; step: number; runId: string };
+  /** Sent past COP-1, on the expedited channel. */
+  expedited?: boolean;
+  /** What the space link knows about its transport. It says nothing about the execution: `stage` does. */
+  link?: { state: 'sent' | 'confirmed' | 'unknown' | 'not-sent'; text: string | null; atMs: number };
   /** Every stage the command reached, with the server time. */
   stages: { stage: string; t: number; reason?: string | null }[];
 }
@@ -524,6 +536,63 @@ export interface ScheduleInfo {
   linkModeConfigured: 'MISSION' | 'ENGINEERING';
 }
 
+export type Cop1Directive =
+  | 'init-ad' | 'init-ad-clcw' | 'init-ad-unlock' | 'init-ad-set-vr' | 'terminate' | 'resume'
+  | 'set-vs' | 'set-window' | 'set-t1' | 'set-limit' | 'set-timeout-type' | 'auto-start';
+/** The extended procedures of the frame security, plus use-sa (the ground switches) and change-key (every step for one channel). */
+export type LinkProcedure =
+  | 'otar' | 'activate-keys' | 'deactivate-keys' | 'destroy-keys' | 'verify-keys' | 'key-inventory'
+  | 'create-sa' | 'rekey-sa' | 'start-sa' | 'stop-sa' | 'expire-sa' | 'delete-sa' | 'sa-status' | 'read-arsn' | 'set-arsn' | 'set-arsn-window'
+  | 'ping' | 'log-status' | 'dump-log' | 'erase-log' | 'self-test' | 'reset-alarm'
+  | 'use-sa' | 'change-key';
+/** counter: the new sequence number of set-arsn. change-key takes the association in use, and optionally the ID of the new key. */
+export interface LinkProcedureArgs { masterKeyId?: number; keyIds?: number[]; keyId?: number; spi?: number; counter?: number; window?: number }
+
+/** Header fields of one frame. A frame that could not be decoded has no channel. */
+export interface LinkFrameRecord {
+  atMs: number; direction: 'up' | 'down'; vc: number | null; type: 'AD' | 'BC' | 'BD' | 'TM' | 'idle' | 'unreadable';
+  count: number | null; flags: string[]; length: number; result: string;
+}
+
+/** The space link of a craft that uses transfer frames. */
+export interface SpaceLinkView {
+  scid: number;
+  down: {
+    sync: 'none' | 'locked'; frames: number; lost: number; uncorrectable: number; correctedSymbols: number; crcErrors: number;
+    channels: { vc: number; name: string; frames: number; idle: number; gaps: number; lastCount: number | null; ageMs: number | null; packets: number; securityErrors: number }[];
+  };
+  up: { cltus: number; channels: { vc: number; name: string; service: 'AD' | 'BD'; frames: number }[] };
+  clcw: { ageMs: number; vc: number; noRf: boolean; noBitLock: boolean; lockout: boolean; wait: boolean; retransmit: boolean; farmB: number; reportValue: number } | null;
+  fop: {
+    state: 1 | 2 | 3 | 4 | 5 | 6; stateName: string; vs: number; nnr: number; waiting: number; sent: number; window: number; t1Ms: number; limit: number;
+    transmissions: number; timeoutType: 0 | 1; suspended: number; autoStart: boolean; lastAlert: { code: string; text: string; atMs: number } | null;
+    /** Commands that COP-1 holds without a confirmation. Frames of key procedures do not count. */
+    commands: number;
+  };
+  /** Only for roles that see security. */
+  security?: LinkSecurityView;
+  /** The latest frames, newest first. */
+  recent: LinkFrameRecord[];
+}
+export interface LinkSecurityView {
+  /** The keys are the public ones of the software, so they protect nothing. */
+  trainingKeys: boolean;
+  /** Why the security of the link does not work until it is resynchronized, or until the craft is switched to plain packets. Absent when it works. */
+  problem?: string;
+  fsr: { ageMs: number; alarm: boolean; badSequence: boolean; badMac: boolean; badSa: boolean; lastSpi: number; sequence: number } | null;
+  associations: {
+    spi: number; service: 'authentication' | 'authenticated encryption'; channel: string; state: 'unkeyed' | 'keyed' | 'operational';
+    keyId: number | null; sequence: number; window: number | null; inUse: boolean;
+    /** The craft has it operational, as far as the ground knows. */
+    craftStarted: boolean;
+    /** The association in use whose place this one can take, or null. */
+    standbyFor: number | null;
+  }[];
+  keys: { id: number; kind: 'master' | 'session'; state: 'pre-active' | 'active' | 'deactivated' | 'destroyed'; craftState: string | null; verifiedAtMs: number | null; usedBy: number[] }[];
+  /** Oldest first. */
+  procedures: { id: number; name: string; atMs: number; state: 'waiting' | 'done' | 'failed'; detail: string }[];
+}
+
 export interface Snapshot {
   station?: StationView;
   type: 'state';
@@ -546,6 +615,10 @@ export interface Snapshot {
   incidents?: Incident[];
   /** The simulated network that carries the commands. Sent to the consoles that get the security log, and absent when it is off. */
   network?: NetworkView;
+  /** The space links in use, by target. */
+  links?: Partial<Record<TargetId, SpaceLinkView>>;
+  /** The craft that get plain packets although they offer frames (link_plain). Absent when there is none. */
+  plainLinks?: ('sim' | 'phone')[];
   /** True when this console views the replay target (it opened the replay or chose it); other consoles keep their live target. */
   replayViewing: boolean;
   instructor?: InstructorView;
@@ -553,7 +626,7 @@ export interface Snapshot {
   interfaces: import('./interfaces').InterfacesView;
 }
 
-export type CommandMessage = { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING' | 'SET_EQUIPMENT'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; /** SET_EQUIPMENT: item and setting numbers of equipment.ts. */ item?: number; setting?: number; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean; /** Send it through a command hold, for this reason (FLIGHT or the instructor). */ holdOverride?: string };
+export type CommandMessage = { type: 'command'; /** Past COP-1: no confirmation and no repeat. Works without its service. */ expedited?: boolean; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING' | 'SET_EQUIPMENT'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; /** SET_EQUIPMENT: item and setting numbers of equipment.ts. */ item?: number; setting?: number; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean; /** Send it through a command hold, for this reason (FLIGHT or the instructor). */ holdOverride?: string };
 
 /** Messages from the console to the server. */
 export type ClientMessage =
@@ -585,6 +658,14 @@ export type ClientMessage =
   | { type: 'set_position'; position: ConsolePosition }
   /** HOLD control of the contact handshake: arm (or apply at once) a hold of durationS, or release and disarm. */
   | { type: 'contact_hold'; action: 'arm' | 'release'; durationS?: number; target?: 'sim' | 'phone' }
+  /** COP-1 of the uplink (COMMS, FLIGHT or the instructor). Times are in ms. */
+  | { type: 'cop1'; target: TargetId; directive: Cop1Directive; value?: number; /** For auto-start. */ on?: boolean }
+  /** Keys and security associations (CYBER or the instructor). */
+  | ({ type: 'linkSecurity'; target: TargetId; procedure: LinkProcedure } & LinkProcedureArgs)
+  /** Give both ends of a space link their first keys and associations again (instructor). */
+  | { type: 'link_reset'; target: TargetId }
+  /** Use plain packets for a craft that offers frames, or end that. The ground drops the present connection and the craft connects again (instructor). */
+  | { type: 'link_plain'; target: 'sim' | 'phone'; on: boolean }
   | { type: 'go_status'; status: GoStatus }
   | { type: 'poll' }
   | { type: 'override'; channel: number; value: number; durationS: number }

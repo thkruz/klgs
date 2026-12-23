@@ -2,6 +2,7 @@ import { fnv1a, randomStreams } from '@klgs/equipment';
 import type { RandomStreams } from '@klgs/equipment';
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
+import { bpskSymbolErrorRate } from '@klgs/link-coding';
 import { DEFAULT_GROUND_RADIO, advance, directionBudget, frameChance, geometry, linkState, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
 import { ContactRecorder, GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
@@ -10,10 +11,17 @@ import type { LinkTruthView, RadioView } from '@klgs/mission/api';
 import type { PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
 import { wattsToDbw } from 'rftk';
 
+export type LinkDirection = 'down' | 'up';
+
 /** The link changes slowly, so one budget serves a burst of frames. */
 const REUSE_MS = 100;
 /** The craft's receiver finds an uplink this far off its frequency. Assumed: no craft declares it. It follows Doppler itself. */
 const UPLINK_ACQUIRE_HZ = 100e3;
+
+/** Information bits per channel symbol of the two codes: Reed-Solomon (255,223) down, BCH (63,56) up. */
+const CODE_RATE = { down: 223 / 255, up: 56 / 64 } as const;
+/** Eb/N0 at which a command frame nearly always arrives, the reference of the uplink margin with coded frames. */
+const CODED_UPLINK_EBN0_DB = 8.5;
 
 /** What a restarted server needs to go on with the same station. */
 export interface RadioSaved { station: GroundStationSnapshot; random: ReturnType<RandomStreams['snapshot']> }
@@ -23,6 +31,8 @@ const predictedPasses = ({ startIso, passes }: ScheduleMeta): PredictedPass[] =>
   const startMs = Date.parse(startIso);
   return passes.map((p) => ({ aosMs: startMs + p.aosS * 1000, losMs: startMs + p.losS * 1000, maxElevationDeg: p.maxElDeg }));
 };
+
+const lessBy = <T extends { ebN0Db: number; marginDb: number }>(d: T, db: number): T => (db ? { ...d, ebN0Db: d.ebN0Db - db, marginDb: d.marginDb - db } : d);
 
 interface Now { craft: CraftState; geometry: LinkGeometry; link: LinkState; station: GroundStationOutput; up: Direction | null }
 
@@ -40,6 +50,10 @@ export class RadioLink {
   private readonly runMs: () => number;
   /** UTC of the craft, which the dish follows. */
   private missionMs: number;
+  /** Extra noise from outside the station model, in dB of lost Eb/N0. */
+  private noiseDb = { down: 0, up: 0 };
+  /** The craft uses coded frames, so symbols get lost and not whole packets. */
+  framed = false;
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
   /** `saved` puts the station back as it was. Time without a server does not count as running time of the equipment. */
@@ -98,12 +112,13 @@ export class RadioLink {
       },
     });
     const isHeard = station.uplink !== null && Math.abs(station.uplink.frequencyHz - uplink.frequencyHz) <= UPLINK_ACQUIRE_HZ;
-    const up = isHeard ? directionBudget(station.uplink!.isotropicPowerDbm - 30 + craftGainDb, uplink.systemTemperatureK, uplink) : null;
-    const { downlink: reading } = station;
+    const clean = isHeard ? directionBudget(station.uplink!.isotropicPowerDbm - 30 + craftGainDb, uplink.systemTemperatureK, uplink) : null;
+    const up = clean && lessBy(clean, this.noiseDb.up);
+    const reading = station.downlink && lessBy(station.downlink, this.noiseDb.down);
     this.contacts.update({
       nowMs: craft.utcMs, runMs: this.runMs(), signal: station.hasSignal ? reading : null, dishElevationDeg: station.dish.elDeg, passes: predictedPasses(meta),
     });
-    return { craft, geometry: g, link, station, up };
+    return { craft, geometry: g, link, station: { ...station, downlink: reading }, up };
   }
 
   /** Brings the station up to now. */
@@ -133,13 +148,37 @@ export class RadioLink {
   }
 
   /** Whether a frame sent now in this direction arrives. Every call is one frame. */
-  passes(direction: 'down' | 'up'): boolean {
+  passes(direction: LinkDirection): boolean {
     const now = this.current();
     if (!now) return true;
     if (direction === 'up') this.contacts.frameSent();
     const arrived = this.random() < frameChance(direction === 'down' ? now.station.downlink : now.up);
     this.counts[direction][arrived ? 'arrived' : 'lost']++;
     return arrived;
+  }
+
+  /**
+   * Simulation hook: extra noise at the receiver of one direction, as a loss of Eb/N0 in dB. It stays until it is set again,
+   * and the operators see it only by its effects.
+   */
+  setNoise(direction: LinkDirection, db: number) {
+    if (!Number.isFinite(db) || db < 0) throw new RangeError('extra noise is 0 dB or more');
+    this.noiseDb[direction] = db;
+    this.cached = null;
+  }
+
+  /** The chance that one channel symbol is wrong: null on a cable, 0.5 (nothing arrives) without a signal. */
+  symbolErrorRate(direction: 'down' | 'up'): number | null {
+    const now = this.current();
+    if (!now) return null;
+    const budget = direction === 'up' ? now.up : now.station.hasSignal ? now.station.downlink : null;
+    return budget ? bpskSymbolErrorRate(budget.ebN0Db, CODE_RATE[direction]) : 0.5;
+  }
+  /** Counts a coded frame. Whether it arrived follows from its symbols. */
+  count(direction: 'down' | 'up', arrived: boolean) {
+    if (!this.current()) return;
+    if (direction === 'up') this.contacts.frameSent();
+    this.counts[direction][arrived ? 'arrived' : 'lost']++;
   }
 
   /** What the ground station itself can know. */
@@ -163,7 +202,7 @@ export class RadioLink {
       now: now && {
         transmitting: now.craft.transmitting, azDeg: now.geometry.azDeg, elDeg: now.geometry.elDeg, rangeKm: now.geometry.rangeKm,
         pointingErrorDeg: now.station.pointingErrorDeg!, antenna: now.link.antenna,
-        downMarginDb: now.station.downlink?.marginDb ?? null, upMarginDb: now.up?.marginDb ?? null,
+        downMarginDb: now.station.downlink?.marginDb ?? null, upMarginDb: now.up && (this.framed ? now.up.ebN0Db - CODED_UPLINK_EBN0_DB : now.up.marginDb),
       },
     };
   }

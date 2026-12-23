@@ -20,8 +20,8 @@ const PING: CommandMessage = { type: 'command', name: 'PING' };
 const CAPTURE: CommandMessage = { type: 'command', name: 'CAPTURE' };
 
 function rig(earlier?: { dir: string; t: number }) {
-  const dir = earlier?.dir ?? folder(); let t = earlier?.t ?? Date.UTC(2026, 11, 19, 6);
-  const g = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t });
+  const dir = earlier?.dir ?? folder(); let t = earlier?.t ?? Date.UTC(2026, 11, 19, 6), steady = 0;
+  const g = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t, clock: () => steady });
   const sent: Command[] = []; const seq = new SequenceCounter();
   const connect = () => {
     const link = { send: (d: any) => { if (typeof d !== 'string') sent.push(decode(d) as Command); }, close: () => undefined };
@@ -36,7 +36,7 @@ function rig(earlier?: { dir: string; t: number }) {
   const view = (role: Role = 'operator', position: ConsolePosition = 'FLIGHT') => g.snapshot(role, 0, position).view!;
   // the ground asks for the picture list by itself, which is not part of the queue
   const queued = () => sent.filter((c) => c.opcode !== OPCODE.LIST_IMAGES);
-  return { g, dir, connect, packet, hk, answer, say, add, view, queued, now: () => t, step: (ms: number) => { t += ms; }, queue: () => view().commandQueue! };
+  return { g, dir, connect, packet, hk, answer, say, add, view, queued, now: () => t, step: (ms: number) => { t += ms; steady += ms; }, setClock: (ms: number) => { t += ms; }, queue: () => view().commandQueue! };
 }
 const dictionary = JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/dictionary.json'), 'utf8'));
 const STAGE = Object.fromEntries(Object.entries(dictionary.enums.stage as Record<string, string>).map(([n, name]) => [name, Number(n)]));
@@ -61,6 +61,14 @@ describe('the command queue in a ground session', () => {
       r.step(21_000); r.hk(1); r.g.queueTick(); expect(r.queue().paused!.reason).toMatch(/answer in 20 s/u);
     }
   });
+  it('waits for a picture that still arrives after the clock of the computer was set back', () => {
+    const r = rig(); r.connect(); r.hk(1);
+    const chunk = (imageId: number, i: number) => r.packet({ kind: 'imageChunk', seq: imageId * 100 + i, imageId, chunkIndex: i, chunkCount: 9, totalLength: 9000, crc32: 1, dataHex: '00' });
+    chunk(1, 0); r.add({ type: 'command', name: 'GET_IMAGE', imageId: 2 }); r.g.queueTick(); r.answer(r.queued()[0].commandId, 'ACCEPTED'); r.g.queueTick();
+    r.setClock(-3_600_000);
+    for (let i = 0; i < 3; i++) { r.step(10_000); r.hk(1); chunk(2, i); r.g.queueTick(); }
+    expect(r.queue().paused).toBeNull(); r.step(21_000); r.hk(1); r.g.queueTick(); expect(r.queue().paused!.reason).toMatch(/answer in 20 s/u);
+  });
   it('stops waiting for a lost picture although others are asked for later', () => {
     const get = (imageId: number): CommandMessage => ({ type: 'command', name: 'GET_IMAGE', imageId });
     for (const arrives of [false, true]) {
@@ -68,7 +76,7 @@ describe('the command queue in a ground session', () => {
       r.g.flightText('sim', JSON.stringify({ ...hello, capabilities: { ...hello.capabilities, imageRanges: true } })); r.hk(1);
       const piece = (imageId: number, n: number) => r.packet({ kind: 'imageChunk', seq: 100 + n, imageId, chunkIndex: n % 9, chunkCount: 9, totalLength: 9000, crc32: 1, dataHex: '00' });
       piece(1, 0); r.step(1000); r.hk(1);
-      r.add(get(2)); r.g.queueTick(); r.answer(r.queued()[0].commandId, 'ACCEPTED');
+      r.add(get(2)); r.g.queueTick(); r.answer(r.queued()[0].commandId, 'ACCEPTED'); r.g.queueTick();
       let stoppedAtS = 0;
       for (let s = 5; s <= 60 && !stoppedAtS; s += 5) {
         r.step(5000); r.hk(1);

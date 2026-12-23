@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { startServer } from './app';
 import type { HostRoutes } from './app';
 import type { NetworkExtras } from './commandNetwork';
+import { StartError } from './startError';
 import { Station } from './station';
 
 export interface RunOptions {
@@ -37,6 +38,11 @@ export async function run(opts: RunOptions = {}) {
     // (also needs KLSAT_SCHEDULE_FILE when its mission.json lacks the schedule)
     newSession: env.KLSAT_NEW_SESSION === '1', listenS: env.KLSAT_LISTEN_S ? Number(env.KLSAT_LISTEN_S) : undefined,
     resumeSession: env.KLSAT_RESUME_SESSION || undefined, network: env.KLSAT_NETWORK === '1', routes: opts.routes, networkExtras: opts.networkExtras,
+  }).catch((e: unknown) => {
+    // The text says what to do; a stack would hide it.
+    if (!(e instanceof StartError)) throw e;
+    console.error(e.message);
+    process.exit(1);
   });
   const g = srv.ground;
   console.log(`KLSAT-1 ground station, mission ${g.missionId}${g.resumed ? ' (resumed)' : ''}`);
@@ -46,6 +52,7 @@ export async function run(opts: RunOptions = {}) {
   } else console.log(`  state (this computer only): http://localhost:${srv.port}/api/state?role=operator`);
   console.log(`  flight endpoint: ws://<host>:${srv.port}/flight?token=<pairing token>`);
   if (env.KLSAT_DEV_TOKEN) console.log('  KLSAT_DEV_TOKEN is set: a fixed reusable token is accepted');
+  for (const text of g.linkCautions) console.log(`  CAUTION: ${text}`);
   const stop = async () => { station?.close(); await srv.close(); process.exit(0); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);

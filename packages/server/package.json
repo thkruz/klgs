@@ -17,9 +17,13 @@
   },
   "dependencies": {
     "@klgs/bundle-node": "*",
+    "@klgs/cop1": "*",
     "@klgs/equipment": "*",
     "@klgs/ground-network": "*",
     "@klgs/ground-tls": "*",
+    "@klgs/link-coding": "*",
+    "@klgs/link-frames": "*",
+    "@klgs/link-security": "*",
     "@klgs/mission": "*",
     "@klgs/mission-klsat": "*",
     "@klgs/passes": "*",

@@ -172,6 +172,14 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
       case 'target_connected': out.push({ t: e.t, kind: 'LINK', level: 'info', text: 'Craft link up' }); break;
       case 'target_disconnected': out.push({ t: e.t, kind: 'LINK', level: 'caution', text: 'Craft link down' }); break;
       case 'first_frame': out.push({ t: e.t, kind: 'LINK', level: 'info', text: `First frame, mode ${d.mode}` }); break;
+      case 'cop1_alert': out.push({ t: e.t, kind: 'LINK', level: 'caution', text: `COP-1 alert: ${d.reason ?? d.text}${d.purged ? ` (${d.purged} ${d.purged === 1 ? 'command' : 'commands'} not confirmed)` : ''}` }); break;
+      case 'cop1_lockout': out.push({ t: e.t, kind: 'LINK', level: d.active ? 'caution' : 'ok', text: String(d.text) }); break;
+      case 'cop1_service': out.push({ t: e.t, kind: 'LINK', level: 'ok', text: 'Sequence-controlled command service active' }); break;
+      case 'cop1_directive': out.push({ t: e.t, kind: 'LINK', level: d.result === 'failed' ? 'caution' : 'info', text: `COP-1 ${d.directive}${d.value === undefined ? '' : ` ${d.value === true ? 'on' : d.value === false ? 'off' : d.value}`} ${d.result === 'failed' ? 'failed' : d.auto ? 'by the automatic start' : `by ${d.position}`}` }); break;
+      case 'uplink_outcome': {
+        const nm = cmdName(d.commandId); if (nm === null) break;
+        out.push({ t: e.t, kind: 'CMD', tag: d.outcome, level: 'caution', text: `${nm ?? `command ${d.commandId}`} ${d.outcome === 'unknown' ? '' : 'not sent: '}${d.reason}` }); break;
+      }
       case 'playback_start': out.push({ t: e.t, kind: 'LINK', level: 'info', text: 'Playback of recorded frames started' }); break;
       default: break;
     }

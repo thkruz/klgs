@@ -196,8 +196,8 @@ describe('SA procedures', () => {
     expect(start(14)).toBe('done'); frozen(14);
     expect(run({ kind: 'stop-sa', link, spi: 14 })).toBe('done');
     // A number near the end, from Rekey SA.
-    cycle(14, 141, 0xffff_ffffn);
-    expect(start(14)).toBe('NO_SA');
+    run({ kind: 'expire-sa', link, spi: 14 });
+    expect(run({ kind: 'rekey-sa', link, spi: 14, keyId: 141, counter: 0xffff_ffffn })).toBe('BAD_SEQUENCE');
     // A window of one, from Create SA.
     expect(run({ kind: 'create-sa', link, spi: 30, counter: 0n, window: 1 })).toBe('done');
     cycle(30, 142);
@@ -205,6 +205,8 @@ describe('SA procedures', () => {
     // A number set while the SA served another channel. A rekey makes it good again.
     cycle(12, 143);
     expect(run({ kind: 'start-sa', link, spi: 12, channels: [tc(0, 5)] })).toBe('done');
+    // The upper half of the range, on any SA.
+    for (const counter of [1n << 31n, 0xffff_ffffn]) expect(run({ kind: 'set-arsn', link, spi: 12, counter })).toBe('BAD_SEQUENCE');
     expect(run({ kind: 'set-arsn', link, spi: 12, counter: 5000n })).toBe('done');
     expect(run({ kind: 'stop-sa', link, spi: 12 })).toBe('done');
     expect(start(12)).toBe('NO_SA');

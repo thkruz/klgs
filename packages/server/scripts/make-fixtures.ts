@@ -1,6 +1,8 @@
 // Generates ../protocol/fixtures.json from the TypeScript codec. Run: npm run fixtures
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { encodeSpacePacket } from '@klgs/link-frames';
+import { encodeEp } from '@klgs/link-security';
 import { encode, decode, toHex, fromHex, crc32, OPCODE } from '@klgs/mission-klsat/codec';
 import type { ChannelSample, Command, Packet } from '@klgs/mission-klsat/codec';
 
@@ -190,6 +192,14 @@ for (const [name, p] of [
   cmd('cmd-set-equipment-rate-low', { commandId: 18, opcode: OPCODE.SET_EQUIPMENT, item: 3, setting: 1 }, 17),
   cmd('cmd-set-equipment-cover-closed', { commandId: 19, opcode: OPCODE.SET_EQUIPMENT, item: 4, setting: 1 }, 18),
 ] as [string, Packet][]) out.push({ name, hex: toHex(encode(p)), decoded: decode(encode(p)) });
+
+// APID 12, a reply of link security: the usual secondary header, then the PDU. It comes only out of protected frames, so the
+// mission codec refuses it and the space link of the server reads it.
+{
+  const pdu = encodeEp({ kind: 'ping-reply' }), clock = fromHex(toHex(encode(craft(0, T0 + 30000, {} as Partial<Packet>))).slice(12, 30));
+  const hex = toHex(encodeSpacePacket({ type: 0, secondaryHeader: true, apid: 12, sequenceFlags: 3, sequenceCount: 102, data: Uint8Array.of(...clock, ...pdu) }));
+  out.push({ name: 'link-security-ping-reply', hex, decoded: { kind: 'linkSecurityReply', seq: 102, utcMs: T0 + 30000, playback: false, pduHex: toHex(pdu) } });
+}
 
 const file = fileURLToPath(new URL('../../../missions/klsat/protocol/fixtures.json', import.meta.url));
 writeFileSync(file, JSON.stringify(out, null, 1) + '\n');

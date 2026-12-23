@@ -128,4 +128,6 @@ Modes: authentication with AES-256 CMAC on telecommand, and authenticated encryp
 - Create SA uses our own cipher suite identifiers: 1 for GCM, 2 for CMAC.
 - The mask leaves out the spacecraft ID, frame length, frame count and bypass flag. Two spacecraft that share keys are kept apart only by the channel check on the spacecraft ID.
 - The books disagree with themselves in a few figures. For Create SA we follow the text (mask length in 8 bits), and for Rekey SA we follow figure D-8.
-- `src/link-keys.training.json` is public. Its keys protect nothing.
+- Set ARSN and Rekey SA refuse a number in the upper half of the range on every SA (`BAD_SEQUENCE`).
+- `resynchronize` gives every SA a new key and starts its numbers at 0.
+- `src/link-keys.training.json` is public. Its keys protect nothing, and neither do the keys per spacecraft that `trainingKeyFileFor` derives from it.

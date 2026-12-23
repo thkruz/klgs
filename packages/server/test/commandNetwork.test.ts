@@ -104,9 +104,12 @@ describe('commands through the simulated ground network', () => {
   it('ends a capture at the time asked for', () => {
     const r = rig(true); r.run(2000); const early = r.g.network!.capture({ toMs: START + 1999 }); r.say(PING); r.run(3000);
     expect(Buffer.from(r.g.network!.capture({ toMs: START + 1999 }))).toEqual(Buffer.from(early)); expect(r.g.network!.capture().length).toBeGreaterThan(early.length);
-    // The network goes on when the clock of the computer is set back.
-    const all = r.g.network!.capture(); r.setClock(-3_600_000); r.run(1000);
-    expect(r.g.network!.capture({ toMs: START + 5000 - 3_600_000 }).length).toBeGreaterThanOrEqual(all.length);
+    // The network goes on when the clock of the computer is set back. It cannot know how much time passed until it first runs again,
+    // so a computer time is only right from then on.
+    // The end time is part of an export: the next command goes 1 ms after it.
+    r.setClock(-3_600_000); r.run(1000);
+    const then = START + 6000 - 3_600_000, mid = r.g.network!.capture(); r.setClock(1); r.say(PING); r.run(3000);
+    expect(Buffer.from(r.g.network!.capture({ toMs: then }))).toEqual(Buffer.from(mid)); expect(r.g.network!.capture().length).toBeGreaterThan(mid.length);
   });
   it('gives the capture to security positions, with TLS secrets only on request', async () => {
     const srv = await startServer({ port: 0, sessionsDir: folder(), schedulesDir, liveSchedule: false, broadcastMs: 50, network: true });

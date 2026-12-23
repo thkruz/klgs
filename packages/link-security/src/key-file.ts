@@ -1,4 +1,5 @@
-import { sameBytes } from './bytes';
+import { createHash } from 'node:crypto';
+import { sameBytes, uint } from './bytes';
 import { KEY_BYTES, type RandomSource } from './crypto';
 import { SecurityError } from './errors';
 import { keyKind, type KeyKind, type KeyState, type KeyStore } from './keys';
@@ -55,6 +56,16 @@ export class KeyFile {
 
 /** The public training keys of this package. Everyone has them, so they protect nothing. */
 export function trainingKeyFile(): KeyFile { return KeyFile.parse(training); }
+
+const TRAINING_LABEL = 'KLGS-PUBLIC-TRAINING-KEY';
+/** The public training keys of one spacecraft, so that frames for one do not pass the MAC of another. They protect nothing either. */
+export function trainingKeyFileFor(scid: number): KeyFile {
+  if (!Number.isInteger(scid) || scid < 0 || scid > 1023) throw new SecurityError('BAD_CHANNEL', `${scid} is not a spacecraft ID`);
+  const keys = training.keys.map((k) => ({
+    ...k, hex: createHash('sha256').update(TRAINING_LABEL).update(uint(scid, 2)).update(uint(k.id, 2)).update(Buffer.from(k.hex, 'hex')).digest('hex'),
+  }));
+  return KeyFile.parse({ ...training, keys });
+}
 
 /** 32 octets that no key in the store or the file has. A second equal draw means that the random source is broken. */
 export function freshKey(random: RandomSource, taken: (bytes: Uint8Array) => boolean): Uint8Array {

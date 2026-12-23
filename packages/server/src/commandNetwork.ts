@@ -189,7 +189,7 @@ export class CommandNetwork {
   /**
    * PCAPNG of the frames of one site, or of all, up to `toMs` in computer time. With `withKeys`, whoever has the file can read the TLS
    * sessions in it, also in a longer capture. There is no start time: a session can only be read with its first frames, which can be much
-   * older. After the clock of the computer was set back, `toMs` is right for times since then.
+   * older. After the clock of the computer was set back, `toMs` is right for times since the first `tick` that saw it.
    */
   capture(o: { site?: string; withKeys?: boolean; comment?: string; toMs?: number } = {}): Uint8Array {
     const tlsLines = o.withKeys ? ['ops', 'gateway'].flatMap((m) => tlsKeyLog(this.net.host(m, 'bundles'))) : undefined;
