@@ -410,7 +410,7 @@ export class Ground implements ReplayHost {
   flightConnected(id: TargetId, link: FlightLink, address?: string) {
     const s = this.t[id];
     if (s.link) { try { s.link.close(4003, 'replaced by a new connection'); } catch { /* ignore */ } }
-    s.link = link; s.hello = null; this.acksOut[id].reset();
+    s.link = link; s.hello = null; s.tm.connected(); this.acksOut[id].reset();
     const open = s.gaps[s.gaps.length - 1];
     if (open && open.endMs === null) open.endMs = this.now();
     this.ifaces.opened(id, classifyAddress(address, id));
