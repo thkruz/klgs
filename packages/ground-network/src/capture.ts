@@ -30,11 +30,13 @@ const toNs = (ms: number): bigint => {
 
 /** Keeps the frames of a network and writes them to one PCAPNG file. Pass `record` as `onFrame`. */
 export class NetworkCapture {
-  private frames: SiteFrame[] = [];
-  /** Frames at the start of the list that are gone. */
+  /** Null where a frame is gone, so that its memory is free at once. */
+  private frames: (SiteFrame | null)[] = [];
+  /** Number of places at the start of the list that are null. */
   private gone = 0;
   private bytes = 0;
-  private lastGoneNs: bigint | null = null;
+  /** The latest time of a dropped frame, for each site. A network that was restored can have gone back in time. */
+  private readonly lastGoneNs = new Map<string, bigint>();
   private readonly maxBytes: number;
 
   constructor(private readonly spec: Pick<NetworkSpec, 'sites' | 'machines'>, options: CaptureOptions = {}) {
@@ -46,9 +48,10 @@ export class NetworkCapture {
     this.frames.push(frame);
     this.bytes += frame.data.length + FRAME_COST;
     while (this.bytes > this.maxBytes) {
-      const old = this.frames[this.gone++];
+      const old = this.frames[this.gone]!, last = this.lastGoneNs.get(old.site);
+      this.frames[this.gone++] = null;
       this.bytes -= old.data.length + FRAME_COST;
-      this.lastGoneNs = old.timeNs;
+      if (last === undefined || old.timeNs > last) this.lastGoneNs.set(old.site, old.timeNs);
     }
     // Removing the first frame of a long list each time would be slow.
     if (this.gone > 1000 && this.gone * 2 > this.frames.length) { this.frames = this.frames.slice(this.gone); this.gone = 0; }
@@ -63,13 +66,17 @@ export class NetworkCapture {
     for (const id of sites) if (!this.spec.sites.some((s) => s.id === id)) throw new RangeError(`no such site: ${id}`);
     if (!sites.length) throw new RangeError('name at least one site');
     const from = o.fromMs === undefined ? null : toNs(o.fromMs), to = o.toMs === undefined ? null : toNs(o.toMs);
-    const packets = this.frames.slice(this.gone)
+    if (from !== null && to !== null && from > to) throw new RangeError('the export ends before it starts');
+    const packets = this.frames.filter((f) => f !== null)
       .filter((f) => sites.includes(f.site) && (from === null || f.timeNs >= from) && (to === null || f.timeNs <= to))
+      .sort((a, b) => (a.timeNs < b.timeNs ? -1 : a.timeNs > b.timeNs ? 1 : 0))
       .map((f) => ({ timeNs: f.timeNs, data: f.data, interfaceId: sites.indexOf(f.site) }));
     const comments = o.comment ? [o.comment] : [];
     // A reader must be able to tell a quiet network from missing frames.
-    if (this.lastGoneNs !== null && (from === null || from <= this.lastGoneNs)) {
-      comments.push(`Incomplete: frames up to ${new Date(Number(this.lastGoneNs / 1_000_000n)).toISOString()} were not kept.`);
+    const goneNs = sites.reduce<bigint | null>((max, id) => { const t = this.lastGoneNs.get(id); return t !== undefined && (max === null || t > max) ? t : max; }, null);
+    if (goneNs !== null && (from === null || from <= goneNs)) {
+      // Rounded up to the millisecond, so that no missing frame is later than it says.
+      comments.push(`Incomplete: some frames up to ${new Date(Number((goneNs + 999_999n) / 1_000_000n)).toISOString()} were not kept.`);
     }
     const keys = [...new Set(o.tlsKeyLog ?? [])];
     return writePcapng({

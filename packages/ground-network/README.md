@@ -46,7 +46,7 @@ A program is an object with the methods of `App`. It gets a `Host` to send, conn
 
 - **Save between calls.** `save`, `advanceTo` and `setPower` throw an error when a program or `onFrame` calls them, because an event can be half done at that moment. A packet on its way is saved and arrives once. A packet that arrived is not delivered again.
 - **Power.** A machine that is switched off loses its connections, timers and extra ports without telling the other end. It keeps `host.state`.
-- **Capture file.** `NetworkCapture` writes one PCAPNG file, with an interface for each site and the names of the machines. It keeps the last 64 MiB of frames unless you set `maxBytes`. When older frames are missing from an export, a second comment in the file says so. It is not part of `save`.
+- **Capture file.** `NetworkCapture` writes one PCAPNG file, with an interface for each site and the names of the machines. It keeps the last 64 MiB of frames unless you set `maxBytes`. When older frames of an exported site are missing, a comment in the file says so. It is not part of `save`.
 - **Several sites in one file.** A packet between two sites is then in the file twice, once from each site, and Wireshark marks the second one as a retransmission. Export one site to avoid that.
 - **Keys.** An export holds TLS keys only when you pass them as `tlsKeyLog`. Whoever gets the file can then read those sessions.
 - **Capture point.** `onFrame` gives the frames on the local network of a site, as a mirror port of its switch would. A packet between two sites appears once at each site.
