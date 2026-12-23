@@ -18,6 +18,20 @@ const send = (e: Entity, n: bigint, data: Uint8Array) => e.send({ destinationId:
 const finished = (events: EntityEvent[], role: string) => events.filter((e) => e.role === role && e.event.type === 'finished');
 
 describe('entity', () => {
+  it('sends one file after another, and a broken one does not block', () => {
+    const a = craft();
+    a.send({ destinationId: 1n, sequenceNumber: 1n, file: { size: 100, read: () => { throw new Error('EIO'); } }, sourceName: 'a', destinationName: 'a' }, 0);
+    send(a, 2n, file(96));
+    send(a, 3n, file(64));
+    const out: string[] = [];
+    for (let p = a.nextPdu(0); p; p = a.nextPdu(0)) {
+      const d = decodePdu(p);
+      out.push(`${d.sequenceNumber} ${d.type}`);
+    }
+    expect(out.filter((s) => !s.startsWith('1 '))).toEqual(['2 metadata', '2 fileData', '2 fileData', '2 fileData', '2 eof', '3 metadata', '3 fileData', '3 fileData', '3 eof']);
+    expect(out).toContain('1 eof');
+  });
+
   it('limits the open transactions, without answering for those it cannot take', () => {
     const a = craft({ maxTransactions: 2 });
     send(a, 1n, file(10));

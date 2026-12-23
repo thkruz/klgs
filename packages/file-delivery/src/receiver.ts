@@ -64,6 +64,9 @@ export interface ReceiverSnapshot {
   eof: { checksum: number; fileSize: number } | null;
   finished: Finished | null;
   finishedDue: boolean;
+  /** Where the last NAK sequence ended, and whether one was made. */
+  scope?: number;
+  asked?: boolean;
   timers: { ack: number | null; nak: number | null; inactivity: number | null; check: number | null };
   counts: { ack: number; nak: number; check: number };
 }
@@ -85,8 +88,10 @@ export class Receiver extends Transaction {
   private acks: PduBody[] = [];
   private naks: PduBody[] = [];
   private keepAliveDue = false;
-  /** Where the last NAK sequence before the EOF ended. */
+  /** Where the last NAK sequence ended. */
   private scope = 0;
+  /** A NAK sequence has been made, so missing Metadata has been asked for. */
+  private asked = false;
   private ackTimer: number | undefined;
   private ackCount = 0;
   private nakTimer: number | undefined;
@@ -152,7 +157,7 @@ export class Receiver extends Transaction {
     this.finished = {
       condition, canceled: true,
       delivery: completed ? this.finished!.delivery : 'incomplete',
-      fileStatus: completed ? this.finished!.fileStatus : condition === Condition.filestoreRejection ? 'rejected' : 'discarded',
+      fileStatus: completed ? this.finished!.fileStatus : condition === Condition.filestoreRejection ? 'rejected' : this.settings.cancelledFileStatus,
     };
     this.ackTimer = undefined;
     this.ackCount = 0;
@@ -208,12 +213,13 @@ export class Receiver extends Transaction {
   /** Builds one NAK sequence for [from, to), in as many PDUs as needed (4.6.4.3.3). */
   private nakSequence(from: number, to: number, evenIfEmpty = false): void {
     const requests = this.missing(from, to);
-    if (!requests.length && !evenIfEmpty) return;
+    if (!requests.length && !(evenIfEmpty && !this.naks.length)) return;
     const i = this.identity;
     const field = i.largeFile ? 8 : 4;
     const fixed = 4 + 2 * i.entityIdLength! + i.sequenceLength! + 1 + 2 * field + (i.crc ? 2 : 0);
     const each = Math.max(1, Math.floor((this.settings.maxPduSize - fixed) / (2 * field)));
-    this.naks = [];
+    // A sequence from zero covers whatever still waits to be sent; any other follows it.
+    if (from === 0) this.naks = [];
     let start = from;
     for (let at = 0; at === 0 || at < requests.length; at += each) {
       const part = requests.slice(at, at + each);
@@ -224,6 +230,8 @@ export class Receiver extends Transaction {
       this.naks.push({ type: 'nak', scope: { start, end }, requests: part });
       start = end;
     }
+    this.scope = start;
+    this.asked = true;
     this.nakTimer = undefined;
   }
 
@@ -251,10 +259,7 @@ export class Receiver extends Transaction {
     if (pdu.type === 'prompt') {
       if (this.eof || !this.acknowledged) return;
       if (pdu.response === 'keepAlive') this.keepAliveDue = true;
-      else {
-        this.nakSequence(this.scope, this.held.end, true);
-        this.scope = this.held.end;
-      }
+      else this.nakSequence(this.scope, this.held.end, true);
       return;
     }
     if (pdu.type === 'metadata') this.takeMetadata(pdu, nowMs);
@@ -272,7 +277,7 @@ export class Receiver extends Transaction {
     this.acks = acks;
     this.finishedDue = false;
     if (completed) return;
-    this.finished = { condition, delivery: 'incomplete', fileStatus: 'discarded', canceled: true };
+    this.finished = { condition, delivery: 'incomplete', fileStatus: this.settings.cancelledFileStatus, canceled: true };
     this.emitFinished();
   }
 
@@ -326,8 +331,10 @@ export class Receiver extends Transaction {
     if (complete) return;
     if (this.acknowledged) {
       // Deferred lost segment detection (4.6.4.6).
+      // It goes on from the last NAK sequence, and only if something was not asked for yet (4.6.4.6 a).
       this.nakCount = 0;
-      this.nakSequence(0, fileSize);
+      if ((!this.metadata && !this.asked) || this.held.gaps(this.scope, fileSize, 1).length) this.nakSequence(this.scope, fileSize);
+      else this.nakTimer = this.after(this.settings.nakTimeoutMs);
     } else {
       this.checkTimer = this.after(this.settings.checkTimeoutMs);
     }
@@ -401,12 +408,18 @@ export class Receiver extends Transaction {
       eof: this.eof ? { ...this.eof } : null,
       finished: this.finished ? { ...this.finished } : null,
       finishedDue: this.finishedDue,
+      scope: this.scope, asked: this.asked,
       timers: { ack: this.ackTimer ?? null, nak: this.nakTimer ?? null, inactivity: this.inactivityTimer ?? null, check: this.checkTimer ?? null },
       counts: { ack: this.ackCount, nak: this.nakCount, check: this.checkCount },
     };
   }
 
-  /** Goes on from a snapshot. The store must hold the octets of the ranges in it. Time since it does not count. */
+  /**
+   * Goes on from a snapshot. The store must hold the octets of the ranges in it. Time since it does not
+   * count. The first inactivity time after it is doubled, so that the sender's repeat of its EOF, which
+   * comes one inactivity time after the last thing it heard, gets here first. Save a snapshot after `receive` or `tick` and before you
+   * send what `nextPdu` returns: then nothing has been acknowledged that the snapshot does not know.
+   */
   static restore(s: ReceiverSnapshot, options: ReceiverOptions, nowMs: number): Receiver {
     if (s?.version !== 1) fail('version', 'unknown snapshot version');
     const r = new Receiver({
@@ -424,7 +437,9 @@ export class Receiver extends Transaction {
     r.finishedDue = s.finishedDue;
     r.ackTimer = s.timers.ack ?? undefined;
     r.nakTimer = s.timers.nak ?? undefined;
-    r.inactivityTimer = s.timers.inactivity ?? undefined;
+    r.inactivityTimer = s.timers.inactivity === null ? undefined : r.after(2 * r.settings.inactivityMs);
+    r.scope = s.scope ?? 0;
+    r.asked = s.asked ?? false;
     r.checkTimer = s.timers.check ?? undefined;
     r.ackCount = s.counts.ack;
     r.nakCount = s.counts.nak;

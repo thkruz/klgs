@@ -20,6 +20,21 @@ export class RangeSet {
     return fresh;
   }
 
+  /**
+   * Adds many ranges with one sort, and keeps the first `limit` separate ones; the rest are dropped.
+   * Returns the number of ranges looked at.
+   */
+  addAll(more: Range[], limit: number): number {
+    const all = [...this.list, ...more].sort((a, b) => a.start - b.start);
+    this.list.length = 0;
+    for (const r of all) {
+      const last = this.list.at(-1);
+      if (last && r.start <= last.end) last.end = Math.max(last.end, r.end);
+      else if (this.list.length < limit) this.list.push({ ...r });
+    }
+    return all.length;
+  }
+
   /** True when adding [start, end) would make one more separate range. */
   isIsland(start: number, end: number): boolean {
     return !this.list.some((r) => r.start <= end && r.end >= start);

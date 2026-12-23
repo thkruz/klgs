@@ -26,7 +26,7 @@ Entity IDs and sequence numbers are `bigint`. The caller allocates sequence numb
 | Receiving, repeated data, file size error | 4.6.1.2 | yes | transaction: counts repeated and overlapping segments once; declares a file size error |
 | Checksum failure | 4.6.1.2.8 | yes | transaction: fails the checksum; keeps the file when ignored |
 | Filestore rejection | 4.6.1.2.5 | yes | transaction: refuses a file above the limit; takes a store that fails |
-| NAK scopes and sequences over several PDUs | 4.6.4.3 | yes | transaction: splits a long NAK list; asks for lost data |
+| NAK scopes and sequences over several PDUs | 4.6.4.3 | yes | transaction: splits a long NAK list; asks for lost data; starts a NAK scope where the last one ended |
 | Incremental lost segment detection | 4.6.4.4 | partial | prompted only; immediate and asynchronous modes are not there |
 | Deferred lost segment detection, NAK limit | 4.6.4.6, 4.6.4.7 | yes | transaction: asks for lost data after the EOF; declares a NAK limit |
 | Keep Alive | 4.6.5 | partial | sent on a prompt and reported as an event; none sent periodically; no Keep Alive Limit fault |
@@ -44,3 +44,15 @@ Entity IDs and sequence numbers are `bigint`. The caller allocates sequence numb
 | Invalid Transmission Mode, Invalid File Structure faults | 4.6.1.2.2 | no | a receiver takes both modes; files have no structure here |
 | User operations (proxy, directory, remote control) | 6 | no | |
 | Segmentation control, flow label, store and forward | 4, 5 | no | optional |
+| Restart of the sending entity | - | no | a sender has no snapshot. The owner keeps a durable list of the files to send and its next sequence number; after a restart it sends each unfinished file again with a new sequence number, never the old one. The receiver ends the old transaction by inactivity |
+| Restart of the receiving entity | - | yes | save a snapshot after `receive` or `tick` and before sending what `nextPdu` returns, at least before an ACK (EOF) or a Finished PDU; the first inactivity time after a restore is doubled, so that the repeated EOF arrives before the receiver gives up; transaction: takes up a snapshot from before the EOF |
+| Repeat of an acknowledged EOF (addition, not in the book) | 4.7.1, 4.10 | yes | once, when the inactivity time runs out at the sender, before the fault. The book releases an acknowledged PDU (4.7.1 e) and asks the receiver to acknowledge every EOF (4.7.2); transaction: takes up a snapshot from before the EOF |
+| Status of a cancelled reception | 4.11.1.2.2 b | yes | `cancelledFileStatus`; the library only reports it, discarding the data is the caller's job; transaction: reports the chosen file status |
+| One file at a time | - | yes | `Entity` finishes the data of one file before it starts the next; entity: sends one file after another |
+| Resend list limit | 4.6.4.2.2 | yes | requests are rounded out to segment boundaries; at most 1024 pieces wait, the rest are asked for again by the NAK timer; transaction: bounds the work of hostile NAK PDUs |
+| Unreadable file source | 4.8 | yes | filestore rejection; transaction: rejects a source that cannot be read. With the `ignore` handler the read is tried again at the next turn |
+
+## Timer values
+
+`ackTimeoutMs` and `nakTimeoutMs` depend on the link rate, `segmentSize`, the number of open transactions and
+the octets the caller queues. The formula is on `Settings` in `src/transaction.ts`.

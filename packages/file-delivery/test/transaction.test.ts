@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CfdpError, Condition, MemoryStore, Receiver, Sender, bytesSource, decodePdu, messageToUser } from '../src';
-import type { Pdu, TransactionEvent } from '../src';
+import { CfdpError, Condition, MAX_RESEND_RANGES, MemoryStore, Receiver, Sender, bytesSource, decodePdu, encodePdu, messageToUser } from '../src';
+import type { Pdu, ReceiverSnapshot, TransactionEvent } from '../src';
 import { file, hex, pair } from './util';
 import type { PairOptions } from './util';
 
@@ -15,6 +15,8 @@ const delivered = (p: ReturnType<typeof pair>) => {
 const run = (o?: PairOptions, ms?: number) => { const p = pair(o); p.run(ms); return p; };
 const always = (type: string, from?: string): PairOptions['lose'] => (t, f) => t === type && (!from || f === from);
 const sent = (p: ReturnType<typeof pair>, type: string, from: string) => p.log.filter((s) => s.type === type && s.from === from).length;
+
+const peer = { sourceId: 1n, destinationId: 2n, sequenceNumber: 1n, mode: 'acknowledged' as const, crc: false, largeFile: false, segmentationControl: false, entityIdLength: 1, sequenceLength: 1 };
 
 describe('class 2', () => {
   it('delivers a file with its metadata and messages', () => {
@@ -227,6 +229,120 @@ describe('class 2', () => {
     expect(of(p.events.sender, 'keepAlive')).toHaveLength(1);
     const first = decodePdu(p.log.find((s) => s.type === 'nak')!.bytes);
     expect(first).toMatchObject({ requests: [{ start: 0, end: 16 }] });
+  });
+});
+
+describe('limits and restarts', () => {
+  it('takes up a snapshot from before the EOF', () => {
+    let lose = true;
+    const p = pair({ settings: { inactivityMs: 3000 }, lose: (t) => lose && t === 'finished' });
+    for (let i = 0; i < 4; i++) p.step();
+    const saved = JSON.parse(JSON.stringify(p.receiver.snapshot())) as ReceiverSnapshot;
+    expect(saved.eof).toBeNull();
+    while (!p.log.some((s) => s.type === 'ack' && s.from === 'receiver')) p.step();
+    lose = false;
+    let old = Receiver.restore(saved, { store: p.store, maxFileSize: 1 << 20, settings: { segmentSize: 16, inactivityMs: 3000 } }, p.now);
+    let repeats = 0;
+    let now = p.now;
+    while (now < p.now + 20_000 && !(p.sender.done && old.done)) {
+      now += 100;
+      p.sender.tick(now);
+      old.tick(now);
+      const down = p.sender.nextPdu(now);
+      if (down) {
+        if (decodePdu(down).type === 'eof') repeats++;
+        old.receive(down, now);
+      }
+      const up = old.nextPdu(now);
+      if (up) p.sender.receive(up, now);
+    }
+    expect(repeats).toBe(1);
+    expect(p.sender.report()).toMatchObject({ state: 'done', condition: 0 });
+    expect(old.report()).toMatchObject({ condition: 0, progress: 100 });
+    expect(hex(p.store.bytes())).toBe(hex(p.data));
+  });
+
+  it('repeats an acknowledged EOF once before it declares inactivity', () => {
+    const s = new Sender({ sourceId: 1n, destinationId: 2n, sequenceNumber: 1n, file: bytesSource(file(4)), sourceName: 'a', destinationName: 'b', settings: { inactivityMs: 1000 } });
+    while (s.nextPdu(0));
+    s.receive(encodePdu({ ...peer, direction: 'toSender', type: 'ack', directive: 'eof', condition: 0, status: 'active' }), 0);
+    s.tick(1000);
+    expect(decodePdu(s.nextPdu(1000)!)).toMatchObject({ type: 'eof', condition: 0 });
+    expect(of(s.takeEvents(), 'fault')).toHaveLength(0);
+    s.tick(2000);
+    expect(of(s.takeEvents(), 'fault')[0]).toMatchObject({ condition: Condition.inactivity });
+  });
+
+  it('bounds the work of hostile NAK PDUs', () => {
+    const s = new Sender({ sourceId: 1n, destinationId: 2n, sequenceNumber: 1n, file: bytesSource(file(5_000_000)), sourceName: 'a', destinationName: 'b' });
+    while (s.nextPdu(0));
+    const naks = 40;
+    const each = 4096;
+    for (let n = 0; n < naks; n++) {
+      // One octet in every other segment, so that nothing merges.
+      const requests = Array.from({ length: each }, (_, i) => ({ start: ((i + n) * 2048) % 4_999_000, end: (((i + n) * 2048) % 4_999_000) + 1 }));
+      s.receive(encodePdu({ ...peer, direction: 'toSender', type: 'nak', scope: { start: 0, end: 5_000_000 }, requests }), 0);
+    }
+    expect(s.nakWork).toBeLessThanOrEqual(naks * (each + MAX_RESEND_RANGES));
+    let repeats = 0;
+    for (let p = s.nextPdu(0); p; p = s.nextPdu(0)) if (decodePdu(p).type === 'fileData') repeats++;
+    expect(repeats).toBe(MAX_RESEND_RANGES);
+  });
+
+  it.each([
+    ['throws', () => { throw new Error('EIO'); }],
+    ['is short', () => file(1)],
+  ])('rejects a source that %s', (_, read) => {
+    const s = new Sender({ sourceId: 1n, destinationId: 2n, sequenceNumber: 1n, file: { size: 100, read }, sourceName: 'a', destinationName: 'b' });
+    expect(decodePdu(s.nextPdu(0)!).type).toBe('metadata');
+    expect(decodePdu(s.nextPdu(0)!)).toMatchObject({ type: 'eof', condition: Condition.filestoreRejection, fileSize: 0 });
+    expect(of(s.takeEvents(), 'fault')[0]).toMatchObject({ condition: Condition.filestoreRejection });
+  });
+
+  it('starts a NAK scope where the last one ended, and asks again from zero on the timer', () => {
+    const r = new Receiver({ ...peer, entityIdLength: 1, sequenceLength: 1 }, { store: new MemoryStore(), maxFileSize: 1000, settings: { nakTimeoutMs: 1000 } });
+    const down = { ...peer, direction: 'toReceiver' as const };
+    const data = (offset: number) => r.receive({ ...down, type: 'fileData', offset, data: file(10) }, 0);
+    const naks = (ms: number) => {
+      const out: Pdu[] = [];
+      for (let p = r.nextPdu(ms); p; p = r.nextPdu(ms)) out.push(decodePdu(p));
+      return out.filter((p) => p.type === 'nak').map((p) => ({ scope: p.scope, requests: p.requests }));
+    };
+    r.receive({ ...down, type: 'metadata', closureRequested: false, checksumType: 0, fileSize: 60, sourceName: 'a', destinationName: 'b', options: [] }, 0);
+    data(0);
+    data(20);
+    r.receive({ ...down, type: 'prompt', response: 'nak' }, 0);
+    expect(naks(0)).toEqual([{ scope: { start: 0, end: 30 }, requests: [{ start: 10, end: 20 }] }]);
+    const saved = JSON.parse(JSON.stringify(r.snapshot())) as ReceiverSnapshot;
+    expect(saved).toMatchObject({ scope: 30, asked: true });
+    data(40);
+    r.receive({ ...down, type: 'eof', condition: 0, checksum: 0, fileSize: 60 }, 0);
+    expect(naks(0)).toEqual([{ scope: { start: 30, end: 60 }, requests: [{ start: 30, end: 40 }, { start: 50, end: 60 }] }]);
+    r.tick(1000);
+    expect(naks(1000)).toEqual([{ scope: { start: 0, end: 60 }, requests: [{ start: 10, end: 20 }, { start: 30, end: 40 }, { start: 50, end: 60 }] }]);
+  });
+
+  it('sends no NAK after the EOF when every gap was asked for', () => {
+    const r = new Receiver({ ...peer, entityIdLength: 1, sequenceLength: 1 }, { store: new MemoryStore(), maxFileSize: 1000, settings: { nakTimeoutMs: 1000 } });
+    const down = { ...peer, direction: 'toReceiver' as const };
+    r.receive({ ...down, type: 'fileData', offset: 10, data: file(10) }, 0);
+    r.receive({ ...down, type: 'prompt', response: 'nak' }, 0);
+    while (r.nextPdu(0));
+    r.receive({ ...down, type: 'eof', condition: 0, checksum: 0, fileSize: 20 }, 0);
+    expect(decodePdu(r.nextPdu(0)!).type).toBe('ack');
+    expect(r.nextPdu(0)).toBeUndefined();
+    r.tick(1000);
+    expect(decodePdu(r.nextPdu(1000)!)).toMatchObject({ type: 'nak', scope: { start: 0, end: 20 } });
+  });
+
+  it.each(['discarded', 'retained'] as const)('reports the chosen file status of a cancelled reception: %s', (status) => {
+    for (const by of ['sender', 'receiver'] as const) {
+      const p = pair({ settings: { cancelledFileStatus: status } });
+      for (let i = 0; i < 3; i++) p.step();
+      (by === 'sender' ? p.sender : p.receiver).cancel(p.now);
+      p.run();
+      expect(of(p.events.receiver, 'finished')[0]!.fileStatus).toBe(status);
+    }
   });
 });
 

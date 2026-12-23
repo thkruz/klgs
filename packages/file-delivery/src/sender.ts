@@ -2,12 +2,18 @@
 import { ChecksumType, checksumAvailable, modularAdd } from './checksum';
 import { fail } from './errors';
 import { Condition, idLength } from './pdu';
-import type { ConditionCode, Pdu, PduBody, Tlv } from './pdu';
+import type { ConditionCode, Pdu, PduBody, Range, Tlv } from './pdu';
 import { RangeSet } from './ranges';
 import { Transaction } from './transaction';
 import type { Report, Settings } from './transaction';
 
-/** The file to send. `read` must return exactly `length` octets. */
+/** Most separate pieces waiting to be sent again. What a NAK asks for beyond this is dropped: the NAK timer asks again. */
+export const MAX_RESEND_RANGES = 1024;
+
+/**
+ * The file to send. `read` must return exactly `length` octets. A `read` that throws, or returns another
+ * number of octets, is a filestore rejection.
+ */
 export interface FileSource { size: number; read(offset: number, length: number): Uint8Array }
 
 export const bytesSource = (bytes: Uint8Array): FileSource => ({ size: bytes.length, read: (o, n) => bytes.subarray(o, o + n) });
@@ -43,6 +49,12 @@ export class Sender extends Transaction {
   private sent = 0;
   private sum = 0;
   private readonly resend = new RangeSet();
+  /** Ranges looked at while taking NAKs: the measure of that work. */
+  nakWork = 0;
+  /** The last `read` failed. */
+  private stalled = false;
+  /** The one EOF repeat after silence has been used. */
+  private probed = false;
   private eofDue = true;
   private eofSent = false;
   private eofAcked = false;
@@ -91,6 +103,11 @@ export class Sender extends Transaction {
     return this.metadataDue || this.eofDue || this.resend.list.length > 0 || this.promptDue !== undefined;
   }
 
+  /** True while the file has not been through once and can go on. An entity sends one such file at a time. */
+  get firstPass(): boolean {
+    return !this.finishedAll && this.cancelled === undefined && !this.eofSent && !this.suspended && !this.stalled;
+  }
+
   /** Sends a Prompt PDU: asks the receiver for a NAK or a Keep Alive (class 2). */
   prompt(response: 'nak' | 'keepAlive'): void {
     if (this.acknowledged && !this.finishedAll && this.cancelled === undefined) this.promptDue = response;
@@ -128,10 +145,25 @@ export class Sender extends Transaction {
     this.ackTimer = this.checkTimer = this.inactivityTimer = undefined;
   }
 
-  private read(offset: number, length: number): Uint8Array {
-    const data = this.file.read(offset, length);
-    if (data.length !== length) fail('field', `file source gave ${data.length} octets, ${length} wanted`);
-    return data;
+  /** The octets, or undefined after a filestore rejection was declared. */
+  private read(offset: number, length: number, nowMs: number): Uint8Array | undefined {
+    try {
+      const data = this.file.read(offset, length);
+      if (data.length === length) {
+        this.stalled = false;
+        return data;
+      }
+    } catch {
+      // The same as the wrong number of octets.
+    }
+    this.stalled = true;
+    this.fault(Condition.filestoreRejection, nowMs);
+    return undefined;
+  }
+
+  /** What goes out in place of file data that could not be read: the EOF (cancel), if that is the handler. */
+  private unreadable(): PduBody | undefined {
+    return this.cancelled !== undefined && !this.finishedAll ? this.issueEof() : undefined;
   }
 
   private eof(): PduBody {
@@ -160,7 +192,7 @@ export class Sender extends Transaction {
     return pdu;
   }
 
-  protected produce(): PduBody | undefined {
+  protected produce(nowMs: number): PduBody | undefined {
     const ack = this.acks.shift();
     if (ack) return ack;
     if (this.finishedAll) return undefined;
@@ -178,10 +210,14 @@ export class Sender extends Transaction {
     // A repeat of the EOF goes before repeated file data.
     if (this.eofSent && this.eofDue) return this.issueEof();
     const again = this.resend.shift(this.settings.segmentSize);
-    if (again) return { type: 'fileData', offset: again.start, data: this.read(again.start, again.end - again.start) };
+    if (again) {
+      const data = this.read(again.start, again.end - again.start, nowMs);
+      return data ? { type: 'fileData', offset: again.start, data } : this.unreadable();
+    }
     if (this.sent < this.file.size) {
       const offset = this.sent;
-      const data = this.read(offset, Math.min(this.settings.segmentSize, this.file.size - offset));
+      const data = this.read(offset, Math.min(this.settings.segmentSize, this.file.size - offset), nowMs);
+      if (!data) return this.unreadable();
       this.sum = modularAdd(this.sum, offset, data);
       this.sent += data.length;
       return { type: 'fileData', offset, data };
@@ -217,11 +253,16 @@ export class Sender extends Transaction {
       this.eofDue = false;
       this.ackTimer = undefined;
     } else if (pdu.type === 'nak') {
+      const size = this.settings.segmentSize;
+      const wanted: Range[] = [];
       for (const r of pdu.requests) {
         // Start and end of zero asks for the Metadata PDU. Data not sent yet is on its way anyway.
-        if (r.start === 0 && r.end === 0) this.metadataDue = true;
-        else this.resend.add(r.start, Math.min(r.end, this.sent));
+        if (r.start === 0 && r.end === 0) { this.metadataDue = true; continue; }
+        const end = Math.min(r.end, this.sent);
+        // Rounded out to segment boundaries (4.6.4.2.2), so that many small requests become few.
+        if (r.start < end) wanted.push({ start: r.start - (r.start % size), end: Math.min(this.sent, Math.ceil(end / size) * size) });
       }
+      this.nakWork += this.resend.addAll(wanted, MAX_RESEND_RANGES);
     } else if (pdu.type === 'keepAlive') {
       this.emit({ type: 'keepAlive', progress: pdu.progress });
     }
@@ -245,7 +286,12 @@ export class Sender extends Transaction {
       // While there is still something to send, silence from the receiver is normal.
       const busy = this.resend.list.length > 0 || this.metadataDue;
       this.inactivityTimer = this.after(this.settings.inactivityMs);
-      if (!busy) this.fault(Condition.inactivity, nowMs);
+      if (busy) return;
+      // Not in the book: the EOF goes once more, in case the receiver restarted from a state without it.
+      if (this.eofAcked && !this.probed) {
+        this.probed = true;
+        this.eofDue = true;
+      } else this.fault(Condition.inactivity, nowMs);
     }
   }
 }

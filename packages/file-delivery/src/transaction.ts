@@ -6,7 +6,18 @@ import type { AckStatus, ConditionCode, DeliveryCode, FileStatus, Header, Mode, 
 
 export type FaultHandler = 'cancel' | 'suspend' | 'ignore' | 'abandon';
 
-/** The settings of table 8-1 and 8-2 that this library uses. Times are time in contact, not suspended. */
+/**
+ * The settings of table 8-1 and 8-2 that this library uses. Times are time in contact, not suspended.
+ *
+ * A timer starts when `nextPdu` hands a PDU out, not when it leaves the antenna. With a link of R bits/s,
+ * a round trip light time T, B octets the caller queues ahead of the link, N open transactions and PDUs of
+ * at most P octets (`segmentSize` plus header, or `maxPduSize`), take for each direction:
+ *   wait = (B + N * P) * 8 / R
+ * `ackTimeoutMs` must be more than T + wait up + wait down + the time the peer takes to answer.
+ * `nakTimeoutMs` must be more than that plus M * 8 / R of the data direction, where M is the octets one NAK
+ * sequence can ask for; a shorter time asks again for data that is on its way.
+ * `inactivityMs` must be more than the longest of these, and should be the same at both ends.
+ */
 export interface Settings {
   /** Time to wait for an ACK before the PDU is sent again, and how often it is sent again. */
   ackTimeoutMs: number;
@@ -22,12 +33,18 @@ export interface Settings {
   segmentSize: number;
   /** Most octets in one NAK PDU. A longer list goes in several. */
   maxPduSize: number;
+  /**
+   * The file status reported for a cancelled reception that is not a filestore rejection. The library
+   * deletes nothing: with `discarded`, throwing the incomplete data away is the caller's job.
+   */
+  cancelledFileStatus: 'discarded' | 'retained';
   faultHandlers: Partial<Record<ConditionCode, FaultHandler>>;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   ackTimeoutMs: 5000, ackLimit: 5, nakTimeoutMs: 10_000, nakLimit: 5, inactivityMs: 600_000,
-  checkTimeoutMs: 10_000, checkLimit: 5, segmentSize: 1024, maxPduSize: 1100, faultHandlers: {},
+  checkTimeoutMs: 10_000, checkLimit: 5, segmentSize: 1024, maxPduSize: 1100,
+  cancelledFileStatus: 'discarded', faultHandlers: {},
 };
 
 export type TransactionEvent =

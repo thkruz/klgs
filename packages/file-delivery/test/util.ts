@@ -17,7 +17,7 @@ export function random(seed: number): () => number {
   };
 }
 
-export interface Sent { t: number; from: 'sender' | 'receiver'; lost: boolean; bytes: Uint8Array; type: string }
+export interface Sent { t: number; from: 'sender' | 'receiver'; lost: boolean; bytes: Uint8Array; type: string; received?: Uint8Array }
 
 export interface PairOptions {
   data?: Uint8Array;
@@ -26,6 +26,10 @@ export interface PairOptions {
   maxFileSize?: number;
   /** True to lose a PDU. `n` counts PDUs of that type from that side, from 0. */
   lose?(type: string, from: 'sender' | 'receiver', n: number): boolean;
+  /** Octets the far end gets in place of the ones sent. */
+  tamper?(type: string, n: number, octets: Uint8Array): Uint8Array | undefined;
+  /** Runs at the start of each step. */
+  act?(ms: number, sender: Sender, receiver: Receiver | undefined): void;
 }
 
 /** A sender and a receiver joined by a link with no delay, one PDU each way every 100 ms. */
@@ -50,14 +54,17 @@ export function pair(o: PairOptions = {}) {
     const n = counts.get(key) ?? 0;
     counts.set(key, n + 1);
     const lost = o.lose?.(pdu.type, from, n) ?? false;
-    log.push({ t: now, from, lost, bytes: octets, type: pdu.type });
+    const changed = o.tamper?.(pdu.type, n, octets);
+    log.push({ t: now, from, lost, bytes: octets, type: pdu.type, ...(changed ? { received: changed } : {}) });
     if (lost) return;
+    if (changed) octets = changed;
     if (from === 'receiver') return sender.receive(octets, now);
     receiver ??= new Receiver(pdu, { store, maxFileSize: o.maxFileSize ?? 1 << 20, settings });
     receiver.receive(octets, now);
   };
   const step = () => {
     now += 100;
+    o.act?.(now, sender, receiver);
     sender.tick(now);
     receiver?.tick(now);
     const down = sender.nextPdu(now);

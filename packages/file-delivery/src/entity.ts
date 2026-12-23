@@ -33,6 +33,8 @@ export class Entity {
   private replies: Uint8Array[] = [];
   private frozenAt: number | undefined;
   private turn = 0;
+  /** The sender whose file is going through for the first time. */
+  private sending: string | undefined;
 
   constructor(private readonly options: EntityOptions) {
     int(options.maxTransactions, 'maximum transactions', 100_000, 1);
@@ -146,14 +148,28 @@ export class Entity {
     this.reap();
   }
 
-  /** The next PDU of any transaction, taking turns. */
+  /** One file goes through before the next one starts; a file that cannot go on gives way. */
+  private currentFile(): Sender | undefined {
+    const held = this.sending === undefined ? undefined : this.senders.get(this.sending);
+    if (held?.firstPass) return held;
+    const next = [...this.senders.values()].find((s) => s.firstPass);
+    this.sending = next?.key;
+    return next;
+  }
+
+  /**
+   * The next PDU of any transaction, taking turns. The data of one file is finished before the next one
+   * starts; repeats and directives of the others still get their turn.
+   */
   nextPdu(nowMs: number): Uint8Array | undefined {
     if (this.frozenAt !== undefined) return undefined;
     const reply = this.replies.shift();
     if (reply) return reply;
     const list = this.all();
+    const current = this.currentFile();
     for (let i = 0; i < list.length; i++) {
       const t = list[(this.turn + i) % list.length]!;
+      if (t instanceof Sender && t !== current && t.firstPass) continue;
       const pdu = t.nextPdu(nowMs);
       if (pdu) {
         this.turn = (this.turn + i + 1) % list.length;
