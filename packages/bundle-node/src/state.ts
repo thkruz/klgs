@@ -41,6 +41,8 @@ export interface LtpSender {
   last: Uint8Array;
   /** Reports that were answered. */
   reports: number[];
+  /** Parts of the block that reports claim, from start to end, in order. */
+  claimed: [number, number][];
   tries: number;
   timer: number;
 }

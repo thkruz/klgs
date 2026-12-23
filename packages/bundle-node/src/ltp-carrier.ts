@@ -10,6 +10,8 @@ import type { Carrier, LtpReceiver, LtpSender } from './state';
 /** Leaves room for the headers in one Ethernet frame. */
 const SEGMENT = 1400;
 const MAX_TRIES = 5;
+/** A session with more reports than this does not get better. */
+const MAX_REPORTS = 50;
 /** A receiver stays this long after its last segment, to answer a repeated checkpoint. */
 const RECEIVER_MS = 120_000;
 
@@ -22,7 +24,7 @@ export class LtpCarrier {
   send(h: Host, next: number, key: string, block: Uint8Array): void {
     const state = stateOf(h), number = state.ltpNumber++, checkpoint = 1 + Math.floor(h.random() * 16_383);
     const segments = splitBlock(block, { session: this.session(number), maxData: SEGMENT, firstCheckpoint: checkpoint });
-    const s: LtpSender = { next, key, block, checkpoint, last: new Uint8Array(0), reports: [], tries: 0, timer: 0 };
+    const s: LtpSender = { next, key, block, checkpoint, last: new Uint8Array(0), reports: [], claimed: [], tries: 0, timer: 0 };
     state.ltpSend[number] = s;
     this.transmit(h, number, s, segments);
   }
@@ -45,12 +47,7 @@ export class LtpCarrier {
   sendTimer(h: Host, value: string): void {
     const [number, timer] = value.split(' ').map(Number), s = stateOf(h).ltpSend[number];
     if (s?.timer !== timer) return;
-    if (++s.tries > MAX_TRIES) {
-      delete stateOf(h).ltpSend[number];
-      h.sendTo(this.machineOf(s.next), LTP_UDP_PORT, encodeLtp({ kind: 'cancel', session: this.session(number), by: 'sender', reason: CancelReason.retransmissionLimit }), LTP_UDP_PORT);
-      this.up.failed(h, s.next, s.key, 'no answer');
-      return;
-    }
+    if (++s.tries > MAX_TRIES) { this.cancel(h, number, s, 'no answer'); return; }
     h.sendTo(this.machineOf(s.next), LTP_UDP_PORT, s.last, LTP_UDP_PORT);
     this.wait(h, number, s);
   }
@@ -71,12 +68,29 @@ export class LtpCarrier {
     this.wait(h, number, s);
   }
 
+  private cancel(h: Host, number: number, s: LtpSender, reason: string): void {
+    delete stateOf(h).ltpSend[number];
+    h.sendTo(this.machineOf(s.next), LTP_UDP_PORT, encodeLtp({ kind: 'cancel', session: this.session(number), by: 'sender', reason: CancelReason.retransmissionLimit }), LTP_UDP_PORT);
+    this.up.failed(h, s.next, s.key, reason);
+  }
+
   private report(h: Host, number: number, s: LtpSender, r: ReportSegment): void {
     // Only an answer to a checkpoint of this session counts, and only once.
     if (s.reports.includes(r.serial) || r.checkpoint > s.checkpoint || r.upper > s.block.length) return;
     s.reports.push(r.serial);
+    // RFC 5326 section 6.12: all reports together must claim the whole block. One report can be about a part of it.
+    const claimed: [number, number][] = [];
+    const claims = r.claims.map((x): [number, number] => [r.lower + x.offset, r.lower + x.offset + x.length]);
+    for (const [start, end] of [...s.claimed, ...claims].sort((a, b) => a[0] - b[0])) {
+      const last = claimed.at(-1);
+      if (last && start <= last[1]) last[1] = Math.max(last[1], end); else claimed.push([start, end]);
+    }
+    s.claimed = claimed;
+    if (claimed.length === 1 && claimed[0][0] === 0 && claimed[0][1] >= s.block.length) { delete stateOf(h).ltpSend[number]; this.up.done(h, s.next, s.key); return; }
+    if (s.reports.length > MAX_REPORTS) { this.cancel(h, number, s, 'too many reports'); return; }
     const missing = resendMissing(s.block, r, { session: this.session(number), maxData: SEGMENT, checkpoint: s.checkpoint + 1 });
-    if (!missing.length) { delete stateOf(h).ltpSend[number]; this.up.done(h, s.next, s.key); return; }
+    // Nothing is missing in this part. The checkpoint that is out still brings a report about the rest.
+    if (!missing.length) return;
     s.checkpoint++; s.tries = 0;
     this.transmit(h, number, s, missing);
   }
