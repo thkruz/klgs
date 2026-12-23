@@ -1,5 +1,6 @@
 /** Types shared between the server and the console (browser). JSON only. */
 import type { ContactRecord, ReceiveChainView, StationView } from '@klgs/station/types';
+export type { ContactRecord, ReceiveChainView } from '@klgs/station/types';
 import type { ProcedureView, RunAction } from './procedures/types';
 export type TargetId = 'sim' | 'phone' | 'bench' | 'hackrf' | 'replay';
 export type Role = 'operator' | 'instructor';
