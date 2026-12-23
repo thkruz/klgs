@@ -100,6 +100,10 @@ describe('commands through the simulated ground network', () => {
     const got: string[] = [], n = new CommandNetwork({ startMs: START, onUplink: (id, b) => { got.push(`${id} ${b[0]}`); } });
     n.send('phone', Uint8Array.of(7), START, 'a'); n.send('sim', Uint8Array.of(8), START, 'b'); n.tick(START + 1000); expect(got).toEqual(['phone 7', 'sim 8']);
   });
+  it('ends a capture at the time asked for', () => {
+    const r = rig(true); r.run(2000); const early = r.g.network!.capture({ toMs: START + 1999 }); r.say(PING); r.run(3000);
+    expect(Buffer.from(r.g.network!.capture({ toMs: START + 1999 }))).toEqual(Buffer.from(early)); expect(r.g.network!.capture().length).toBeGreaterThan(early.length);
+  });
   it('gives the capture to security positions, with TLS secrets only on request', async () => {
     const srv = await startServer({ port: 0, sessionsDir: folder(), schedulesDir, liveSchedule: false, broadcastMs: 50, network: true });
     const off = await startServer({ port: 0, sessionsDir: folder(), schedulesDir, liveSchedule: false });

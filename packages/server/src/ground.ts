@@ -29,7 +29,7 @@ import type { TelemetryKind } from '@klgs/mission-klsat/telemetry';
 import { TokenStore } from './pairing';
 import { CommandNetwork } from './commandNetwork';
 import { PassPlans, scheduleWindows } from './passPlans';
-import type { PassPlansSnapshot } from './passPlans';
+import type { Pass, PassPlansSnapshot } from './passPlans';
 import { ImageCache } from '@klgs/payload/imageCache';
 import { AttitudeResolver } from './attitudeResolver';
 import { HistoryStore, channelCatalog, ingestFile } from './history';
@@ -50,6 +50,7 @@ import { PlaybackAck } from './playbackAck';
 import { RadioLink } from './radioLink';
 import type { RadioSaved } from './radioLink';
 import { ContactRecorder, DEFAULT_SHOWER } from '@klgs/station';
+import type { ContactRecord } from '@klgs/station';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
@@ -110,6 +111,21 @@ const SCHEDULE_ACK_MS = 10_000;
 
 /** Contacts in the view, which goes to every console several times a second. The run file has more. */
 const CONTACTS_SHOWN = 10;
+
+/** The passes of one target, and its clock: at `sentAtMs` in computer time the mission stood at `startUtcMs`. */
+export interface PassRecord {
+  startUtcMs: number;
+  /** Mission seconds in one second. */
+  rate: number;
+  sentAtMs: number;
+  /** Null while the spacecraft did not acknowledge the schedule. */
+  ackAtMs: number | null;
+  /** Mission time now. */
+  nowMs: number;
+  passes: Pass[];
+  /** The contacts the station recorded, newest first, in mission time. Null without a modeled radio link. */
+  contacts: ContactRecord[] | null;
+}
 
 interface Assembly { chunkCount: number; totalLength: number; crc: number; chunks: Map<number, Uint8Array>; status: ImageInfo['status']; computed: number | null; detail: string; lastChunkAt: number; /** when the missing chunks were asked for */ askedAt?: number }
 interface TargetState {
@@ -885,6 +901,14 @@ export class Ground implements ReplayHost {
   }
   /** The plan of one pass with every change, for a console that shows it. */
   commandPlan(id: SentTarget, passId: string) { return this.plans[id].plan(passId); }
+  /** The passes of the uploaded schedule in mission time, with what ties mission time to the time of this computer. Null before an upload. */
+  passRecord(id: SentTarget): PassRecord | null {
+    const s = this.t[id], sent = s.scheduleSent; if (!sent) return null;
+    return {
+      startUtcMs: sent.schedule.startUtcMs, rate: sent.schedule.rate, sentAtMs: sent.sentAtMs, ackAtMs: sent.ackAtMs,
+      nowMs: this.plans[id].view().nowMs, passes: this.plans[id].passes(), contacts: s.radio ? s.contacts.records() : null,
+    };
+  }
   private handleQueue(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'command_queue' }>, target?: TargetId): string | null {
     const id = target ?? this.selected; if (!id) return 'no target selected';
     if (id !== 'sim' && id !== 'phone') return this.commandLink(id).disabled;

@@ -16,7 +16,7 @@ export interface PassPlansHost {
   /** The predicted passes, oldest first. */
   windows(): PassWindow[];
 }
-interface Pass extends PassWindow { id: string }
+export interface Pass extends PassWindow { id: string }
 
 /** The command plans of one target, with an id for each predicted pass that stays when a new prediction moves the pass. */
 export class PassPlans<C extends CommandHeader> {
@@ -31,7 +31,8 @@ export class PassPlans<C extends CommandHeader> {
     return { ...this.plans.snapshot(), known: [...this.known].map(([passId, k]) => ({ passId, window: { ...k.window }, sent: [...k.sent] })) };
   }
 
-  private passes(): Pass[] {
+  /** Every pass in the schedule, oldest first, also those that are over or have no plan. */
+  passes(): Pass[] {
     const windows = this.host.windows(), ids = new Map<PassWindow, string>(), used = new Set(this.known.keys()), matched = new Set<string>();
     const common = windows.flatMap((w) => [...this.known].map(([id, k]) => ({ w, id, ms: Math.min(w.endMs, k.window.endMs) - Math.max(w.startMs, k.window.startMs) })));
     // The pair with the most time in common goes first.

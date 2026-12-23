@@ -117,9 +117,12 @@ export class CommandNetwork {
 
   /** Sites that `capture` takes. */
   get sites(): string[] { return this.spec.sites.map((s) => s.id); }
-  /** PCAPNG of the frames of one site, or of all. With `withKeys`, whoever has the file can read the TLS sessions in it. */
-  capture(o: { site?: string; withKeys?: boolean; comment?: string } = {}): Uint8Array {
+  /**
+   * PCAPNG of the frames of one site, or of all, up to `toMs` in computer time. With `withKeys`, whoever has the file can read the TLS
+   * sessions in it. There is no start time: a session can only be read with its first frames, which can be much older.
+   */
+  capture(o: { site?: string; withKeys?: boolean; comment?: string; toMs?: number } = {}): Uint8Array {
     const tlsLines = o.withKeys ? ['ops', 'gateway'].flatMap((m) => tlsKeyLog(this.net.host(m, 'bundles'))) : undefined;
-    return this.recorder.export({ sites: o.site ? [o.site] : undefined, comment: o.comment, tlsKeyLog: tlsLines && [...new Set(tlsLines)] });
+    return this.recorder.export({ sites: o.site ? [o.site] : undefined, comment: o.comment, toMs: o.toMs, tlsKeyLog: tlsLines && [...new Set(tlsLines)] });
   }
 }

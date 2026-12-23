@@ -134,6 +134,26 @@ describe('command plans in a ground session', () => {
     expect(r.say({ type: 'command_plan', action: 'create', passId: pass.id, command: PING, startMs: pass.startMs, endMs: pass.endMs })).toBeNull();
     r.upload(); expect(r.g.commandPlan('sim', pass.id)!.draft).toHaveLength(1);
   });
+  it('gives every pass of the uploaded schedule, with its clock', () => {
+    const r = session(); expect(r.g.passRecord('sim')).toBeNull(); r.upload();
+    r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId }));
+    const before = r.g.passRecord('sim')!, shown = r.view().commandPlans!.passes.map((p) => p.id);
+    expect(before).toMatchObject({ sentAtMs: START, ackAtMs: START, nowMs: before.startUtcMs, contacts: null }); expect(before.passes.map((p) => p.id)).toEqual(expect.arrayContaining(shown));
+    const first = before.passes[0]; r.step((first.endMs - before.startUtcMs) / before.rate + 5000);
+    const after = r.g.passRecord('sim')!; expect(after.nowMs).toBeGreaterThan(first.endMs);
+    expect(r.view().commandPlans!.passes.map((p) => p.id)).not.toContain(first.id); expect(after.passes).toEqual(before.passes);
+    expect(r.g.passRecord('phone')).toBeNull();
+  });
+  it('lets the host program answer requests of its own, from this computer only', async () => {
+    const srv = await startServer({ port: 0, sessionsDir: folder(), schedulesDir, liveSchedule: false,
+      routes: (req, res, url, ground) => { if (url.pathname !== '/api/own') return false; res.end(`${req.method} ${ground.missionId}`); return true; } });
+    try {
+      const at = (path: string, init?: RequestInit) => fetch(`http://localhost:${srv.port}${path}`, init);
+      expect(await (await at('/api/own')).text()).toBe(`GET ${srv.ground.missionId}`); expect(await (await at('/api/own', { method: 'POST' })).text()).toMatch(/^POST /u);
+      expect((await at('/api/own', { headers: { origin: 'http://elsewhere.test' } })).status).toBe(403);
+      expect((await at('/api/state')).status).toBe(200); expect((await at('/api/state', { method: 'POST' })).status).toBe(405);
+    } finally { await srv.close(); }
+  });
   it('gives a whole plan over HTTP', async () => {
     const srv = await startServer({ port: 0, sessionsDir: folder(), schedulesDir, liveSchedule: false });
     try {
