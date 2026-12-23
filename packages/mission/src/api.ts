@@ -78,6 +78,31 @@ export interface SecurityEvent {
   text: string;
 }
 
+/** Limits of the shared security incidents. At a limit the server refuses; it drops nothing. */
+export const MAX_INCIDENTS = 30;
+export const MAX_INCIDENT_NOTES = 50;
+export const MAX_INCIDENT_EVENTS = 50;
+/** Longest title, note and finding, in characters, after trimming. */
+export const MAX_INCIDENT_TITLE = 80;
+export const MAX_INCIDENT_NOTE = 500;
+export const MAX_INCIDENT_FINDING = 500;
+
+export interface IncidentNote { atMs: number; role: Role; position: ConsolePosition; text: string }
+/** A shared record of one security matter: what was seen, what the team noted and what it found. */
+export interface Incident {
+  id: number;
+  openedAtMs: number;
+  openedBy: { role: Role; position: ConsolePosition };
+  title: string;
+  /** The target of the linked events when they all have the same one, otherwise null; without events, the target selected at opening. */
+  target: TargetId | null;
+  /** Copies of the linked security events as they were when linked, because the log is bounded. */
+  events: SecurityEvent[];
+  notes: IncidentNote[];
+  /** A closed incident takes no change. */
+  closed: { atMs: number; role: Role; position: ConsolePosition; finding: string } | null;
+}
+
 /** One try to send a command: sent or refused, first send or resend. */
 export interface CommandAttempt {
   atMs: number;
@@ -466,6 +491,8 @@ export interface Snapshot {
   replay: ReplayStatus | null;
   /** The security log, newest first. Only for CYBER, FLIGHT and the instructor. */
   security?: SecurityEvent[];
+  /** Security incidents, newest first. Sent to the consoles that get the security log. */
+  incidents?: Incident[];
   /** True when this console views the replay target (it opened the replay or chose it); other consoles keep their live target. */
   replayViewing: boolean;
   instructor?: InstructorView;
@@ -492,6 +519,11 @@ export type ClientMessage =
   | { type: 'command_queue'; action: 'pause'; reason?: string }
   /** resume sends a command that failed again, skip drops it and goes on, clear drops every command that is not out. */
   | { type: 'command_queue'; action: 'resume' | 'skip' | 'clear' }
+  /** Shared security incidents. CYBER and the instructor open, link and close; FLIGHT adds notes too. Event ids are those of the security log. */
+  | { type: 'incident'; action: 'open'; title: string; eventIds?: number[] }
+  | { type: 'incident'; action: 'note'; id: number; text: string }
+  | { type: 'incident'; action: 'link'; id: number; eventIds: number[] }
+  | { type: 'incident'; action: 'close'; id: number; finding: string }
   | { type: 'proc'; action: RunAction; procedureId?: string; singleStep?: boolean; text?: string }
   | { type: 'new_token' }
   | { type: 'ack_caution' }

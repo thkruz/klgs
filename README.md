@@ -129,6 +129,17 @@ An operator can queue commands for a spacecraft before contact. The ground sends
 
 The CYBER and FLIGHT positions and the instructor get a log of refused connections and requests, spacecraft connections, tries without authority, command holds and overrides, unreadable packets, and answers to commands this ground did not send. The same event within a minute raises the count of its row. The log holds network addresses but never a pairing token.
 
+## Security incidents
+
+The team records a security matter as an incident: a title, copies of the security log events that belong to it, notes and, at the end, a finding. The consoles that get the security log also get the incidents, newest first.
+
+- CYBER and the instructor open an incident, link events to it and close it. CYBER, FLIGHT and the instructor add notes. The server refuses everyone else, and the security log has the refusal.
+- Only events that the console's security log shows can be linked. The incident keeps a copy of each, as it was when linked, because the log is bounded. An unknown event or incident number refuses the whole message.
+- The incident's target is that of its events when they all have the same one, and none when they differ. An incident without events takes the target selected when it was opened.
+- A closed incident takes no change and cannot be reopened.
+- A session holds at most 30 incidents. An incident holds at most 50 notes and 50 events. A title has at most 80 characters, a note or a finding 500. At a limit the server refuses, and nothing is dropped.
+- An incident changes nothing else. Every change is in the session's event log, and a restarted server keeps the incidents.
+
 ## KLSAT protocol
 
 The `klsat` repository owns the wire protocol. `missions/klsat/protocol` is a copy, and `SOURCE` in that folder names the commit it came from. Change the protocol in `klsat`, then run `npm run protocol:sync`.

@@ -19,6 +19,7 @@ import { CommandIds, Commanding, operatorAudit } from '@klgs/mission/commanding'
 import { SecurityLog, attemptReport, queueReport, seesSecurity } from '@klgs/mission/security';
 import type { SecurityReport } from '@klgs/mission/security';
 import { CommandQueue } from '@klgs/mission/commandQueue';
+import { Incidents } from '@klgs/mission/incidents';
 import type { QueueSnapshot } from '@klgs/mission/commandQueue';
 import type { CommandingSnapshot, CommandLink, CommandOptions, LinkMode, Resend } from '@klgs/mission/commanding';
 import { INSTRUCTOR_OPS, KLSAT_COMMANDS, verificationReport } from '@klgs/mission-klsat/commands';
@@ -192,6 +193,7 @@ export class Ground implements ReplayHost {
     this.ifaces.tx(id, json.length, false);
   }));
   private securityLog = new SecurityLog(() => this.now());
+  private incidents = new Incidents(() => this.now());
   /** Command log, refusal rules and sending, per target (see mission/commanding.ts). */
   private commanding: Record<TargetId, Commanding<Command>> = byTarget((id) => this.commandingFor(id));
   /** Commands that wait for contact (see mission/commandQueue.ts). */
@@ -293,6 +295,7 @@ export class Ground implements ReplayHost {
     for (const id of ['sim', 'phone'] as const) { const h = r.hold?.[id]; if (h) this.t[id].hold = { armedS: h.armedS ?? null, untilMs: h.untilMs ?? null, procedure: !!h.procedure }; }
     for (const id of ['sim', 'phone'] as const) { this.t[id].radioSaved = r.stations?.[id]; this.t[id].contacts = new ContactRecorder(r.contacts?.[id]); }
     if (r.security) this.securityLog = new SecurityLog(() => this.now(), r.security);
+    if (r.incidents) this.incidents = new Incidents(() => this.now(), r.incidents);
     if (r.commands) {
       for (const id of TARGETS) { const saved = r.commands.targets[id]; if (saved) this.commanding[id] = this.commandingFor(id, saved); }
       this.commandIds.skipTo(r.commands.nextId);
@@ -327,7 +330,7 @@ export class Ground implements ReplayHost {
         schedule: this.schedule, scheduleMeta: this.scheduleMeta, sent, hold,
         commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
         queues: { sim: this.queues.sim.snapshot(), phone: this.queues.phone.snapshot() },
-        security: this.securityLog.snapshot(), stations, contacts,
+        security: this.securityLog.snapshot(), incidents: this.incidents.snapshot(), stations, contacts,
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
   }
@@ -377,6 +380,22 @@ export class Ground implements ReplayHost {
   security(r: SecurityReport) {
     const row = this.securityLog.add(r);
     if (row) this.event('security', r.target ?? undefined, row);
+  }
+
+  /**
+   * A change to the security incidents. Only events in this console's security log can be linked. The session log entry has a kind of its
+   * own, which no console log or download picks up, and no target, so that it is written whatever the incident is about.
+   */
+  private handleIncident(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'incident' }>): string | null {
+    const visible = seesSecurity(role, position) ? this.securityLog.view() : [];
+    const r = this.incidents.act(role, position, m, visible, this.selected);
+    if ('refused' in r) {
+      if (r.report) this.security(r.report);
+      return r.refused;
+    }
+    this.event('incident', undefined, r.entry);
+    this.saveRun();
+    return null;
   }
 
   event(kind: string, target?: TargetId, detail?: unknown) {
@@ -982,6 +1001,8 @@ export class Ground implements ReplayHost {
     // A console that views the replay acts on the replay target (which refuses commands); every other console acts on the live target.
     const eff: TargetId | undefined = key && this.replayViewers.has(key) && this.replay.open ? 'replay' : undefined;
     if (this.isStationMessage(m)) return this.handleStation(role, position, m, eff === 'replay');
+    // before the wall display branch, which treats what it gets as a command
+    if (m.type === 'incident') return this.handleIncident(role, position, m);
     if (position === 'WALL') {
       // the try is still logged: a wall display that sends commands is something security must see
       if (role === 'operator' && this.selected) {
@@ -1374,7 +1395,7 @@ export class Ground implements ReplayHost {
       ...(this.opts.station && !viewing ? { station: { ...this.opts.station.view(), canOpen: this.stationControl(role, position, viewing) } } : {}),
       replay: this.replay.current(),
     };
-    if (seesSecurity(role, position)) snap.security = this.securityLog.view();
+    if (seesSecurity(role, position)) { snap.security = this.securityLog.view(); snap.incidents = this.incidents.view(); }
     if (role === 'instructor') {
       const id = sel;
       const s = id ? this.t[id] : null;
