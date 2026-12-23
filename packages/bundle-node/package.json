@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@klgs/bundle-protocol": "*",
-    "@klgs/ground-network": "*"
+    "@klgs/ground-network": "*",
+    "@klgs/ground-tls": "*"
   },
   "devDependencies": {
     "@klgs/packet-capture": "*"

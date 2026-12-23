@@ -12,7 +12,7 @@ This package makes no claim of conformance. It runs only inside the simulation a
 | Send to a neighbor only during planned contacts | `node.ts` |
 | Sign with BIB-HMAC-SHA2 over the primary block and the payload, and check it at each node | `node.ts`, `integrity.ts` |
 | Drop a copy of a bundle that already came in | `node.ts` |
-| TCPCL version 4 sessions and transfers (RFC 9174) | `tcpcl-carrier.ts` |
+| TCPCL version 4 sessions and transfers (RFC 9174), with TLS 1.3 from `@klgs/ground-tls` | `tcpcl-carrier.ts` |
 | LTP over UDP with repair after a loss (RFC 5326) | `ltp-carrier.ts` |
 
 ## Example
@@ -39,7 +39,8 @@ station.log(net.host('station', 'bundles')); // Each record has the time, action
 - **End of a contact.** A node starts nothing after the end. A transfer that already runs goes on.
 - **Once.** After a broken transfer the bundle goes out again. The receiver knows it by its source, creation time and sequence number, and delivers it once.
 - **Integrity check.** `require` drops every bundle without a valid signature of its source, `record` only writes the result, and `off` does not look. `setCheck` changes it while the network runs.
-- **Keys.** Keys are options of the program. A saved network does not contain them.
+- **TLS.** With `tls`, both nodes show a certificate from a known authority, and the node id in it must be the one that the node says. A session without TLS is refused unless `required` is false; then somebody on the way can switch TLS off. Without `tls`, everything between the nodes is readable. `tlsLog(host)` and `tlsKeyLog(host)` from `@klgs/ground-tls` give the events and the key log. LTP has no such protection.
+- **Keys.** Keys are options of the program. A saved network does not contain them, but it does contain the secrets of TLS sessions.
 - **Power cut.** Stored bundles, the log and the plan stay. So do the parts of a bundle that LTP received. Other running transfers start again.
 - **TCPCL.** The side that opened a session sends the bundles, one at a time. Keepalive is off (interval 0), and an idle session is closed. The node writes all segments of a transfer at once, so a refusal stops none of them; the receiver refuses each one.
 - **LTP.** A whole bundle is red data. A lost report is repeated when its checkpoint comes again, not by a timer of the receiver. A lost cancel is not repeated; the other side forgets the session after 120 seconds without a segment. A sender must give up before that, because it counts what earlier reports claimed; so `ltpTimeoutMs` must be below 20 seconds. The same rule holds for any other LTP sender that talks to this node. A report or a cancel counts only from the address of the neighbor, but a false source address gets through, because LTP here has no authentication.
@@ -48,7 +49,8 @@ station.log(net.host('station', 'bundles')); // Each record has the time, action
 
 ## What is not supported
 
-- Encryption blocks, TLS and wrapped keys.
+- Encryption blocks and wrapped keys. TLS protects a bundle between two nodes, not inside them.
+- A check of the host name or network address in a certificate. Only the node id counts.
 - Status reports, custody and multicast.
 - Fragments. A node drops them with the reason `fragment`.
 - Discovery of neighbors and computed routes.

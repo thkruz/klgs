@@ -61,7 +61,7 @@ A program is an object with the methods of `App`. It gets a `Host` to send, conn
 - TCP congestion control, selective acknowledgment, window changes and keep-alive messages.
 - Bandwidth. A link delays packets but does not fill up.
 - Clock errors. All machines share the time of the simulation.
-- Bundles, LTP and TLS.
+- Bundles, LTP and TLS. See `@klgs/bundle-node` and `@klgs/ground-tls`.
 
 ## Tests
 

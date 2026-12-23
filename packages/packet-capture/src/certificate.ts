@@ -4,7 +4,7 @@ import { checkUint, concat } from './bytes';
 export interface SelfSignedCertificate { /** PEM text. */ cert: string; /** PEM text, PKCS #8. */ key: string }
 
 // The few DER pieces an X.509 certificate (RFC 5280) needs, because Node can read certificates but not make them.
-function der(tag: number, ...parts: Uint8Array[]): Uint8Array {
+export function der(tag: number, ...parts: Uint8Array[]): Uint8Array {
   const body = concat(parts);
   const n = checkUint(body.length, 16, 'certificate length');
   const length = n < 0x80 ? [n] : n < 0x100 ? [0x81, n] : [0x82, n >> 8, n & 0xff];
@@ -18,7 +18,7 @@ const COMMON_NAME = hex('550403');
 const SUBJECT_ALT_NAME = hex('551d11');
 
 /** GeneralizedTime after 2049 and UTCTime before, as RFC 5280 section 4.1.2.5 asks. */
-function time(d: Date): Uint8Array {
+export function time(d: Date): Uint8Array {
   const digits = d.toISOString().replace(/\.\d+/, '').replace(/[-:T]/g, '');
   return d.getUTCFullYear() >= 2050 ? der(0x18, ascii(digits)) : der(0x17, ascii(digits.slice(2)));
 }
