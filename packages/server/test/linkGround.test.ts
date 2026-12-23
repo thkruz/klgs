@@ -5,26 +5,30 @@ import { join } from 'node:path';
 import { OPCODE, SequenceCounter, decode, encode } from '@klgs/mission-klsat/codec';
 import type { Command, Packet } from '@klgs/mission-klsat/codec';
 import type { ClientMessage, ConsolePosition, Role } from '@klgs/mission/api';
-import { decodeEp, exportSecretKeyFile } from '@klgs/link-security';
-import { decodeSpacePacket } from '@klgs/link-frames';
+import { KeyStore, decodeEp, exportSecretKeyFile, trainingKeyFileFor } from '@klgs/link-security';
+import { TmSender, decodeSpacePacket } from '@klgs/link-frames';
 import { startServer } from '../src/app';
 import { Ground } from '../src/ground';
 import { LINK_FOLDER, LinkStore, linkFileName } from '../src/linkFile';
+import { TM_FRAME_LENGTH, encodeDownlink } from '../src/spaceLink';
 import { LinkCraft } from './linkCraft';
 
 const fixture = JSON.parse(JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')).find((f: { name: string }) => f.name === 'hello-sim-klsat-2').text);
 const START = Date.UTC(2026, 11, 19, 6), SCID = 0x0a2, dirs: string[] = [];
 const folder = () => { const d = mkdtempSync(join(tmpdir(), 'klgs-link-')); dirs.push(d); return d; };
-afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+afterAll(() => {
+  const left = dirs.filter((d) => { try { rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); return false; } catch { return true; } });
+  expect(left).toEqual([]);
+});
 const PING = { type: 'command', name: 'PING' } as ClientMessage, SAFE = { type: 'command', name: 'SET_MODE', mode: 0, confirmed: true } as ClientMessage;
 
 interface RigOptions { framed?: boolean; network?: boolean; radio?: boolean; dir?: string; resume?: string; craft?: LinkCraft; t?: number; keyFile?: string; target?: 'sim' | 'phone'; fresh?: boolean }
 function rig(o: RigOptions = {}) {
   const target = o.target ?? 'sim', framed = o.framed ?? true, dir = o.dir ?? folder();
-  let t = o.t ?? START;
+  let t = o.t ?? START, wall = 0;
   const g = new Ground({
     sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test',
-    now: () => t, network: o.network, resumeSession: o.resume, newSession: o.fresh, random: () => 0.25, linkKeyFile: o.keyFile,
+    now: () => t + wall, clock: () => t, network: o.network, resumeSession: o.resume, newSession: o.fresh, random: () => 0.25, linkKeyFile: o.keyFile,
   });
   const craft = o.craft ?? new LinkCraft(SCID), seq = new SequenceCounter();
   const texts: any[] = [], raw: Uint8Array[] = [], ran: Command[] = [], plain: Command[] = [];
@@ -60,6 +64,8 @@ function rig(o: RigOptions = {}) {
   const r = {
     g, dir, craft, texts, raw, plain, say, snap, connect, folderOf,
     now: () => t,
+    /** Sets the wall clock of the computer to another time. */
+    setClock: (ms: number) => { wall = ms; },
     ran: () => ran.filter((c) => c.opcode !== OPCODE.LIST_IMAGES),
     run: (ms = 2000) => { for (let i = 0; i < ms; i += 250) { t += 250; if (i % 1000 === 0) beat(); g.networkTick(); } },
     reconnect: () => { connect(newLink()); },
@@ -381,6 +387,66 @@ describe('simulation hooks', () => {
   });
 });
 
+describe('numbers after a server that did not stop in order', () => {
+  const again = (a: ReturnType<typeof rig>, more: RigOptions = {}) => rig({ dir: a.dir, fresh: true, craft: a.craft, t: a.now(), ...more });
+  /** Sends SAFE and returns how many the craft took: it refuses a number that it had already. */
+  const accepted = (r: ReturnType<typeof rig>) => { r.run(1000); const before = r.craft.commands.length; expect(r.say(SAFE)).toBeNull(); return r.craft.commands.length - before; };
+  const full = (r: { dir: string }) => { mkdirSync(join(secrets(r), `${LINK_FILE}.tmp`, 'x'), { recursive: true }); return () => rmSync(join(secrets(r), `${LINK_FILE}.tmp`), { recursive: true }); };
+  it('never repeats the number of a SAFE that could not be stored', () => {
+    const a = rig(); a.run(3000); expect(accepted(a)).toBe(1);
+    const b = again(a); b.run(1000); let repaired = full(b); expect(accepted(b)).toBe(1); expect(accepted(b)).toBe(1); repaired();
+    const c = again(b); c.run(1000); repaired = full(c); expect(accepted(c)).toBe(1); repaired();
+    const d = again(c); expect(accepted(d)).toBe(1);
+  });
+  it('never repeats it when the disk is full before the craft connects', () => {
+    const a = rig(); a.run(3000); expect(accepted(a)).toBe(1); a.g.close();
+    const link = { capabilities: { ...fixture.capabilities, link: { version: 1, scid: SCID } } };
+    const b = again(a, { framed: false }), repaired = full(b); b.hello(link); expect(accepted(b)).toBe(1); repaired();
+    const c = again(b, { framed: false }), fixed = full(c); c.hello(link); expect(accepted(c)).toBe(1); fixed();
+    expect(accepted(again(c))).toBe(1);
+  });
+  it('never repeats a number when the file is damaged before the next save', () => {
+    const a = rig(); a.run(3000); expect(accepted(a)).toBe(1);
+    let r = again(a);
+    for (let i = 0; i < 4; i++) {
+      expect(accepted(r)).toBe(1);
+      writeFileSync(join(secrets(r), LINK_FILE), 'x');
+      r = again(r); expect(r.texts.some((m) => m.type === 'link_reset')).toBe(false);
+    }
+    expect(accepted(r)).toBe(1);
+  });
+  it('takes a command after 100 restarts without one, and an orderly stop uses no numbers', () => {
+    const a = rig(); a.run(3000); expect(accepted(a)).toBe(1);
+    for (let i = 0; i < 100; i++) expect(new LinkStore(a.dir).start()).toEqual([]);
+    const b = again(a); b.run(3000); expect(accepted(b)).toBe(1); b.say(PING); b.run(3000); expect(newest(b, 'PING').link.state).toBe('confirmed');
+    b.g.close(); const number = () => new LinkStore(a.dir).find('sim', SCID)![0].saved.security.sas.sas.find((s) => s.spi === 4)!.next, before = number();
+    for (let i = 0; i < 20; i++) { const s = new LinkStore(a.dir); s.start(); s.close(); }
+    expect(number()).toBe(before);
+  });
+});
+
+describe('the first keys', () => {
+  const master = 'c4'.repeat(32);
+  const keyFile = (r: { dir: string }) => {
+    const set = JSON.parse(exportSecretKeyFile(KeyStore.fromFile(trainingKeyFileFor(SCID)))), file = join(r.dir, 'keys.json');
+    set.publicTraining = false; set.keys[0] = { ...set.keys[0], publicTraining: false, hex: master }; writeFileSync(file, JSON.stringify({ scid: SCID, ...set })); return file;
+  };
+  it('gives keys of a file to the simulated craft only', () => {
+    const file = keyFile({ dir: folder() }), sim = rig({ keyFile: file }), phone = rig({ keyFile: file, target: 'phone' }); sim.run(); phone.run();
+    expect(readFileSync(join(secrets(sim), LINK_FILE), 'utf8')).toContain(master);
+    expect(readFileSync(join(secrets(phone), linkFileName('phone', SCID)), 'utf8')).not.toContain(master);
+  });
+  it('says at the start that the saved keys come from another key file, and goes on with them', () => {
+    const a = rig(); a.run(3000); a.say(SAFE); a.g.close(); expect(a.g.linkCautions).toEqual([]);
+    const file = keyFile(a), b = rig({ dir: a.dir, fresh: true, craft: a.craft, t: a.now(), keyFile: file });
+    expect(b.g.linkCautions).toEqual([expect.stringMatching(/other first keys[^]*stay in use[^]*stop the server, move link-secrets/)]);
+    expect(b.snap('operator', 'CYBER').security).toContainEqual(expect.objectContaining({ level: 'caution', text: b.g.linkCautions[0] }));
+    expect(JSON.stringify([b.g.linkCautions, b.snap('instructor')])).not.toContain(master);
+    b.run(3000); expect(b.say(SAFE)).toBeNull(); expect(b.ran().at(-1)).toMatchObject({ opcode: OPCODE.SET_MODE, mode: 0 });
+    b.g.close(); expect(rig({ dir: a.dir, fresh: true, craft: a.craft, t: b.now() }).g.linkCautions).toEqual([]);
+  });
+});
+
 describe('the copy of the file', () => {
   it.each([true, false])('is used when the file is damaged, file still there %s', (there) => {
     const a = rig(); a.run(3000); a.say(SAFE); a.say(PING); a.run(); schedule(a); a.g.close();
@@ -443,6 +509,35 @@ describe('a phone', () => {
 
 describe('commands that no console sent', () => {
   const foreign = (commandId: number) => encode({ kind: 'command', seq: 1, commandId, opcode: OPCODE.SET_MODE, mode: 1 } as Command);
+  const bundle = (r: ReturnType<typeof rig>, c: object) => r.g.network!.sendBundle('sim', { payload: encode(c as Command), lifetimeMs: 20_000 }, r.now());
+  it('sends SAFE with an unknown command ID while COP-1 is stopped', () => {
+    const r = rig({ network: true }); r.run(3000); r.cop1('terminate'); r.run();
+    bundle(r, { kind: 'command', seq: 1, commandId: 0x7000_0002, opcode: OPCODE.SET_MODE, mode: 0 }); r.run(3000);
+    expect(r.ran()).toEqual([expect.objectContaining({ opcode: OPCODE.SET_MODE, mode: 0, commandId: 0x7000_0002 })]);
+    expect(r.craft.commands.at(-1)!.vc).toBe(1);
+  });
+  it('does not treat another mode as SAFE because it has the command ID of a SAFE', () => {
+    const r = rig({ network: true }); r.run(3000); r.say(SAFE); r.run(3000); r.cop1('terminate'); r.run();
+    const safe = r.ran().at(-1)!; expect(safe).toMatchObject({ opcode: OPCODE.SET_MODE, mode: 0 });
+    bundle(r, { ...safe, mode: 1 }); r.run(3000);
+    expect(r.ran().filter((c) => c.mode === 1)).toEqual([]);
+  });
+  it('gives a second copy its 20 seconds from its arrival, and a command of a console its own deadline', () => {
+    const r = rig({ network: true }); r.run(3000); r.say(PING); r.run(60_000); const copy = r.ran().at(-1)!;
+    // The craft hears nothing, so COP-1 holds the command until its deadline.
+    r.cop1('set-limit', { value: 255 }); const { receive } = r.craft; r.craft.receive = () => undefined;
+    bundle(r, copy); r.run(18_000); r.craft.receive = receive; r.run(4000);
+    expect(r.ran().filter((c) => c.commandId === copy.commandId)).toHaveLength(2);
+    r.craft.receive = () => undefined; bundle(r, copy); r.run(24_000); r.craft.receive = receive; r.run(10_000);
+    expect(r.ran().filter((c) => c.commandId === copy.commandId)).toHaveLength(2);
+    // Four seconds go by in the network before this one arrives: they count.
+    const inner = r.g as any, { uplink } = r.g as any, late: unknown[][] = [];
+    inner.uplink = (...a: unknown[]) => { late.push(a); };
+    r.say(PING); r.run(4000); expect(late).toHaveLength(1); inner.uplink = uplink;
+    r.craft.receive = () => undefined; uplink.apply(r.g, late[0]); r.run(15_500); expect(r.view().fop.commands).toBe(1);
+    r.run(1000); expect(r.view().fop.commands).toBe(0); r.craft.receive = receive; r.run(10_000);
+    expect(r.ran().filter((c) => c.opcode === OPCODE.PING && c.commandId !== copy.commandId)).toEqual([]);
+  });
   it('sends what the network delivers, also a second copy of a command that is long over', () => {
     const r = rig({ network: true }); r.run(3000);
     expect(r.g.network!.sendBundle('sim', { payload: foreign(0x7000_0001), lifetimeMs: 20_000 }, r.now())).toBe(true); r.run(3000);
@@ -455,6 +550,35 @@ describe('commands that no console sent', () => {
 });
 
 describe('SAFE, resets and connections', () => {
+  it('goes on when a program that listens to the uplink throws', () => {
+    const r = rig(); r.run(3000); const heard: number[] = [];
+    r.g.onCltu('sim', () => { throw new Error('its disk is full'); }); r.g.onCltu('sim', (c) => { heard.push(c.length); });
+    expect(r.say(SAFE)).toBeNull(); r.run(3000); expect(r.say(PING)).toBeNull(); r.run(3000);
+    expect(r.ran().map((c) => c.opcode)).toEqual([OPCODE.SET_MODE, OPCODE.PING]); expect(heard.length).toBeGreaterThan(1);
+    expect(r.events().filter((e) => e.kind === 'link_listener_failed').map((e) => e.detail)).toEqual([{ text: 'its disk is full' }]);
+  });
+  it('sends SAFE within 5 seconds when the clock is set back an hour during a reset', () => {
+    const r = rig(); r.run(3000); r.resets('ignored');
+    r.say({ type: 'link_reset', target: 'sim' }, 'FLIGHT', 'instructor'); expect(r.say(SAFE)).toBeNull(); expect(r.ran()).toEqual([]);
+    r.setClock(-3_600_000); r.run(5000);
+    expect(r.ran()).toEqual([expect.objectContaining({ opcode: OPCODE.SET_MODE, mode: 0 })]);
+  });
+  it.each([false, true])('never sends a PING after its 20 seconds when the clock is set back an hour (ground network %s)', (network) => {
+    const r = rig({ network }); r.run(3000); r.cop1('set-limit', { value: 255 });
+    const { receive } = r.craft; r.craft.receive = () => undefined; expect(r.say(PING)).toBeNull(); r.run(1000);
+    r.setClock(-3_600_000); r.run(20_000); r.craft.receive = receive; r.run(30_000);
+    expect(r.ran()).toEqual([]);
+  });
+  it('takes nothing from a frame without protection: a forged report completes no command', () => {
+    const r = rig(); r.run(3000); r.quiet(true); r.say(PING); r.run(2000); const { commandId } = newest(r, 'PING');
+    const f = new TmSender({ scid: SCID, frameLength: TM_FRAME_LENGTH, fecf: true, idleVc: 7, ocf: () => new Uint8Array([1, 0, 0x20, 9]) });
+    for (const vc of [3, 7]) {
+      f.push(vc, encode({ kind: 'verification', seq: 1, utcMs: r.now(), playback: false, commandId, stage: 2, reason: 0, payload: { type: 'none' } } as unknown as Packet));
+      for (const frame of f.flush(vc)) r.g.flightBinary('sim', encodeDownlink(frame));
+    }
+    expect(newest(r, 'PING').state).not.toBe('completed'); expect(r.view().clcw!.lockout).toBe(false);
+    expect(r.snap('instructor').security!.filter((e: any) => e.kind === 'frame_rejected')).toHaveLength(2);
+  });
   it('sends SAFE after a lost command, and the older command is unknown and stays off the air', () => {
     const r = rig(); r.run(3000);
     const { receive } = r.craft; r.craft.receive = () => undefined; r.say({ type: 'command', name: 'SET_MODE', mode: 1, confirmed: true } as ClientMessage); r.craft.receive = receive;

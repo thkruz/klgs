@@ -1,5 +1,6 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import { skipNumbers } from './linkSecurity';
 import type { LinkSecuritySaved } from './linkSecurity';
 import type { SpaceLinkSaved } from './spaceLink';
 import type { SentTarget } from './runFile';
@@ -9,7 +10,7 @@ import type { SentTarget } from './runFile';
  * session folders and goes in no export, download, event or message. Numbers and keys are in one file, because an old number with a
  * newer key is a fault. Each craft has its own file, so that two of them never overwrite each other.
  */
-export interface LinkSaved { scid: number; link: SpaceLinkSaved; security: LinkSecuritySaved; keys: string }
+export interface LinkSaved { scid: number; link: SpaceLinkSaved; security: LinkSecuritySaved; keys: string; /** The server stopped in order, so every number it used is here. */ closed?: boolean }
 /** In the folder of all sessions: a new session goes on with the numbers, because the craft does. */
 export const LINK_FOLDER = '_link-secrets';
 const NAME = /^link-secrets\.(sim|phone)\.([0-9a-f]{3})\.json(\.bak)?$/;
@@ -45,6 +46,35 @@ export class LinkStore {
   all(): LinkCopy[] { return [...this.copies.values()].flatMap((list) => list.slice(0, 1)); }
   /** The newest version was usable. */
   trust(target: SentTarget, scid: number) { this.good.add(linkFileName(target, scid)); }
+  /**
+   * Once at the start, before a craft can connect: leaves out the numbers that the run before may have used without storing them. Both
+   * files get the new numbers, so that no copy leads back to numbers of this run. Returns the files where that failed.
+   */
+  start(): string[] {
+    const failed: string[] = [];
+    for (const [name, list] of this.copies) {
+      const next = list.flatMap((copy): LinkCopy[] => {
+        const { closed, ...saved } = copy.saved, security = closed && !copy.older ? saved.security : skipNumbers({ state: saved.security, keys: saved.keys }, copy.older);
+        return security ? [{ ...copy, saved: { ...saved, security } }] : [];
+      });
+      if (!next.length) continue;
+      this.copies.set(name, next);
+      try { this.writeBoth(name, next[0].saved); } catch { failed.push(name); }
+    }
+    return failed;
+  }
+  /** The server stops in order: call it after the last save. */
+  close() {
+    for (const [name, [copy]] of this.copies) {
+      if (copy) try { this.writeBoth(name, { ...copy.saved, closed: true }); } catch { /* the next start leaves out numbers */ }
+    }
+  }
+  private writeBoth(name: string, saved: LinkSaved) {
+    const file = join(this.dir, name), text = JSON.stringify(saved);
+    write(this.dir, file, text, this.good.has(name));
+    write(this.dir, file, text, true);
+    this.good.add(name);
+  }
   save(target: SentTarget, saved: LinkSaved, text: string) {
     const name = linkFileName(target, saved.scid), file = join(this.dir, name);
     this.copies.set(name, [{ target, saved, older: false }]);

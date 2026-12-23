@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import { namedKeys } from '../src/linkKeys';
 import { LOCK_FILE, takeLock } from '../src/runLock';
 
 const dirs: string[] = [], folder = () => { const d = mkdtempSync(join(tmpdir(), 'klgs-start-')); dirs.push(d); return d; };
-afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+afterAll(() => { for (const d of dirs) try { rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch (e) { console.error(e); } });
 const gone = () => spawnSync(process.execPath, ['-e', '']).pid;
 
 describe('the lock of the sessions folder', () => {
@@ -34,6 +34,26 @@ describe('the lock of the sessions folder', () => {
     const dir = folder();
     await expect(startServer({ port: 0, sessionsDir: dir, resumeSession: 'm-20000101-01', quiet: true })).rejects.toThrow();
     expect(existsSync(join(dir, LOCK_FILE))).toBe(false);
+  });
+});
+
+describe('two servers that start in the same instant', () => {
+  it('gives the lock back to a server that took over the old one meanwhile, also when that one has no process number yet', () => {
+    for (const [content, why] of [['', /is starting/], [String(process.ppid), /Another ground server/]] as const) {
+      const dir = folder(), file = join(dir, LOCK_FILE); writeFileSync(file, '999999');
+      expect(() => takeLock(dir, () => { rmSync(file); writeFileSync(file, content); return false; })).toThrow(why);
+      expect(readFileSync(file, 'utf8')).toBe(content); expect(readdirSync(dir)).toEqual([LOCK_FILE]);
+    }
+  });
+  it('lets the lock appear with its process number', async () => {
+    const script = join(folder(), 'watch.mjs'), dir = folder(), file = join(dir, LOCK_FILE);
+    writeFileSync(script, `import { readFileSync } from 'node:fs'; let empty = 0; process.stdout.write('on');
+      const end = Date.now() + 1500; while (Date.now() < end) { try { if (!readFileSync(process.argv[2], 'utf8')) empty++; } catch {} } process.stdout.write(' ' + empty);`);
+    const child = spawn(process.execPath, [script, file]); let out = ''; child.stdout.on('data', (d) => { out += d; });
+    const closed = new Promise((r) => { child.on('close', r); });
+    while (!out) await new Promise((r) => setTimeout(r, 5));
+    while (child.exitCode === null) { for (let i = 0; i < 50; i++) { try { takeLock(dir)(); } catch { /* the reader has it open */ } } await new Promise((r) => setTimeout(r)); }
+    await closed; expect(out).toBe('on 0');
   });
 });
 

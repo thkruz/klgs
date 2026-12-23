@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { StartError } from './startError';
 
@@ -18,19 +18,28 @@ export function takeLock(sessionsDir: string, alive: (pid: number) => boolean = 
     }
     const pid = holder(file);
     if (pid !== null && (pid === process.pid ? mine.has(file) : alive(pid))) throw taken(file, pid);
-    if (pid === null && ageMs(file) < 2000) throw new StartError(`Another ground server is starting on this sessions folder (${file}). Try again in a few seconds.`);
+    if (pid === null && ageMs(file) < 2000) throw starting(file);
     const old = `${file}.${process.pid}.old`;
     try { renameSync(file, old); } catch { continue; }
     // Another server may have taken the lock since it was read: that one gets it back.
     const moved = holder(old);
-    if (moved !== pid && moved !== null) { renameSync(old, file); throw taken(file, moved); }
+    if (moved !== pid) { renameSync(old, file); throw moved === null ? starting(file) : taken(file, moved); }
     rmSync(old, { force: true });
   }
   throw new StartError(`The lock file ${file} can not be taken.`);
 }
 const taken = (file: string, pid: number): StartError => new StartError(`Another ground server (process ${pid}) uses this sessions folder. Stop it first. If no server runs, delete ${file}.`);
+const starting = (file: string): StartError => new StartError(`Another ground server is starting on this sessions folder (${file}). Try again in a few seconds.`);
 
+/** The file appears under its name with its content in one step, so nobody can take it for the lock of a server that is gone. */
 function create(file: string): boolean {
+  const own = `${file}.${process.pid}.new`;
+  try { writeFileSync(own, String(process.pid)); linkSync(own, file); return true; }
+  // Some file systems have no links.
+  catch (e) { return (e as NodeJS.ErrnoException).code !== 'EEXIST' && !existsSync(file) && createInSteps(file); }
+  finally { rmSync(own, { force: true }); }
+}
+function createInSteps(file: string): boolean {
   let fd: number;
   try { fd = openSync(file, 'wx'); } catch (e) {
     // Windows answers EPERM for a moment after a delete.

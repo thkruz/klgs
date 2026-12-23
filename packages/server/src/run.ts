@@ -52,6 +52,7 @@ export async function run(opts: RunOptions = {}) {
   } else console.log(`  state (this computer only): http://localhost:${srv.port}/api/state?role=operator`);
   console.log(`  flight endpoint: ws://<host>:${srv.port}/flight?token=<pairing token>`);
   if (env.KLSAT_DEV_TOKEN) console.log('  KLSAT_DEV_TOKEN is set: a fixed reusable token is accepted');
+  for (const text of g.linkCautions) console.log(`  CAUTION: ${text}`);
   const stop = async () => { station?.close(); await srv.close(); process.exit(0); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);

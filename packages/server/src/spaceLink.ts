@@ -44,6 +44,8 @@ export interface LinkProtection {
   unprotect(frame: Uint8Array, vc: number): Uint8Array | null;
   /** Security field lengths of the downlink channels that have them. */
   readonly tmLengths: Record<number, { headerLength: number; trailerLength: number }>;
+  /** A frame with packets came on a downlink channel that has no protection. */
+  clear(vc: number): void;
   /** True when the operational control field was a security report and not a CLCW. */
   report(ocf: Uint8Array): boolean;
 }
@@ -64,7 +66,7 @@ export type LinkOutcome = 'sent' | 'confirmed' | 'unknown' | 'not-sent';
 export interface UplinkUnit {
   data: Uint8Array;
   mapId: number;
-  /** After this time nobody waits for the answer, so it must not go out or be repeated. */
+  /** After this time of `clock` nobody waits for the answer, so it must not go out or be repeated. */
   deadlineMs: number;
   /** The command number, or null for a security procedure. */
   commandId: number | null;
@@ -77,16 +79,28 @@ export interface SpaceLinkSaved { version: 1; vs: number; parameters: FopParamet
 
 export interface SpaceLinkOptions {
   scid: number;
+  /** The time for records. */
   now(): number;
+  /** Milliseconds for waits and ages. It never goes back. */
+  clock(): number;
   random(): number;
   channel: LinkChannel;
   /** A space packet from a good frame, in order. */
   deliver(packet: Uint8Array): void;
-  event(kind: 'cop1_alert' | 'cop1_directive' | 'cop1_service' | 'cop1_lockout', detail: Record<string, unknown>): void;
+  event(kind: 'cop1_alert' | 'cop1_directive' | 'cop1_service' | 'cop1_lockout' | 'link_listener_failed', detail: Record<string, unknown>): void;
   /** Called after the numbers changed and before the frame goes out. False when they could not be stored; it must not throw. */
   save(): boolean;
   protection?: LinkProtection | null;
   saved?: SpaceLinkSaved;
+}
+
+export type CltuListener = (cltu: Uint8Array) => void;
+/** Gives a CLTU to all listeners. One that throws stops nothing and is reported once: it only listens. */
+export function tellCltu(listeners: Iterable<CltuListener>, cltu: Uint8Array, failed: WeakSet<CltuListener>, report: (text: string) => void) {
+  for (const listener of listeners) {
+    try { listener(cltu.slice()); }
+    catch (e) { if (!failed.has(listener)) { failed.add(listener); report(e instanceof Error ? e.message : String(e)); } }
+  }
 }
 
 interface Job { unit: UplinkUnit; waiting: number; unsent: boolean; open: boolean }
@@ -138,7 +152,10 @@ export class SpaceLink {
   private readonly counts = { uncorrectable: 0, corrected: 0, cltus: 0, up: [0, 0] };
   private recent: LinkFrameRecord[] = [];
   private lastReject: string | null = null;
-  private readonly cltuListeners = new Set<(cltu: Uint8Array) => void>();
+  /** Refused frames per downlink channel without protection. */
+  private readonly clearFrames = new Map<number, number>();
+  private readonly cltuListeners = new Set<CltuListener>();
+  private readonly failedListeners = new WeakSet<CltuListener>();
   private readonly caduFilters = new Set<CaduFilter>();
   /** Set while the ground itself ends the service, so that the purged commands get the right reason. */
   private ending: string | null = null;
@@ -247,10 +264,10 @@ export class SpaceLink {
 
   /** No frame of a command goes out after its deadline, so this runs before everything that could repeat one. */
   private expire() {
-    const now = this.o.now();
+    const now = this.o.clock();
     if ([...this.jobs].some((j) => now >= j.unit.deadlineMs)) { this.end('no confirmation before the deadline'); this.shouldStart = !this.stoppedByOperator; }
   }
-  private expired(unit: UplinkUnit): string | null { return this.o.now() >= unit.deadlineMs ? 'it reached the transmitter after its time' : null; }
+  private expired(unit: UplinkUnit): string | null { return this.o.clock() >= unit.deadlineMs ? 'it reached the transmitter after its time' : null; }
   private open(unit: UplinkUnit): Job {
     const job: Job = { unit, waiting: 0, unsent: true, open: true };
     this.jobs.add(job);
@@ -275,7 +292,7 @@ export class SpaceLink {
       catch (e) { this.settle(piece.job, piece.job.unsent ? 'not-sent' : 'unknown', `frame security refused it: ${(e as Error).message}`); continue; }
       if (!this.store()) { this.settle(piece.job, piece.job.unsent ? 'not-sent' : 'unknown', NOT_STORED); continue; }
       this.offered = piece.id;
-      this.fop.requestAd(piece.id, fdu, this.o.now());
+      this.fop.requestAd(piece.id, fdu, this.o.clock());
     }
   }
   private settle(job: Job, outcome: LinkOutcome, reason: string | null) {
@@ -290,7 +307,7 @@ export class SpaceLink {
   private end(reason: string) {
     this.ending = reason;
     try {
-      const now = this.o.now();
+      const now = this.o.clock();
       // Terminate purges nothing while the service is suspended.
       if (this.fop.view().suspended) this.fop.directive({ type: 'resume' }, now);
       if (this.fop.state < 6) this.fop.directive({ type: 'terminate' }, now);
@@ -309,7 +326,7 @@ export class SpaceLink {
   }
   /** Answers at once, so no frame ever waits below COP-1 and nothing is left to drop after an alert. */
   private transmit(t: FopTransmit<Fdu>) {
-    const now = this.o.now();
+    const now = this.o.clock();
     if (!this.socket) { this.fop.lowerReject(t.type, now); return; }
     const flags = t.retransmission ? ['repeated'] : [];
     if (t.type === 'BC') {
@@ -369,7 +386,7 @@ export class SpaceLink {
   }
   /** V(S) stays behind after a purge, so it goes to the number the craft expects before the service starts again. */
   private align() {
-    if (this.clcw && this.fop.state === 6) this.fop.directive({ type: 'set-vs', value: this.clcw.value.reportValue }, this.o.now());
+    if (this.clcw && this.fop.state === 6) this.fop.directive({ type: 'set-vs', value: this.clcw.value.reportValue }, this.o.clock());
   }
   /** A directive of the COMMS console. Returns why not, or null when COP-1 took it. */
   directive(name: Cop1Directive, value?: number | boolean): string | null {
@@ -387,11 +404,11 @@ export class SpaceLink {
     if (directive.type.startsWith('init-ad') && this.fop.state === 6 && (!this.settled || (directive.type === 'init-ad' && !this.clcw))) return 'the spacecraft did not report yet which command frames it has: try again in a few seconds';
     if (directive.type === 'set-window' && directive.value > FARM_PW) return `the window is at most ${FARM_PW}, the window of the craft`;
     if (directive.type === 'init-ad-set-vr' && this.clcw?.value.lockout) return 'the craft is in lockout and ignores Set V(R): start with Unlock';
-    if (directive.type === 'terminate' && this.fop.view().suspended) this.fop.directive({ type: 'resume' }, this.o.now());
+    if (directive.type === 'terminate' && this.fop.view().suspended) this.fop.directive({ type: 'resume' }, this.o.clock());
     if (directive.type === 'init-ad' || directive.type === 'init-ad-clcw' || directive.type === 'init-ad-unlock') this.align();
     this.lastReject = null;
     if (directive.type === 'terminate') this.ending = 'an operator ended the service';
-    try { this.fop.directive(directive, this.o.now()); }
+    try { this.fop.directive(directive, this.o.clock()); }
     catch (e) { if (e instanceof Cop1Error) return 'bad arguments'; throw e; }
     finally { this.ending = null; }
     if (this.lastReject) return REJECTS[this.lastReject] ?? this.lastReject;
@@ -405,7 +422,7 @@ export class SpaceLink {
   /** Called by the server's timer: T1, the deadlines and the loss of the signal. */
   tick() {
     this.expire(); this.release();
-    this.fop.tick(this.o.now());
+    this.fop.tick(this.o.clock());
     if (this.wasSynced && !this.synced()) this.wasSynced = false;
   }
 
@@ -414,7 +431,7 @@ export class SpaceLink {
     const cltu = encodeCltu(frame, { randomize: true });
     this.counts.cltus++; this.counts.up[vc]++;
     this.note({ atMs: this.o.now(), direction: 'up', vc, type, count, flags, length: frame.length, result: 'sent' });
-    for (const listener of this.cltuListeners) listener(cltu.slice());
+    tellCltu(this.cltuListeners, cltu, this.failedListeners, (text) => this.o.event('link_listener_failed', { text }));
     this.o.channel.count('up', this.air(cltu, this.o.channel.symbolErrorRate('up'), frame));
   }
   /** Returns whether the frame can be read at the other end. */
@@ -431,10 +448,12 @@ export class SpaceLink {
     return new TmReceiver({
       scid: this.o.scid, frameLength: TM_FRAME_LENGTH, fecf: true,
       ...(p ? { security: p.tmLengths, unprotect: (frame: Uint8Array, vc: number) => p.unprotect(frame, vc) } : {}),
-      onOcf: (ocf) => this.control(ocf),
+      onOcf: (ocf, vc) => this.control(ocf, vc),
     });
   }
-  private synced(): boolean { return this.lastGoodAt !== null && this.o.now() - this.lastGoodAt < SYNC_LOST_MS; }
+  /** Anybody can make a frame for such a channel. */
+  private isClear(vc: number): boolean { return !!this.o.protection && !(vc in this.o.protection.tmLengths); }
+  private synced(): boolean { return this.lastGoodAt !== null && this.o.clock() - this.lastGoodAt < SYNC_LOST_MS; }
   /** One CADU as the craft sent it. */
   receive(sent: Uint8Array) {
     const rate = this.o.channel.symbolErrorRate('down');
@@ -442,7 +461,7 @@ export class SpaceLink {
     for (const cadu of filterCadus(this.caduFilters, rate ? flipBits(sent, rate, this.o.random) : sent)) this.decode(cadu);
   }
   private decode(bytes: Uint8Array) {
-    const atMs = this.o.now();
+    const atMs = this.o.now(), at = this.o.clock();
     const coded = decodeCadu(bytes, { ...TM_CODING, frameLength: TM_FRAME_LENGTH });
     this.o.channel.count('down', coded.ok);
     if (!coded.ok) {
@@ -454,22 +473,24 @@ export class SpaceLink {
     const got = this.tm.receive(coded.frame);
     // The frame header is readable also when security refused the rest.
     const f = coded.frame, vc = (f[1] >> 1) & 7;
-    const idle = (((f[4] & 7) << 8) | f[5]) === 0x7fe;
+    const idle = (((f[4] & 7) << 8) | f[5]) === 0x7fe, refused = got.ok && !idle && this.isClear(vc);
     this.note({
-      atMs, direction: 'down', vc, type: idle ? 'idle' : 'TM', count: f[3], length: f.length, result: got.ok ? 'ok' : got.reason,
+      atMs, direction: 'down', vc, type: idle ? 'idle' : 'TM', count: f[3], length: f.length, result: refused ? 'security' : got.ok ? 'ok' : got.reason,
       flags: [...(coded.correctedSymbols ? [`corrected ${coded.correctedSymbols}`] : []), ...(got.ok && got.lost ? [`lost ${got.lost}`] : [])],
     });
-    if (!got.ok) return;
-    this.lastGoodAt = atMs; this.heard.set(vc, atMs);
+    if (refused) { this.clearFrames.set(vc, (this.clearFrames.get(vc) ?? 0) + 1); this.o.protection!.clear(vc); }
+    if (!got.ok || refused) return;
+    this.lastGoodAt = at; this.heard.set(vc, at);
     if (!this.wasSynced) { this.wasSynced = true; if (!this.stoppedByOperator) this.shouldStart = true; }
     for (const packet of got.packets) this.o.deliver(packet);
   }
-  private control(ocf: Uint8Array) {
-    if (this.o.protection?.report(ocf)) return;
+  /** The CLCW counts only on protected channels. The security report also comes on idle frames, when live telemetry has no key, and only informs. */
+  private control(ocf: Uint8Array, vc: number) {
+    if (this.o.protection?.report(ocf) || this.isClear(vc)) return;
     let c: Clcw;
     try { c = decodeClcw(ocf); } catch { return; }
     if (c.vcid !== UP.sequenced || c.copInEffect !== 1) return;
-    const now = this.o.now(), hadLockout = this.clcw?.value.lockout ?? false;
+    const now = this.o.clock(), hadLockout = this.clcw?.value.lockout ?? false;
     this.clcw = { at: now, value: c };
     if (this.lastAd) this.lastAd.heard = true;
     if (c.lockout !== hadLockout) this.o.event('cop1_lockout', { active: c.lockout, text: c.lockout ? 'The craft is in lockout: it refuses every sequence-controlled command until Unlock. SAFE still goes out.' : 'The craft left lockout.' });
@@ -479,6 +500,8 @@ export class SpaceLink {
       this.shouldStart = false;
       this.align();
       this.fop.directive({ type: 'init-ad-clcw' }, now);
+      // The check is about the state that this report tells, so there is no need to wait for the next one.
+      this.fop.clcw(reportOf(c), now);
     }
     this.pump();
   }
@@ -488,7 +511,7 @@ export class SpaceLink {
   airForeign(bytes: Uint8Array, rate: number) {
     if (this.socket && rate < 0.5) this.socket(rate > 0 ? flipBits(bytes, rate, this.o.random) : bytes);
   }
-  onCltu(listener: (cltu: Uint8Array) => void): () => void { this.cltuListeners.add(listener); return () => { this.cltuListeners.delete(listener); }; }
+  onCltu(listener: CltuListener): () => void { this.cltuListeners.add(listener); return () => { this.cltuListeners.delete(listener); }; }
   onCadu(filter: CaduFilter): () => void { this.caduFilters.add(filter); return () => { this.caduFilters.delete(filter); }; }
 
   // ---------- state ----------
@@ -505,14 +528,14 @@ export class SpaceLink {
     return { version: 1, vs, parameters: { window, t1Ms, limit, timeoutType }, autoStart: this.autoStart, open: [...this.jobs].flatMap((j) => j.unit.commandId ?? []) };
   }
   view(): Omit<SpaceLinkView, 'security'> {
-    const now = this.o.now(), tm = this.tm.snapshot(), fop = this.fop.view(), c = this.clcw;
+    const now = this.o.clock(), tm = this.tm.snapshot(), fop = this.fop.view(), c = this.clcw;
     return {
       scid: this.o.scid,
       down: {
         sync: this.synced() ? 'locked' : 'none', frames: tm.frames, lost: tm.lost, uncorrectable: this.counts.uncorrectable, correctedSymbols: this.counts.corrected, crcErrors: tm.crcErrors,
         channels: tm.channels.map((ch) => ({
           vc: ch.vc, name: DOWN_NAMES[ch.vc] ?? `VC ${ch.vc}`, frames: ch.frames, idle: ch.idle, gaps: ch.gaps, lastCount: ch.lastCount,
-          ageMs: this.heard.has(ch.vc) ? now - this.heard.get(ch.vc)! : null, packets: ch.packets, securityErrors: ch.securityErrors,
+          ageMs: this.heard.has(ch.vc) ? now - this.heard.get(ch.vc)! : null, packets: ch.packets, securityErrors: ch.securityErrors + (this.clearFrames.get(ch.vc) ?? 0),
         })),
       },
       up: { cltus: this.counts.cltus, channels: UP_CHANNELS.map((ch) => ({ ...ch, frames: this.counts.up[ch.vc] })) },

@@ -227,12 +227,10 @@ export class CommandQueue<C extends CommandHeader> {
   private endAutomaticPause() { if (this.paused?.role === null) this.paused = null; }
 
   // ---------- what the queue does by itself ----------
-  /** Why nothing may go out now, or null. A hold stops the whole queue; SAFE can still be sent directly. */
+  /** Why nothing may go out now, or null. A hold stops the queue at its head, whatever comes behind, unless the head is a command that is never held: SAFE. */
   private blocked(head: StoredEntry): string | null {
-    const { hold } = this.commanding;
-    if (hold) return `commands are on hold (${hold.position}: ${hold.reason})`;
     const req = this.set.read(head.message);
-    const refused = req ? this.commanding.refusal(req.opcode, head.role) : null;
+    const refused = req ? this.commanding.holdRefusal(req.opcode, req.args) ?? this.commanding.refusal(req.opcode, head.role) : null;
     return refused ?? (this.host.fresh() ? null : 'no fresh state from the spacecraft on this connection yet');
   }
   private waitingFor(): string | null {

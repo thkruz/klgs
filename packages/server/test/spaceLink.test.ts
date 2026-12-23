@@ -2,14 +2,14 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { encodeSpacePacket } from '@klgs/link-frames';
+import { TmSender, encodeClcw, encodeSpacePacket } from '@klgs/link-frames';
 import { exportSecretKeyFile, trainingKeyFileFor } from '@klgs/link-security';
 import { NO_RESPONSE_MS } from '@klgs/mission/systems/timeline';
 import type { LinkProcedure, LinkProcedureArgs } from '@klgs/mission/api';
 import { LINK_FOLDER, LinkStore, linkFileName } from '../src/linkFile';
-import { LinkSecurity, PROCEDURE_APID } from '../src/linkSecurity';
+import { LinkSecurity, PROCEDURE_APID, skipNumbers } from '../src/linkSecurity';
 import type { LinkSecuritySaved } from '../src/linkSecurity';
-import { MAP, SpaceLink, isCadu } from '../src/spaceLink';
+import { MAP, SpaceLink, TM_FRAME_LENGTH, encodeDownlink, isCadu } from '../src/spaceLink';
 import type { LinkOutcome, SpaceLinkSaved } from '../src/spaceLink';
 import { LinkCraft } from './linkCraft';
 
@@ -25,6 +25,8 @@ interface Saved { link: SpaceLinkSaved; security: LinkSecuritySaved; keys: strin
 
 class Bench {
   t = 1_000_000;
+  /** How far the wall clock was set. */
+  wall = 0;
   rate = { up: 0 as number | null, down: 0 as number | null };
   counted = { up: [0, 0], down: [0, 0] };
   delivered: Uint8Array[] = [];
@@ -49,19 +51,25 @@ class Bench {
     const ready = () => !!this.link && !!this.security;
     const save = () => { if (ready() && this.disk) this.saved = structuredClone({ link: this.link.snapshot(), security: this.security.snapshot(), keys: this.security.keyText() }); return this.disk; };
     const security = new LinkSecurity({
-      scid: SCID, now: () => this.t, random: (n) => Uint8Array.from({ length: n }, () => this.bytes() * 256), file: trainingKeyFileFor(SCID), save, damaged, resettable: this.resettable,
+      scid: SCID, now: () => this.t + this.wall, clock: () => this.t, random: (n) => Uint8Array.from({ length: n }, () => this.bytes() * 256), file: trainingKeyFileFor(SCID), save, damaged, resettable: this.resettable,
       resetEnded: (problem) => { this.resets.push(problem); if (!problem) this.link.restart('reset'); this.link.release(); },
       uplink: { refusal: () => this.link.refusal(MAP.security), send: (u) => this.link.sendSequenced(u) },
       report: (_kind, _level, text) => { this.reports.push(text); }, saved: saved && { state: saved.security, keys: saved.keys },
     });
     this.security = security;
     this.link = new SpaceLink({
-      scid: SCID, now: () => this.t, random: seeded(5), protection: security, save, saved: saved?.link,
+      scid: SCID, now: () => this.t + this.wall, clock: () => this.t, random: seeded(5), protection: security, save, saved: saved?.link,
       channel: { symbolErrorRate: (d) => this.rate[d], count: (d, ok) => { this.counted[d][ok ? 0 : 1]++; } },
       deliver: (p) => { if ((((p[0] & 7) << 8) | p[1]) === PROCEDURE_APID) security.receive(p); else this.delivered.push(p); },
       event: (kind, detail) => { this.events.push({ kind, detail }); },
     });
     save();
+  }
+  /** A restart after a stop without a last save. */
+  crash(older = false) {
+    const { security, keys } = this.saved!;
+    this.saved = { ...this.saved!, security: skipNumbers({ state: security, keys }, older)! };
+    this.boot(this.saved);
   }
   connect() {
     this.link.connected((b) => { this.onAir.push(b); this.savedAt.push(this.saved!); this.craft.receive(b); });
@@ -77,12 +85,12 @@ class Bench {
   always(id: number) {
     return this.link.sendExpedited({ data: packet(id), mapId: MAP.commands, deadlineMs: this.t + NO_RESPONSE_MS, commandId: id, always: true, outcome: (o, r) => { this.outcomes.push([id, o, r]); } });
   }
-  /** Seconds with an idle frame and a telemetry frame each. */
-  run(seconds = 1) {
+  /** Seconds with an idle frame and some telemetry frames each. Every second one of those has the CLCW, the others the security report. */
+  run(seconds = 1, telemetry = 2) {
     for (let i = 0; i < seconds * 4; i++) {
       this.t += 250;
       if (i % 4 === 0) this.craft.idle();
-      if (i % 4 === 2) this.craft.telemetry(0, tm(i & 0xff));
+      if (i % 4 === 2 || (telemetry > 1 && i % 4 === 1)) this.craft.telemetry(0, tm(i & 0xff));
       this.link.tick(); this.security.tick();
       if (this.repair && this.security.needsRepair()) this.repair(this.security.reset('repair', true));
     }
@@ -305,15 +313,18 @@ describe('a disk that takes nothing', () => {
     expect(b.link.sendExpedited({ ...always, data: packet(4), commandId: 4 })).toBeNull();
     b.run(); expect(b.ids()).toEqual([3, 4]);
     // A restart with the state from before: the numbers of the two are not used again.
-    b.disk = true; b.boot(b.saved); b.connect(); b.run();
+    b.disk = true; b.crash(); b.connect(); b.run();
     expect(b.safe(5)).toBeNull(); expect(b.command(6)).toBeNull(); b.run();
     expect(b.ids()).toEqual([3, 4, 5, 6]);
   });
   it('stays in the window of the craft however often the server restarts', () => {
     const b = new Bench().up;
-    for (let i = 0; i < 60; i++) { b.boot(b.saved); b.connect(); b.run(); }
+    for (let i = 0; i < 150; i++) { b.crash(); b.connect(); b.run(); }
     expect(b.safe(1)).toBeNull(); expect(b.ids()).toEqual([1]);
-    expect(b.craft.sas.counter(4)).toBeLessThan(40n);
+    expect(b.craft.sas.counter(4)).toBeLessThan(1000n);
+    // The count starts again with each frame.
+    for (let i = 0; i < 100; i++) b.crash();
+    b.connect(); b.run(); expect(b.safe(2)).toBeNull(); expect(b.command(3)).toBeNull(); b.run(); expect(b.ids()).toEqual([1, 2, 3]);
   });
 });
 
@@ -371,7 +382,7 @@ describe('restart of either side', () => {
       }
       expect(b.safe(2)).toBeNull();
       expect(b.ids(1)).toEqual([1, 2]);
-    } finally { rmSync(dir, { recursive: true, force: true }); }
+    } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
   });
 });
 
@@ -445,7 +456,61 @@ describe('key procedures', () => {
   });
 });
 
+describe('downlink frames without protection', () => {
+  const forger = (scid = SCID) => new TmSender({
+    scid, frameLength: TM_FRAME_LENGTH, fecf: true, idleVc: 7,
+    ocf: () => encodeClcw({ statusField: 0, copInEffect: 1, vcid: 0, noRf: false, noBitLock: false, lockout: true, wait: false, retransmit: false, farmB: 0, reportValue: 99 }),
+  });
+  it.each([0, 1, 2, 3, 4, 5, 6, 7])('gives no packet and no CLCW to the ground on virtual channel %i', (vc) => {
+    const b = new Bench().up, f = forger(), before = b.delivered.length, clcw = b.link.view().clcw!.reportValue;
+    f.push(vc, tm(77)); for (const frame of f.flush(vc)) b.link.receive(encodeDownlink(frame));
+    expect(b.delivered).toHaveLength(before);
+    expect(b.link.view().clcw).toMatchObject({ lockout: false, reportValue: clcw });
+    expect(b.events.filter((e) => e.kind === 'cop1_lockout')).toEqual([]);
+    expect(b.reports).toEqual([expect.stringContaining(`virtual channel ${vc}`)]);
+    expect(b.link.view().down.channels.find((c) => c.vc === vc)!.securityErrors).toBe(1);
+    expect(b.link.frames()[0].result).toBe('security');
+    for (let i = 0; i < 50; i++) { f.push(vc, tm(i)); for (const frame of f.flush(vc)) b.link.receive(encodeDownlink(frame)); }
+    expect(b.reports).toHaveLength(1);
+    expect(b.link.view().down.channels.find((c) => c.vc === vc)!.securityErrors).toBe(51);
+  });
+  it('takes no CLCW from an idle frame, counts it, and writes nothing in the log', () => {
+    const b = new Bench().up, frames = b.link.view().down.frames;
+    b.link.receive(encodeDownlink(forger().idleFrame()));
+    expect(b.link.view()).toMatchObject({ clcw: { lockout: false }, down: { frames: frames + 1 } });
+    expect(b.link.frames()[0]).toMatchObject({ vc: 7, type: 'idle', result: 'ok' });
+    b.run(30); expect(b.reports).toEqual([]);
+  });
+  it('leaves COP-1 enough reports with one telemetry frame a second', () => {
+    const b = new Bench().up;
+    for (let n = 1; n <= 20; n++) { expect(b.command(n)).toBeNull(); b.run(3, 1); expect(b.last(n)).toBe('confirmed'); }
+    expect(b.link.frames().filter((f) => f.flags.includes('repeated'))).toEqual([]);
+  });
+});
+
+describe('a wall clock that is set back', () => {
+  it('ends a reset after its time, and SAFE goes out', () => {
+    const b = new Bench().up;
+    b.security.reset('test'); expect(b.always(1)).toBeNull(); b.wall = -3_600_000;
+    b.run(5); expect(b.ids(1)).toEqual([1]);
+  });
+  it('lets no command go out or be repeated after its deadline', () => {
+    const b = new Bench().up; b.rate.up = 0.5;
+    b.link.directive('set-limit', 255); b.command(1); b.wall = -3_600_000; b.run(21); b.rate.up = 0; b.run(30);
+    expect(b.ids()).toEqual([]); expect(b.last(1)).toBe('unknown');
+  });
+});
+
 describe('simulation hooks and records', () => {
+  it('goes on when a listener throws, and tells it once per listener', () => {
+    const b = new Bench().up, heard: number[] = [], bad = () => { throw new Error('no space left'); };
+    b.link.onCltu(bad); b.link.onCltu((c) => { heard.push(c.length); });
+    expect(b.always(1)).toBeNull(); expect(b.always(2)).toBeNull(); b.command(3); b.run(3);
+    expect(b.ids()).toEqual([1, 2, 3]); expect(heard).toHaveLength(3);
+    const told = () => b.events.filter((e) => e.kind === 'link_listener_failed');
+    expect(told()).toEqual([{ kind: 'link_listener_failed', detail: { text: 'no space left' } }]);
+    b.link.onCltu(() => { throw new Error('another'); }); b.always(4); b.always(5); expect(told()).toHaveLength(2);
+  });
   it('lets a listener hear CLTUs and a filter change or drop CADUs', () => {
     const b = new Bench().up, heard: Uint8Array[] = [];
     const end = b.link.onCltu((c) => { heard.push(c); });
@@ -579,7 +644,7 @@ describe('arguments and errors', () => {
     b.rate.up = 0.5; b.command(1); b.rate.up = 0;
     const send = b.craft.send; b.craft.send = () => undefined;
     b.t += NO_RESPONSE_MS; b.craft.send = send; const before = b.onAir.length;
-    b.craft.farm.receive({ type: 'AD', ns: 5 }, true); b.craft.idle(); b.craft.idle();
+    b.craft.farm.receive({ type: 'AD', ns: 5 }, true); b.craft.telemetry(0, tm(1)); b.craft.telemetry(0, tm(2));
     expect(b.onAir).toHaveLength(before); expect(b.last(1)).toBe('unknown');
   });
 });

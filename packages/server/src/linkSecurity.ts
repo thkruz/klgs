@@ -1,5 +1,6 @@
 // Frame security of one space link on the ground, and the key procedures. The caller checks who may do what.
 // Key octets never leave this class except through `keyText` (the key file of the run) and `reset` (the message to the craft).
+import { createHash } from 'node:crypto';
 import { decodeSpacePacket, encodeSpacePacket } from '@klgs/link-frames';
 import {
   EpInitiator, KeyFile, KeyStore, SECURITY_LENGTHS, SaTable, SecurityError, applySecurity, decodeFsr, exportSecretKeyFile, isFsr,
@@ -20,8 +21,13 @@ const STRANGE_FRAMES = 3;
 const RESET_WAIT_MS = 5000;
 /** Resynchronizations in a row that the ground starts by itself, without a good frame in between. */
 const MAX_REPAIRS = 3;
-/** Numbers left out after a restart: SAFE goes out also when its number could not be stored. The window of the craft is 1024. */
-const RESTART_SKIP = 32n;
+/**
+ * Numbers left out at the start of a server that did not stop in order: SAFE goes out also when its number could not be stored.
+ * From FEW_FROM numbers without a frame on, it is a few only, and MAX_SKIPPED is the end: the window of the craft is 1024.
+ */
+const RESTART_SKIP = 32, FEW_SKIP = 4, FEW_FROM = 512, MAX_SKIPPED = 900;
+/** The older copy is one save behind the newest file, and that save can be the skip of a start. */
+const OLDER_SKIP = 3 * RESTART_SKIP;
 /** An SA of which more than half is used is near its end. */
 const HALF_OF_TC = 0x8000_0000;
 /** The PDUs of the key procedures and their replies travel in space packets with this APID. */
@@ -44,8 +50,10 @@ export interface LinkSecuritySaved {
   verified: [number, number][];
   /** Changes made here that the craft may not have. The same procedure sends them again. */
   unconfirmed: string[];
-  /** The number of the last frame per uplink association. */
-  sent?: [number, number][];
+  /** Per uplink association, the numbers that starts left out since its last frame. */
+  skipped?: [number, number][];
+  /** A one-way mark of the first keys that these keys come from. */
+  firstKeys?: string;
   /** The saved keys and numbers did not fit together, so the ground can not know what the craft has. */
   lost: boolean;
 }
@@ -54,7 +62,10 @@ export interface LinkResetMessage { type: 'link_reset'; keys: unknown; tcNumbers
 
 export interface LinkSecurityOptions {
   scid: number;
+  /** The time for records. */
   now(): number;
+  /** Milliseconds for waits and ages. It never goes back. */
+  clock(): number;
   random(size: number): Uint8Array;
   /** The first keys of the mission. */
   file: KeyFile;
@@ -121,7 +132,8 @@ export class LinkSecurity implements LinkProtection {
   private doubt: SaTable | null = null;
   private repairs = 0;
   private told = false;
-  private readonly sent: Map<number, number>;
+  private readonly skipped: Map<number, number>;
+  private firstKeys: string | undefined;
   private lost: boolean;
   /** No numbers of an earlier run and no resynchronization yet: the craft may be ahead, or may have lost its state. */
   private fresh: boolean;
@@ -139,8 +151,8 @@ export class LinkSecurity implements LinkProtection {
     const s = o.saved?.state;
     const restored = o.saved && restore(o.saved);
     this.sas = restored ?? provision('ground', o.file, this.plan);
-    this.sent = new Map(restored ? s?.sent : undefined);
-    if (restored) this.skipNumbers();
+    this.skipped = new Map(restored ? s?.skipped : undefined);
+    this.firstKeys = restored ? s?.firstKeys : markOf(o.file);
     this.lost = s?.lost ?? !!o.damaged;
     this.fresh = !o.saved && !o.damaged;
     if (o.saved && !restored) {
@@ -151,16 +163,6 @@ export class LinkSecurity implements LinkProtection {
     const known = restored ? s : undefined;
     this.craft = new Map(known?.craft ?? this.planned());
     this.craftKeys = new Map(known?.craftKeys); this.verified = new Map(known?.verified); this.unconfirmed = new Set(known?.unconfirmed);
-  }
-  /** A frame may have gone out after the last save. It counts from the last frame sent, so restarts without a frame do not add up. */
-  private skipNumbers() {
-    for (const s of this.sas.list()) {
-      if (s.link !== 'tc' || s.state !== 'operational') continue;
-      const sent = BigInt(this.sent.get(s.spi) ?? 0), at = this.sas.counter(s.spi);
-      // A smaller number than the last one sent belongs to a newer key.
-      const to = (sent > at ? 0n : sent) + RESTART_SKIP;
-      if (to < BigInt(HALF_OF_TC)) while (this.sas.counter(s.spi) < to) this.sas.takeNext(s.spi);
-    }
   }
   /** Both ends start from the same plan. */
   private planned(): [number, SaState][] { return this.plan.map((p) => [p.spi, p.keyId === null ? 'unkeyed' : 'operational']); }
@@ -191,8 +193,8 @@ export class LinkSecurity implements LinkProtection {
     return spi !== null && this.sas.operationalFor(channel).includes(spi) ? null : 'no security association with an active key works on this channel';
   }
   protect(vc: number, segment: SegmentHeader, data: Uint8Array): TcParts {
-    const parts = this.apply(this.sas, vc, segment, data), spi = this.sas.sendingSa(this.up(vc, segment.mapId))!;
-    this.sent.set(spi, Number(this.sas.counter(spi)));
+    const parts = this.apply(this.sas, vc, segment, data);
+    this.skipped.delete(this.sas.sendingSa(this.up(vc, segment.mapId))!);
     return parts;
   }
   protectAgain(vc: number, segment: SegmentHeader, data: Uint8Array): TcParts | null { return this.doubt && this.apply(this.doubt, vc, segment, data); }
@@ -224,6 +226,7 @@ export class LinkSecurity implements LinkProtection {
     clear.set(got.data, start);
     return clear;
   }
+  clear(vc: number) { this.reject(`down clear ${vc}`, `The ground rejected a telemetry frame on virtual channel ${vc}: that channel has no protection, so anybody could have sent it`); }
   report(ocf: Uint8Array): boolean {
     if (!isFsr(ocf)) return false;
     let value: FrameSecurityReport;
@@ -233,11 +236,11 @@ export class LinkSecurity implements LinkProtection {
     const isNew = !last || last.lastSpi !== value.lastSpi || last.lastSequence !== value.lastSequence || last.badMac !== value.badMac || last.badSequence !== value.badSequence || last.badSa !== value.badSa;
     if (why && isNew) this.reject(`up ${why}`, `The spacecraft rejected a command frame: ${why} (association ${value.lastSpi}, number ending ${value.lastSequence})`);
     else if (value.alarm && !last?.alarm) this.reject('alarm', 'The spacecraft reports a security alarm: it rejected one or more command frames');
-    this.fsr = { at: this.o.now(), value };
+    this.fsr = { at: this.o.clock(), value };
     return true;
   }
   private reject(key: string, text: string) {
-    const now = this.o.now(), before = this.rejected.get(key);
+    const now = this.o.clock(), before = this.rejected.get(key);
     if (before !== undefined && now - before < REJECT_QUIET_MS) return;
     this.rejected.set(key, now);
     this.o.report('frame_rejected', 'caution', text);
@@ -301,7 +304,7 @@ export class LinkSecurity implements LinkProtection {
   private step(): string | null {
     const run = this.run!, step = run.steps[run.at], token = ++this.token;
     run.token = token;
-    run.deadlineMs = this.o.now() + NO_RESPONSE_MS;
+    run.deadlineMs = this.o.clock() + NO_RESPONSE_MS;
     run.procedure.detail = run.steps.length > 1 ? `step ${run.at + 1} of ${run.steps.length}: ${step.name}` : 'sent';
     let pdu: Uint8Array | null;
     try {
@@ -350,8 +353,8 @@ export class LinkSecurity implements LinkProtection {
     this.o.save();
   }
   tick() {
-    if (this.pending && this.o.now() >= this.pending.deadlineMs) this.endReset('the spacecraft did not answer');
-    if (this.run && this.o.now() >= this.run.deadlineMs) this.fail(this.run.token, 'no reply from the spacecraft, outcome unknown');
+    if (this.pending && this.o.clock() >= this.pending.deadlineMs) this.endReset('the spacecraft did not answer');
+    if (this.run && this.o.clock() >= this.run.deadlineMs) this.fail(this.run.token, 'no reply from the spacecraft, outcome unknown');
   }
 
   /** A telemetry packet with the procedure APID. Anything that is no awaited reply is ignored. */
@@ -508,7 +511,7 @@ export class LinkSecurity implements LinkProtection {
     this.endReset('another one started');
     this.repairs = automatic ? this.repairs + 1 : 0;
     const { ground, craft } = resynchronize({ file: this.o.file, plan: this.plan, oldKeys: [this.sas.keys], random: this.o.random });
-    this.pending = { sas: ground, reason, deadlineMs: this.o.now() + RESET_WAIT_MS };
+    this.pending = { sas: ground, reason, deadlineMs: this.o.clock() + RESET_WAIT_MS };
     this.strange = null;
     return { type: 'link_reset', keys: JSON.parse(exportSecretKeyFile(craft.keys)), tcNumbersFrom: Object.fromEntries(this.uplinkSpis().map((spi) => [spi, Number(craft.counter(spi)) + 1])) };
   }
@@ -527,7 +530,8 @@ export class LinkSecurity implements LinkProtection {
     this.sas = sas;
     this.initiator = new EpInitiator(sas, { random: this.o.random });
     this.craft = new Map(this.planned());
-    for (const old of [this.craftKeys, this.verified, this.unconfirmed, this.downlink, this.rejected, this.sent]) old.clear();
+    for (const old of [this.craftKeys, this.verified, this.unconfirmed, this.downlink, this.rejected, this.skipped]) old.clear();
+    this.firstKeys = markOf(this.o.file);
     this.procedures = []; this.run = null; this.fsr = null;
     this.lost = false; this.fresh = false;
     this.endReset(null);
@@ -555,13 +559,13 @@ export class LinkSecurity implements LinkProtection {
   }
   /** SECRET: it has fingerprints of the keys. */
   snapshot(): LinkSecuritySaved {
-    return { version: 1, sas: this.sas.snapshot(), craft: [...this.craft], craftKeys: [...this.craftKeys], verified: [...this.verified], unconfirmed: [...this.unconfirmed], sent: [...this.sent], lost: this.lost };
+    return { version: 1, sas: this.sas.snapshot(), craft: [...this.craft], craftKeys: [...this.craftKeys], verified: [...this.verified], unconfirmed: [...this.unconfirmed], skipped: [...this.skipped], firstKeys: this.firstKeys, lost: this.lost };
   }
   /** SECRET: the text of the key file. */
   keyText(): string { return exportSecretKeyFile(this.sas.keys); }
 
   view(): LinkSecurityView {
-    const now = this.o.now(), list = this.sas.list(), keys = this.sas.keys.list();
+    const now = this.o.clock(), list = this.sas.list(), keys = this.sas.keys.list();
     const working = new Set(this.plan.flatMap((p) => p.channels.map((c) => this.inUse(c))));
     return {
       ...(this.problem ?? this.mismatch ? { problem: this.problem ?? this.mismatch! } : {}),
@@ -592,6 +596,24 @@ const plain = (text: string): string => text.replace(/[^ -~]/g, ' ').replace(/[0
 /** Null when keys and numbers do not fit together. The error is not passed on: it can quote the file. */
 export function restore(saved: { state: LinkSecuritySaved; keys: string }): SaTable | null {
   try { return SaTable.restore(saved.state.sas, KeyStore.fromFile(KeyFile.parse(saved.keys))); } catch { return null; }
+}
+/** The state for a start after a server that did not stop in order: its last frames may have numbers that are not in the file. Null when it can not be used. */
+export function skipNumbers(saved: { state: LinkSecuritySaved; keys: string }, older: boolean): LinkSecuritySaved | null {
+  const sas = restore(saved), skipped = new Map(saved.state.skipped);
+  if (!sas) return null;
+  for (const { spi, link, state } of sas.list()) {
+    if (link !== 'tc' || state !== 'operational') continue;
+    const before = skipped.get(spi) ?? 0, skip = Math.min(older ? OLDER_SKIP : before < FEW_FROM ? RESTART_SKIP : FEW_SKIP, MAX_SKIPPED - before);
+    if (sas.counter(spi) >= BigInt(HALF_OF_TC)) continue;
+    for (let i = 0; i < skip; i++) sas.takeNext(spi);
+    skipped.set(spi, before + skip);
+  }
+  return { ...saved.state, sas: sas.snapshot(), skipped: [...skipped] };
+}
+/** One-way: it tells whether two files have the same keys. */
+export function markOf(file: KeyFile): string {
+  const keys = KeyStore.fromFile(file);
+  return createHash('sha256').update(keys.list().map((k) => `${k.id} ${keys.fingerprint(k.id)}`).sort().join()).digest('hex');
 }
 const LOG_TAGS: Readonly<Record<number, string>> = { 1: 'wrong association', 2: 'wrong authentication code', 3: 'wrong sequence number', 4: 'procedure refused' };
 const label = (c: Channel): string => (c.link === 'tc' ? `up VC ${c.vcid} MAP ${c.mapId}` : `down VC ${c.vcid}`);

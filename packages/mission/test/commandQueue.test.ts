@@ -130,8 +130,19 @@ describe('sending from the queue', () => {
     const { h, q, add } = rig({ contact: false }); h.link.linkMode = 'ENGINEERING'; h.fresh = false; add(PING); q.tick(); expect(h.sent).toEqual([]);
     h.fresh = true; q.tick(); expect(h.sent).toHaveLength(1);
   });
+  it('sends SAFE at the head during a hold, and the next one waits', () => {
+    const { c, q, add, answer, ops } = rig(); add(SAFE); add(PING); c.placeHold('operator', 'CYBER', 'check');
+    q.tick(); q.tick(); expect(ops()).toEqual([OPS.SET_MODE]);
+    answer('completed'); q.tick(); q.tick(); expect(ops()).toEqual([OPS.SET_MODE]);
+    expect(q.view()).toMatchObject({ paused: null, waitingFor: 'commands are on hold (CYBER: check)' });
+  });
+  it('keeps SAFE in its place behind a command that is on hold', () => {
+    const { c, q, add, names, ops } = rig(); add(PING); add(SAFE); c.placeHold('operator', 'CYBER', 'check'); q.tick();
+    expect(ops()).toEqual([]); expect(q.view().waitingFor).toBe('commands are on hold (CYBER: check)'); expect(names()).toEqual(['PING', 'SET_MODE']);
+    c.liftHold('operator', 'CYBER'); q.tick(); expect(ops()).toEqual([OPS.PING]);
+  });
   it('a hold stops the whole queue, and it goes on when the hold is lifted', () => {
-    const { h, c, q, add } = rig(); add(SAFE); add(PING);
+    const { h, c, q, add } = rig(); add(PING); add(SAFE);
     c.placeHold('operator', 'CYBER', 'check'); q.tick();
     expect(h.sent).toEqual([]); expect(q.view()).toMatchObject({ paused: null, waitingFor: 'commands are on hold (CYBER: check)' });
     c.liftHold('operator', 'CYBER'); q.tick(); expect(h.sent).toHaveLength(1);
