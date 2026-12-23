@@ -56,3 +56,14 @@ the clock's step count.
 - Ground noise is `spilloverK` at the zenith. With `elevationDeg` in the noise input, the model adds what the pattern picks up at a lower elevation. `ground-noise.ts` sums the pattern in rings around boresight, and the part of each ring below a flat horizon sees 290 K instead of the sky. The S-band dish gets about 5 K more at 10 degrees, 10 K at 5 degrees and 45 K at 1 degree. The pattern is an envelope, so the figure is on the high side.
 - `S_BAND_LEO_3M7` is a 3.7 m S-band dish for low orbit. All of its values are assumed.
 - Wind counts once. The angle from `pedestal.offAxisDeg(direction)` already includes it, so leave `windDePointingDeg` at 0 when you use that angle.
+
+## The demodulator
+
+`Demodulator` reads one carrier out of the IF and decides whether it has lock. `modcod.ts` holds the thresholds and error rates and `adc.ts` the converter.
+
+- The host passes the carriers at the AGC output, the noise at that point in any bandwidth, the IF filter and the notches. The demodulator does not hold the front end.
+- Lock compares the effective Es/N0 with the threshold of the tuned modulation and coding. It acquires 0.5 dB above and drops 0.5 dB below. C/N is a reading only.
+- It tunes to the widest carrier in its band, and prefers one with the modulation and coding it is set to. A carrier wider than its band is not seen.
+- Two readings at the same run time are equal, so several pages can call `update` in one step.
+- `afcStepHz(reading)` is how far to move the tuning. The host owns the tuning, moves it, and calls `followTuning` so that the lock history stays.
+- It stops at Es/N0 and lock. It does not decode frames.
