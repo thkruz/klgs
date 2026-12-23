@@ -10,7 +10,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 |---|---|---|
 | `packages/rf-environment` | Sources, calibration, frequency reservations and composition rules | Experimental, contracts only |
 | `packages/equipment` | Radios, amplifiers, receive and transmit chain, antenna. See its [README](packages/equipment/README.md) | In use |
-| `packages/station` | Station and receiver state contracts | In use |
+| `packages/station` | One ground station: dish, receive and transmit chain, contact record. Station and receiver state contracts | In use |
 | `packages/mission` | Command and telemetry views, limits, procedures, timeline | In use |
 | `packages/passes` | Orbit, contact and eclipse prediction, schedules | In use |
 | `packages/space-link` | Modeled radio path to a simulated craft: link budget and frame loss | In use |
@@ -40,6 +40,28 @@ The flight simulator that connects to it is in the `klsat` repository. Set `KLSA
 - `space-link` imports no other package. Its RF math comes from `rftk`; `src/rf.ts` holds only what `rftk` does not have yet.
 - Only `server` may import everything. Only `missions/*` holds code for one spacecraft.
 - Nothing here imports a user interface, a radio driver, or the `klsat` flight code.
+
+## Ground station
+
+`GroundStation` in `packages/station` is one station: dish and pedestal, front end, and the path to one spacecraft. Any program can host it.
+
+- The host gives it a clock, seeded random streams and a configuration. `S_BAND_LEO_STATION` is the one the server uses.
+- The host calls `update` once per step with the predicted direction and the true state of the spacecraft. The dish follows the prediction, so a wrong prediction costs signal.
+- `update` returns the received signal and the uplink power at the spacecraft. The uplink comes from the modem, the frequency converter, the power amplifier, the feed and the dish.
+- `snapshot` and the constructor's `saved` argument carry a station over a restart, with its dish position, warm-up and faults. The server saves it in the run file.
+- `@klgs/station/types` holds only types and constants, so a browser can import it.
+
+## Contact record
+
+`ContactRecorder` in `packages/station` writes down each contact. The view field `contacts` has the last 50, newest first. A record that still runs has `open: true`.
+
+- `predicted` comes from the schedule. Its AOS and LOS are at the station's elevation mask.
+- `measured` comes from the receiver and the dish. Its AOS and LOS are the first and last signal, which can be outside the predicted times. The elevation is where the dish pointed, not where the spacecraft was.
+- `downlinkFrames.lost` counts the gaps in the sequence counts between frames of the same contact. Frames lost before the first or after the last frame are not in it.
+- The station cannot know which of its own frames arrived. It counts the frames sent, and the commands sent and answered.
+- `interrupted` means that the station did not run during a part of the contact.
+
+What really happened on the link is in the instructor's view only.
 
 ## Command hold
 
