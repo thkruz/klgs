@@ -20,6 +20,37 @@ export type ImageListStatus = 'current' | 'refreshing' | 'waiting for contact' |
 /** A stop on commands to one target, placed by CYBER or the instructor. SAFE and the instructor's simulator commands still go out. */
 export interface CommandHold { placedAtMs: number; role: Role; position: ConsolePosition; reason: string }
 
+/** A command that waits in the queue of a target. */
+export interface QueuedCommand {
+  id: number;
+  name: string;
+  args: Record<string, number>;
+  /** The console that queued it. The command goes out in its name. */
+  role: Role;
+  position: ConsolePosition;
+  queuedAtMs: number;
+  /** Dropped unsent from this time on; null when it does not expire. */
+  expiresAtMs: number | null;
+  /** Only the first entry can have another state than queued. sent: waits for its answer. The last three stopped the queue. */
+  state: 'queued' | 'sent' | 'unanswered' | 'rejected' | 'refused';
+  /** Its number in the command log once it went out. */
+  commandId: number | null;
+  sentAtMs: number | null;
+  /** Why it stopped the queue. */
+  reason: string | null;
+}
+/** Role and position are null when the queue stopped by itself. */
+export interface CommandQueuePause { atMs: number; reason: string; role: Role | null; position: ConsolePosition | null }
+export interface CommandQueueView {
+  /** In the order they go out. */
+  entries: QueuedCommand[];
+  /** The most entries it takes. */
+  max: number;
+  paused: CommandQueuePause | null;
+  /** Why the first command does not go out now; null when it can, when the queue is empty and when it is paused. */
+  waitingFor: string | null;
+}
+
 export type SecurityKind =
   /** A connection with a wrong or expired pairing token, or one that is no spacecraft we know. */
   | 'link_refused'
@@ -359,6 +390,8 @@ export interface View {
   timeline: TimelineRow[];
   /** Set while commands to this target are on hold. */
   commandHold: CommandHold | null;
+  /** Commands that wait for contact. Absent for a target that never takes a command, such as a replay. */
+  commandQueue?: CommandQueueView;
   /** Every try to send a command, newest first. What the instructor did to the simulator is left out, see operatorAudit. */
   commandAudit: CommandAttempt[];
   images: ImageInfo[];
@@ -436,15 +469,25 @@ export interface Snapshot {
   interfaces: import('./interfaces').InterfacesView;
 }
 
+export type CommandMessage = { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean; /** Send it through a command hold, for this reason (FLIGHT or the instructor). */ holdOverride?: string };
+
 /** Messages from the console to the server. */
 export type ClientMessage =
   | { type: 'station_open' }
   | { type: 'station_mode'; mode: 'bench' | 'hackrf' | 'off' }
   | { type: 'select'; target: TargetId | null }
-  | { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean; /** Send it through a command hold, for this reason (FLIGHT or the instructor). */ holdOverride?: string }
+  | CommandMessage
   | { type: 'resend'; commandId: number; holdOverride?: string }
   /** Stop commands to the selected target, or allow them again (CYBER or the instructor). Placing needs a reason. */
   | { type: 'command_hold'; action: 'place' | 'lift'; reason?: string }
+  /** Queue a command for the selected target until contact. A hazardous one needs its confirmation now. */
+  | { type: 'command_queue'; action: 'add'; command: CommandMessage; /** Drop it when it did not go out in this time. */ expiresInS?: number }
+  | { type: 'command_queue'; action: 'remove'; id: number }
+  /** `to` is the new place in the queue, from 0. */
+  | { type: 'command_queue'; action: 'move'; id: number; to: number }
+  | { type: 'command_queue'; action: 'pause'; reason?: string }
+  /** resume sends a command that failed again, skip drops it and goes on, clear drops every command that is not out. */
+  | { type: 'command_queue'; action: 'resume' | 'skip' | 'clear' }
   | { type: 'proc'; action: RunAction; procedureId?: string; singleStep?: boolean; text?: string }
   | { type: 'new_token' }
   | { type: 'ack_caution' }

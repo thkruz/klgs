@@ -3,6 +3,7 @@
  * thing become one row with a count, so a client that tries again and again can not push everything else out of the log.
  */
 import type { CommandAttempt, ConsolePosition, Role, SecurityEvent } from './api';
+import type { QueueEvent } from './commandQueue';
 
 export const SECURITY_LOG_SIZE = 200;
 /** The same event again within this time after the last one joins its row. */
@@ -46,4 +47,11 @@ export function attemptReport(a: CommandAttempt, target: SecurityEvent['target']
   if (a.outcome === 'refused' && a.rule === 'authority') return { kind: 'authority_refused', level: 'caution', target, source, text: `Tried ${name} without the authority` };
   if (a.outcome === 'sent' && a.holdOverride) return { kind: 'hold_override', level: 'caution', target, source, text: `Sent ${name} through the command hold: ${a.holdOverride}` };
   return null;
+}
+
+/** What a queue action means for security, or null. The command that goes out later is judged as an attempt of its own. */
+export function queueReport(e: QueueEvent, target: SecurityEvent['target']): SecurityReport | null {
+  if (e.refused === undefined || e.rule !== 'authority') return null;
+  const what = e.name === undefined ? '' : ` ${e.name === 'instructor command' ? 'an instructor command' : e.name}`;
+  return { kind: 'authority_refused', level: 'caution', target, source: `${e.role} at ${e.position}`, text: `Tried the queue action ${e.action}${what ? ` on${what}` : ''} without the authority` };
 }
