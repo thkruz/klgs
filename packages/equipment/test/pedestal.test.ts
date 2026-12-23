@@ -241,6 +241,21 @@ describe('modes', () => {
   });
 });
 
+describe('a pending auto-track lock', () => {
+  it.each([
+    ['a direct command', (p: Pedestal) => p.setAzimuth(20)],
+    ['a staged command', (p: Pedestal) => { p.stageAzimuth(20); p.apply(); }],
+    ['a setup', (p: Pedestal) => p.placeAt({ azDeg: 20 })],
+  ])('is dropped by %s', (_, move) => {
+    const r = rig();
+    r.world.peakCnDb = null;
+    r.pedestal.setAutoTrack(true, { azDeg: 0, elDeg: 0 });
+    r.run(1);
+    move(r.pedestal);
+    expect(r.run(10).isLocked).toBe(false);
+  });
+});
+
 describe('power', () => {
   it('drops to manual, holds still without power, and is operational 3 s after power on', () => {
     const r = rig({}, { state: { isOperational: false, isPowered: false } });

@@ -574,6 +574,7 @@ export class Pedestal {
     m.lastTargetElDeg = null;
     m.arrivalPending = false;
     m.snapPending = false;
+    m.lockDueMs = null;
   }
 
   /** Commands an azimuth in MANUAL. The servo drives there. Outside the travel it raises a fault and does not move. */
@@ -688,6 +689,7 @@ export class Pedestal {
   private leaveTrack(): void {
     this.state.isLocked = false;
     this.state.isAutoTrackEnabled = false;
+    this.memory.lockDueMs = null;
   }
 
   discard(): void {
