@@ -317,6 +317,16 @@ describe('wind', () => {
   });
 });
 
+describe('wind load', () => {
+  it('goes with the square of the wind speed', () => {
+    const r = rig({ windDePointing: { deg: 0.1, atMps: 20 } });
+    r.world.more = { windSpeedMps: 20 };
+    expect(r.step().windDePointingDeg).toBeCloseTo(0.1, 12);
+    r.world.more = { windSpeedMps: 10 };
+    expect(r.step().windDePointingDeg).toBeCloseTo(0.025, 12);
+  });
+});
+
 describe('snapshot', () => {
   it('continues a climb identically after a restore', () => {
     const a = rig({ maxRateDegS: 5 });

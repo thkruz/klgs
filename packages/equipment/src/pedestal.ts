@@ -45,7 +45,9 @@ export interface PedestalConfig {
   maxRateDegS?: number;
   /** Acceleration limit per axis, deg/s². Default: the rate limit reached in 1 s. */
   maxAccelDegS2?: number;
-  /** De-pointing per m/s of wind, degrees. */
+  /** De-pointing `deg` in a wind of `atMps`. The load goes with the square of the wind speed. */
+  windDePointing?: { deg: number; atMps: number };
+  /** De-pointing per m/s of wind, degrees: a straight line for a small range of speeds. It adds to `windDePointing`. */
   windDePointingDegPerMps?: number;
   /** RMS pointing jitter of the servo, degrees. */
   pointingSigmaDeg?: number;
@@ -301,7 +303,9 @@ export class Pedestal {
   }
 
   get windDePointingDeg(): number {
-    return (this.config.windDePointingDegPerMps ?? 0) * this.state.windSpeedMps;
+    const { windDePointing: square, windDePointingDegPerMps = 0 } = this.config;
+    const speed = this.state.windSpeedMps;
+    return windDePointingDegPerMps * speed + (square ? square.deg * (speed / square.atMps) ** 2 : 0);
   }
 
   get isRepositioning(): boolean {

@@ -38,6 +38,10 @@ the clock's step count.
 
 - The host passes the predicted direction and the beacon C/N. The pedestal is never told where the target really is.
 - Antenna gain and pattern are not in it. The host passes the -3 dB beamwidth and `patternLossDb(offAxisDeg)` at the tracking frequency.
+- `setAzimuth`, `setElevation` and the `adjust` methods command the servo in MANUAL. Only `placeAt` moves the dish at once, for a setup or a restore.
+- Commands outside the travel raise a fault and do not move the dish. A track that reaches the end of the azimuth travel goes back a turn; without a turn in range it stops there with a fault. A track waits at the end of the elevation travel.
+- After power-on and after a plant outage the control unit takes 3 s to start. After an outage it goes back to its mode and target by itself.
+- `windDePointing` grows with the square of the wind speed, as the load does. It is one number for the whole dish: it does not depend on where the wind comes from or on the elevation.
 - Wind de-pointing has a random direction, so it is not added to the encoder angles. `offAxisDeg(direction)` combines it with the separation in quadrature.
 - A clock jump is `clock.nowMs()` moving more than 250 ms further than `clock.runMs()` in one step. The servo then spends that time at its rate limit. This is the one place a module reads `nowMs()` for behavior.
 - A host with its own state format passes a `PedestalState` and a `StepTrackState` of accessors (`PedestalHost`). `frameMs`, `onArrival`, `onTrackLockChange` and `runDueTimers()` let it step the pedestal and report from its own event system.
