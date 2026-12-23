@@ -17,6 +17,7 @@ export * from './gpsdo';
 export * from './ground-noise';
 export * from './hpa';
 export * from './if-filter';
+export * from './link-encryptor';
 export * from './lnb';
 export * from './lo-reference';
 export * from './modcod';
