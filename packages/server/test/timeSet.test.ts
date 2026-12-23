@@ -61,6 +61,16 @@ describe('the instructor sets the time', () => {
     expect(r.say({ type: 'schedule_generate', options: { rate: 30 } } as never)).toBeNull(); expect(r.say({ type: 'time_set', utcMs: NOW })).toBeNull();
     expect(r.say({ type: 'schedule_send' })).toBeNull(); expect(r.schedules.map((s) => [s.rate, !!s.keepState, s.linkMode])).toEqual([[1, true, 'ENGINEERING'], [30, false, 'MISSION']]);
   });
+  it('gives a picture the mission time of its capture, and none from before the clock was set', () => {
+    const r = rig(); r.connect(); r.hk(0, 80); const utcMs = NOW + 47 * 60_000;
+    r.say({ type: 'time_set', utcMs, rate: 10 }); r.at.ms = NOW + 60_000;
+    const image = (imageId: number, capturedUtcMs: number) => ({ imageId, length: 5, crc32: imageId, capturedUtcMs });
+    expect(r.say({ type: 'command', target: 'sim', name: 'LIST_IMAGES' } as never)).toBeNull();
+    const { commandId } = r.g.snapshot('instructor', 0).view!.commands[0];
+    const answer = (stage: number, payload: object) => r.g.flightBinary('sim', encode({ kind: 'verification', seq: stage, utcMs: NOW, playback: false, commandId, stage, reason: 0, payload } as never));
+    answer(1, { type: 'none' }); answer(2, { type: 'list', images: [image(1, NOW - 1000), image(2, NOW + 20_000)] });
+    expect(r.g.snapshot('instructor', 0).view!.imageCatalog.map((e) => [e.imageId, e.capturedMissionMs])).toEqual([[2, utcMs + 200_000], [1, null]]);
+  });
   it('refuses an operator, a bad value and a craft that is not connected', () => {
     const r = rig();
     expect(r.say({ type: 'time_set', utcMs: NOW })).toMatch(/no connected target/u);

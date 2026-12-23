@@ -1103,7 +1103,7 @@ export class Ground implements ReplayHost {
     }
     if (v.payload.type === 'list') {
       for (const e of v.payload.images) s.imageList.set(e.imageId, e);
-      this.imageCaches[s.id].setList(v.payload.images, this.now());
+      this.imageCaches[s.id].setList(v.payload.images, this.now(), (ms) => this.missionTimeAt(s, ms));
       void this.resolveAttitudes(s.id);
     }
     this.event('verification', s.id, { commandId: v.commandId, stage: rec.stage, reason: rec.reason });
@@ -1646,6 +1646,12 @@ export class Ground implements ReplayHost {
   }
 
   // ---------- snapshots ----------
+  /** Mission time at the moment [realMs], from the schedule in use. Null without a schedule, or for a moment before it was sent. */
+  private missionTimeAt(s: TargetState, realMs: number): number | null {
+    const sent = s.scheduleSent, clockS = this.estClockS(s).s;
+    if (!sent || clockS === null || realMs < sent.sentAtMs) return null;
+    return Math.round(sent.schedule.startUtcMs + clockS * 1000 - (this.now() - realMs) * sent.schedule.rate);
+  }
   private estClockS(s: TargetState): { s: number | null; estimated: boolean } {
     if (!s.clockAnchor) return { s: null, estimated: true };
     const fresh = !s.tm.stale();
