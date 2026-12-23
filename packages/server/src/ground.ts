@@ -2170,7 +2170,7 @@ export class Ground implements ReplayHost {
     const id = eff ?? this.selected; if (!id) return 'no target selected';
     const actor = { role, position };
     if (m.action === 'start') return this.proc.start(id, m.procedureId ?? '', actor, { singleStep: m.singleStep });
-    return this.proc.control(id, m.action, actor, m.text);
+    return this.proc.control(id, m.action, actor, m.text, m.runId);
   }
   /**
    * GET /api/procedures and /api/procedure-report/<runId>.<json|md>: the catalogue and the stored reports of this session. Reports with values of the

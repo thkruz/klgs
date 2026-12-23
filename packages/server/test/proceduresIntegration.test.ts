@@ -38,18 +38,21 @@ afterAll(async () => { clearInterval(beat); for (const s of socks) try { s.close
 const run = (c: ReturnType<typeof consoleAt>) => c.last?.view?.procedures.run ?? null;
 
 describe('procedures on the ground', () => {
-  it('flies the pass start checkout to completion; every console sees the run, the timeline marks the command, the report is served', async () => {
+  it('flies the pass start checkout to completion; the other consoles see it, the timeline marks the command, the report is served', async () => {
     const flightCon = consoleAt('operator', 'FLIGHT'); const wall = consoleAt('operator', 'WALL'); const eps = consoleAt('operator', 'EPS');
     await until(() => flightCon.last?.view?.mode === 'NOMINAL' && wall.last?.view && eps.last?.view, 'views');
     flightCon.send({ type: 'proc', action: 'start', procedureId: 'pass-start-checkout' });
     await until(() => run(flightCon)?.state === 'waiting-operator' && run(flightCon)?.prompt?.kind === 'confirm', 'confirm prompt');
-    // every console, including the wall, sees the same run and the current step
-    await until(() => run(wall)?.current === run(flightCon)?.current && run(eps)?.runId === run(flightCon)?.runId, 'run seen by all');
+    // the wall shows the same run, and EPS lists it beside its own
+    await until(() => run(wall)?.current === run(flightCon)?.current && eps.last?.view?.procedures.others[0]?.runId === run(flightCon)?.runId, 'run seen by all');
+    expect(run(eps)).toBeNull();
     const v = run(flightCon)!;
     expect(v.steps.slice(0, 8).map((s) => s.result)).toEqual(Array(8).fill('passed'));
     // EPS did not start it and may not control it
     eps.send({ type: 'proc', action: 'continue' });
-    await until(() => eps.notices.find((n) => /only the console that started the run \(FLIGHT\)/.test(n)), 'refusal notice');
+    await until(() => eps.notices.find((n) => /EPS position has no procedure run/.test(n)), 'no own run notice');
+    eps.send({ type: 'proc', action: 'abort', runId: v.runId });
+    await until(() => eps.notices.find((n) => /only FLIGHT or the instructor may control this run/.test(n)), 'refusal notice');
     wall.send({ type: 'proc', action: 'continue' });
     await until(() => wall.notices.find((n) => /read-only/.test(n)), 'wall refused');
     flightCon.send({ type: 'proc', action: 'continue' });
@@ -79,6 +82,23 @@ describe('procedures on the ground', () => {
     expect(cat.map((p) => p.id)).toContain('safe-recovery'); expect(cat[0].steps[0].n).toBe(1);
     expect(flightCon.last!.view!.procedures.reports[0].runId).toBe(done.runId);
     expect(existsSync(join(dir, 'sessions', srv.ground.missionId, 'procedures', `${done.runId}.md`))).toBe(true);
+  });
+
+  it('two positions run procedures at once, and FLIGHT stops one of them', async () => {
+    const flightCon = consoleAt('operator', 'FLIGHT'), comms = consoleAt('operator', 'COMMS');
+    await until(() => flightCon.last?.view?.canCommand && comms.last?.view?.canCommand, 'views');
+    flightCon.send({ type: 'proc', action: 'start', procedureId: 'pass-start-checkout' });
+    comms.send({ type: 'proc', action: 'start', procedureId: 'pass-start-checkout' });
+    await until(() => run(flightCon)?.prompt?.kind === 'confirm' && run(comms)?.prompt?.kind === 'confirm', 'both confirm prompts');
+    const ids = [run(flightCon)!, run(comms)!].map((r) => r.steps[4].commandIds[0]);
+    expect(ids[0]).not.toBe(ids[1]);
+    const other = flightCon.last!.view!.procedures.others;
+    expect(other).toMatchObject([{ position: 'COMMS', runId: run(comms)!.runId, state: 'waiting-operator' }]);
+    flightCon.send({ type: 'proc', action: 'abort', runId: other[0].runId });
+    await until(() => run(comms)?.state === 'aborted' && flightCon.last!.view!.procedures.others.length === 0, 'COMMS run aborted');
+    expect(run(flightCon)!.state).toBe('waiting-operator');
+    flightCon.send({ type: 'proc', action: 'abort' });
+    await until(() => run(flightCon)?.state === 'aborted', 'own run aborted');
   });
 
   it('a hazardous step needs the typed word, and a position without authority has its command refused', async () => {

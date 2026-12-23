@@ -510,7 +510,7 @@ export interface View {
   board: BoardEntry[];
   /** When FLIGHT last polled the board, or null. */
   polledAtMs: number | null;
-  /** Procedure run of this target (visible to every console) and the last reports. */
+  /** Procedure run of the viewer's position on this target, the active runs of the others, and the last reports. */
   procedures: ProcedureView;
 }
 
@@ -697,7 +697,8 @@ export type ClientMessage =
   | { type: 'incident'; action: 'note'; id: number; text: string }
   | { type: 'incident'; action: 'link'; id: number; eventIds: number[] }
   | { type: 'incident'; action: 'close'; id: number; finding: string }
-  | { type: 'proc'; action: RunAction; procedureId?: string; singleStep?: boolean; text?: string }
+  /** runId: the run to control, without it that of the console's own position. FLIGHT and the instructor may pause, resume and abort the runs of others. */
+  | { type: 'proc'; action: RunAction; procedureId?: string; singleStep?: boolean; text?: string; runId?: string }
   | { type: 'new_token' }
   | { type: 'ack_caution' }
   | { type: 'set_position'; position: ConsolePosition }

@@ -81,8 +81,21 @@ export interface RunView {
 
 export interface ReportSummary { runId: string; procedureId: string; title: string; outcome: 'completed' | 'aborted'; startedBy: string; endedAtMs: number; passed: number; failed: number; skipped: number; total: number }
 
-/** In the view sent to every console. */
-export interface ProcedureView { run: RunView | null; reports: ReportSummary[] }
+/** A run beside the one that a console shows. */
+export interface OtherRun {
+  runId: string;
+  title: string;
+  /** The position it belongs to. */
+  position: ConsolePosition;
+  state: RunState;
+  /** Number (1 based) and label of the current step, and how many steps there are. */
+  step: number;
+  steps: number;
+  label: string;
+}
+
+/** In the view sent to a console: the run of its own position, and every other active run that it may see in the order of their starts. */
+export interface ProcedureView { run: RunView | null; others: OtherRun[]; reports: ReportSummary[] }
 
 /** What the catalogue endpoint returns for the console. */
 export interface ProcedureCatalogEntry { id: string; title: string; purpose: string; position: ConsolePosition; steps: { n: number; kind: StepKind; label: string; condition: string | null }[] }
