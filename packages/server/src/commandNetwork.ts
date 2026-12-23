@@ -37,6 +37,8 @@ export class CommandNetwork {
   private readonly recorder: NetworkCapture;
   private readonly ops;
   /** Time of the network, and the time of the computer when it was set. */
+  /** When the network started, in computer time. There is no traffic from before. */
+  readonly startMs: number;
   private atMs: number;
   private clockMs: number;
   private readonly recent: NetworkView['bundles'] = [];
@@ -79,7 +81,7 @@ export class CommandNetwork {
     };
     this.recorder = new NetworkCapture(this.spec);
     this.net = new GroundNetwork(this.spec, { startMs: o.startMs, seed: randomBytes(4).readUInt32LE(), onFrame: this.recorder.record });
-    this.atMs = this.clockMs = o.startMs;
+    this.startMs = this.atMs = this.clockMs = o.startMs;
   }
 
   /** Puts a command on its way. It expires when the console reports that no answer came, so it cannot run later than that. */
@@ -119,10 +121,11 @@ export class CommandNetwork {
   get sites(): string[] { return this.spec.sites.map((s) => s.id); }
   /**
    * PCAPNG of the frames of one site, or of all, up to `toMs` in computer time. With `withKeys`, whoever has the file can read the TLS
-   * sessions in it. There is no start time: a session can only be read with its first frames, which can be much older.
+   * sessions in it, also in a longer capture. There is no start time: a session can only be read with its first frames, which can be much
+   * older. After the clock of the computer was set back, `toMs` is right for times since then.
    */
   capture(o: { site?: string; withKeys?: boolean; comment?: string; toMs?: number } = {}): Uint8Array {
     const tlsLines = o.withKeys ? ['ops', 'gateway'].flatMap((m) => tlsKeyLog(this.net.host(m, 'bundles'))) : undefined;
-    return this.recorder.export({ sites: o.site ? [o.site] : undefined, comment: o.comment, toMs: o.toMs, tlsKeyLog: tlsLines && [...new Set(tlsLines)] });
+    return this.recorder.export({ sites: o.site ? [o.site] : undefined, comment: o.comment, toMs: o.toMs === undefined ? undefined : o.toMs + this.atMs - this.clockMs, tlsKeyLog: tlsLines && [...new Set(tlsLines)] });
   }
 }

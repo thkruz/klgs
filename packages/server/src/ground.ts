@@ -38,7 +38,7 @@ import type { ResumePlan } from './resume';
 import { writeRunFile } from './runFile';
 import { LISTEN_S, answerContact, noHold, procedureHold, releaseHold, setHold } from './hold';
 import type { HoldResult, HoldState } from './hold';
-import type { RunFile, SentTarget } from './runFile';
+import type { RunFile, SentRecord, SentTarget } from './runFile';
 import type { Appended } from './history';
 import systemsProfile from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/systems.json';
 import { parseCraftRadio } from '@klgs/space-link';
@@ -123,7 +123,10 @@ export interface PassRecord {
   /** Mission time now. */
   nowMs: number;
   passes: Pass[];
-  /** The contacts the station recorded, newest first, in mission time. Null without a modeled radio link. */
+  /**
+   * The contacts that the station recorded since the upload, newest first, in mission time. One that was open at the upload is among them. Null
+   * without a modeled radio link.
+   */
   contacts: ContactRecord[] | null;
 }
 
@@ -149,7 +152,7 @@ interface TargetState {
   gaps: { startMs: number; endMs: number | null }[];
   assemblies: Map<number, Assembly>;
   imageList: Map<number, ImageListEntry>;
-  scheduleSent: { sentAtMs: number; ackAtMs: number | null; missionId: string; schedule: Schedule } | null;
+  scheduleSent: SentRecord | null;
   clockAnchor: { realMs: number; missionS: number } | null;
   overrides: Map<number, { value: number; expiresAtMs: number }>;
   /** Automatic LIST_IMAGES bookkeeping: the housekeeping state it was last sent for, and when. */
@@ -320,7 +323,7 @@ export class Ground implements ReplayHost {
     for (const id of ['sim', 'phone'] as const) {
       const rec = r.sent[id];
       if (!rec) continue;
-      this.t[id].scheduleSent = { sentAtMs: rec.sentAtMs, ackAtMs: rec.ackAtMs, missionId: rec.missionId, schedule: rec.schedule };
+      this.t[id].scheduleSent = { sentAtMs: rec.sentAtMs, ackAtMs: rec.ackAtMs, missionId: rec.missionId, schedule: rec.schedule, contactsBefore: rec.contactsBefore };
       // The craft's mission clock started when it received the schedule; the first housekeeping packet after the reconnect replaces this estimate.
       this.t[id].clockAnchor = { realMs: rec.sentAtMs, missionS: 0 };
     }
@@ -906,7 +909,7 @@ export class Ground implements ReplayHost {
     const s = this.t[id], sent = s.scheduleSent; if (!sent) return null;
     return {
       startUtcMs: sent.schedule.startUtcMs, rate: sent.schedule.rate, sentAtMs: sent.sentAtMs, ackAtMs: sent.ackAtMs,
-      nowMs: this.plans[id].view().nowMs, passes: this.plans[id].passes(), contacts: s.radio ? s.contacts.records() : null,
+      nowMs: this.plans[id].view().nowMs, passes: this.plans[id].passes(), contacts: s.radio || s.radioSaved ? s.contacts.records().filter((c) => c.id > (sent.contactsBefore ?? 0)) : null,
     };
   }
   private handleQueue(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'command_queue' }>, target?: TargetId): string | null {
@@ -982,7 +985,7 @@ export class Ground implements ReplayHost {
     const sched = this.schedule;
     sched.missionId = this.missionId;
     sched.linkMode = this.linkModeConfigured;
-    s.scheduleSent = { sentAtMs: this.now(), ackAtMs: null, missionId: this.missionId, schedule: sched };
+    s.scheduleSent = { sentAtMs: this.now(), ackAtMs: null, missionId: this.missionId, schedule: sched, contactsBefore: s.contacts.records().find((c) => !c.open)?.id };
     s.clockAnchor = { realMs: this.now(), missionS: 0 }; s.positions = [];
     if (target === 'sim' || target === 'phone') for (const plan of this.plans[target].scheduleSent()) this.append('plans.jsonl', JSON.stringify({ target, ...plan }));
     { const j = JSON.stringify(sched); s.link.send(j); this.ifaces.tx(s.id, j.length, false); }

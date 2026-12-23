@@ -14,7 +14,11 @@ import type { Command } from '@klgs/mission-klsat/codec';
 export const RUN_FILE = 'current-run.json';
 
 export type SentTarget = 'sim' | 'phone';
-export interface SentRecord { sentAtMs: number; ackAtMs: number | null; missionId: string; schedule: Schedule }
+export interface SentRecord {
+  sentAtMs: number; ackAtMs: number | null; missionId: string; schedule: Schedule;
+  /** Number of the last contact that was over at the upload. Older files do not have it. */
+  contactsBefore?: number;
+}
 
 export interface RunFile {
   version: 1;

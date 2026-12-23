@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -146,10 +146,13 @@ describe('command plans in a ground session', () => {
   });
   it('lets the host program answer requests of its own, from this computer only', async () => {
     const srv = await startServer({ port: 0, sessionsDir: folder(), schedulesDir, liveSchedule: false,
-      routes: (req, res, url, ground) => { if (url.pathname !== '/api/own') return false; res.end(`${req.method} ${ground.missionId}`); return true; } });
+      routes: (req, res, url, ground) => { if (url.pathname === '/api/bad') throw new Error('in the host'); if (url.pathname === '/api/half') { res.write('half'); throw new Error('later'); }
+        if (url.pathname !== '/api/own') return false; res.end(`${req.method} ${ground.missionId}`); return true; } });
     try {
       const at = (path: string, init?: RequestInit) => fetch(`http://localhost:${srv.port}${path}`, init);
       expect(await (await at('/api/own')).text()).toBe(`GET ${srv.ground.missionId}`); expect(await (await at('/api/own', { method: 'POST' })).text()).toMatch(/^POST /u);
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      expect((await at('/api/bad')).status).toBe(500); await expect(at('/api/half').then((r) => r.text())).rejects.toThrow(); expect(log).toHaveBeenCalledTimes(2); log.mockRestore();
       expect((await at('/api/own', { headers: { origin: 'http://elsewhere.test' } })).status).toBe(403);
       expect((await at('/api/state')).status).toBe(200); expect((await at('/api/state', { method: 'POST' })).status).toBe(405);
     } finally { await srv.close(); }

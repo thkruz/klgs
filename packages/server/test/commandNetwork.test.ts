@@ -103,6 +103,9 @@ describe('commands through the simulated ground network', () => {
   it('ends a capture at the time asked for', () => {
     const r = rig(true); r.run(2000); const early = r.g.network!.capture({ toMs: START + 1999 }); r.say(PING); r.run(3000);
     expect(Buffer.from(r.g.network!.capture({ toMs: START + 1999 }))).toEqual(Buffer.from(early)); expect(r.g.network!.capture().length).toBeGreaterThan(early.length);
+    // The network goes on when the clock of the computer is set back.
+    const all = r.g.network!.capture(); r.setClock(-3_600_000); r.run(1000);
+    expect(r.g.network!.capture({ toMs: START + 5000 - 3_600_000 }).length).toBeGreaterThanOrEqual(all.length);
   });
   it('gives the capture to security positions, with TLS secrets only on request', async () => {
     const srv = await startServer({ port: 0, sessionsDir: folder(), schedulesDir, liveSchedule: false, broadcastMs: 50, network: true });
