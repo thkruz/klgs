@@ -65,7 +65,7 @@ the clock's step count.
 - Lock compares the effective Es/N0 with the threshold of the tuned modulation and coding. It acquires 0.5 dB above and drops 0.5 dB below. C/N is a reading only.
 - It tunes to the widest carrier in its band, and prefers one with the modulation and coding it is set to. A carrier wider than its band is not seen.
 - Two readings at the same run time are equal, so several pages can call `update` in one step.
-- `afcStepHz(reading)` is how far to move the tuning. The host owns the tuning, moves it, and calls `followTuning` so that the lock history stays.
+- `afcStepHz(reading)` is how far to move the tuning. `ReceiveModem` does this for you. A host that uses the demodulator alone moves the tuning and calls `followTuning` so that the lock history stays.
 - It stops at Es/N0 and lock. It does not decode frames.
 
 ## The modulator
@@ -74,3 +74,13 @@ the clock's step count.
 
 - `update()` returns what finished in this step, so a host can report it.
 - The budget counts carrier power and bandwidth together. A keyed carrier over the budget trips the modem.
+
+## A complete chain
+
+`ReceiveModem` is a demodulator with its power switch, tuning and automatic frequency control. `update` returns `'locked'` or `'lock-lost'` when the lock changes. `RfFrontEnd.receiveLine()` makes its input.
+
+`RfChain` runs one antenna's equipment in signal order: transmit modems, front end, receive modems. A station with several antennas has one chain for each. The antenna itself stays outside, because its input comes from the site.
+
+- Update the antenna first and pass its carriers and noise to `chain.update`.
+- `update` returns what the modems finished, with their place in the list.
+- `hasModemSupply: false` stops every carrier and lock. A transmit modem keeps its settings and sends again when the supply returns. It does not start up again.
