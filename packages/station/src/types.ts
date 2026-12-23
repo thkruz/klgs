@@ -46,3 +46,17 @@ export interface TelemetryView {
   apid: number | null;
   seq: number | null;
 }
+
+/** The station's receive equipment, read only. Levels are null without a carrier. */
+export interface ReceiveChainView {
+  lnb: { powered: boolean; referenceLocked: boolean; gainDb: number; noiseTemperatureK: number };
+  gpsdo: { locked: boolean; warmingUp: boolean };
+  ifBandwidthHz: number;
+  agcGainDb: number;
+  /** Carrier level at the LNA input and at the end of the chain. */
+  lnaInputDbm: number | null; outputDbm: number | null;
+  /** Null while nothing can receive. */
+  systemTemperatureK: number | null;
+  /** Condition codes of the receive devices, such as `lnb.powered-off`. */
+  conditions: string[];
+}

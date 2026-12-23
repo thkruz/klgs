@@ -1,4 +1,5 @@
 /** Types shared between the server and the console (browser). JSON only. */
+import type { ReceiveChainView, StationView } from '@klgs/station/types';
 import type { ProcedureView, RunAction } from './procedures/types';
 export type TargetId = 'sim' | 'phone' | 'bench' | 'hackrf' | 'replay';
 export type Role = 'operator' | 'instructor';
@@ -284,20 +285,6 @@ export interface RadioView {
   dopplerHz: number | null;
 }
 
-/** The station's receive equipment, read only. Levels are null without a carrier. */
-export interface ReceiveChainView {
-  lnb: { powered: boolean; referenceLocked: boolean; gainDb: number; noiseTemperatureK: number };
-  gpsdo: { locked: boolean; warmingUp: boolean };
-  ifBandwidthHz: number;
-  agcGainDb: number;
-  /** Carrier level at the LNA input and at the end of the chain. */
-  lnaInputDbm: number | null; outputDbm: number | null;
-  /** Null while nothing can receive. */
-  systemTemperatureK: number | null;
-  /** Condition codes of the receive devices, such as `lnb.powered-off`. */
-  conditions: string[];
-}
-
 /** The true state of the modeled link. Instructor only: it gives away the craft's real position and attitude. */
 export interface LinkTruthView {
   counts: { down: { arrived: number; lost: number }; up: { arrived: number; lost: number } };
@@ -417,7 +404,7 @@ export interface ScheduleInfo {
 }
 
 export interface Snapshot {
-  station?: import('@klgs/station/types').StationView;
+  station?: StationView;
   type: 'state';
   role: Role;
   /** Position of the console this snapshot goes to. */

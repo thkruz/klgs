@@ -40,7 +40,6 @@ import type { PositionSample } from './directions';
 import { missingRanges } from './imageRanges';
 import { PlaybackAck } from './playbackAck';
 import { RadioLink } from './radioLink';
-import { ReceiveChain } from './receiveChain';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
@@ -441,10 +440,7 @@ export class Ground implements ReplayHost {
   private applyRadio(s: TargetState, hello: any) {
     const craft = s.id === 'sim' || s.id === 'phone' ? parseCraftRadio(hello?.craft?.radio) : null;
     if (craft && s.radio) s.radio.connected(craft);
-    else if (craft) {
-      const seed = `${this.missionId} ${s.id}`; const chain = new ReceiveChain(`${seed} receive-chain`, () => this.now());
-      s.radio = new RadioLink(craft, seed, () => this.scheduleMeta, () => this.now(), () => chain.ground(), chain);
-    } else s.radio = null;
+    else s.radio = craft && new RadioLink(craft, `${this.missionId} ${s.id}`, () => this.scheduleMeta, () => this.now());
   }
   flightText(id: TargetId, text: string) {
     const s = this.t[id];

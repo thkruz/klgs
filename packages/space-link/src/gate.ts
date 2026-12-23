@@ -4,7 +4,7 @@ import type { Direction } from './link';
 const SPREAD_DB = 0.25;
 
 /** Chance that one frame arrives: one half at the required Eb/N0, 98 percent 1 dB above it, 2 percent 1 dB below. */
-export const frameChance = (d: Direction | null): number => (d ? 1 / (1 + Math.exp(-d.marginDb / SPREAD_DB)) : 0);
+export const frameChance = (d: Pick<Direction, 'marginDb'> | null): number => (d ? 1 / (1 + Math.exp(-d.marginDb / SPREAD_DB)) : 0);
 
 /** Repeatable numbers from 0 up to 1 (mulberry32), started from a text such as the mission id. */
 export function seededRandom(seed: string): () => number {

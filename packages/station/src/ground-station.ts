@@ -1,0 +1,192 @@
+import { Antenna, SignalOrigin, beamwidthDeg, dishReferenceHz, feedLossDb } from '@klgs/equipment';
+import type { AntennaRfMemory, AntennaRfState, Direction, DishConfig, EquipmentContext, Pedestal, PedestalConfig, RfFrontEnd, SystemNoise } from '@klgs/equipment';
+import { PathEnvironment } from '@klgs/rf-environment';
+import type { PathEnvironmentConfig, PathEnvironmentSaved } from '@klgs/rf-environment';
+import { wattsToDbw } from 'rftk';
+import { DishMount } from './dish-mount';
+import type { DishMountSnapshot } from './dish-mount';
+import { StationFrontEnd } from './front-end';
+import type { FrontEndSnapshot, ReceiveSettings } from './front-end';
+import { downlinkReading, linkCarrier } from './link';
+import type { Channel, DownlinkReading } from './link';
+import type { ReceiveChainView } from './types';
+
+/** Below this margin the receiver has no signal to report at all. */
+const DETECT_DB = -3;
+
+export interface TransmitSettings {
+  /** Power at the feed input. */
+  powerAtFeedW: number;
+}
+
+export interface GroundStationConfig {
+  name: string;
+  dish: Readonly<DishConfig>;
+  pedestal: PedestalConfig;
+  receive: ReceiveSettings;
+  transmit: TransmitSettings;
+  path: Readonly<PathEnvironmentConfig>;
+}
+
+/** The spacecraft as it really is now, from the station. The host joins it: the station knows no orbits and no missions. */
+export interface StationTarget {
+  direction: Direction;
+  rangeKm: number;
+  /** Received frequency over sent. */
+  dopplerFactor: number;
+  /** `eirpDbm` is toward the station, with every loss on the spacecraft taken off. */
+  downlink: Channel & { eirpDbm: number };
+  /** Whether the downlink is on. The reading in the output is what it gives when it is. */
+  isTransmitting: boolean;
+}
+
+export interface GroundStationInput {
+  /** Where the station's own ephemeris puts the spacecraft. The dish follows it. Null: the dish stays. */
+  predict: ((utcMs: number) => Direction) | null;
+  /** Null while no spacecraft is modeled. */
+  target: StationTarget | null;
+  /** Frequency the uplink is tuned to. */
+  uplinkHz: number;
+  /** Frequency the receiver is tuned to. */
+  downlinkHz: number;
+  /** Default 0. */
+  rainRateMmH?: number;
+}
+
+/** The uplink as it arrives where the spacecraft is, before its antenna. */
+export interface UplinkArrival {
+  frequencyHz: number;
+  /** Power an isotropic antenna there would receive. */
+  isotropicPowerDbm: number;
+}
+
+export interface GroundStationOutput {
+  /** Actual pointing. */
+  dish: Direction;
+  /** Angle between the boresight and the true direction. Truth: a real station cannot read it. */
+  pointingErrorDeg: number | null;
+  /** Null when no signal can arrive or nothing can receive. */
+  downlink: DownlinkReading | null;
+  /** The receiver sees the carrier. */
+  hasSignal: boolean;
+  /** Null when no uplink can arrive or nothing is sent. */
+  uplink: UplinkArrival | null;
+}
+
+export interface GroundStationSnapshot {
+  /** Running time of the station, ms. A host continues its running clock from here. */
+  runMs: number;
+  frontEnd: FrontEndSnapshot;
+  mount: DishMountSnapshot;
+  antenna: { state: AntennaRfState; memory: AntennaRfMemory };
+  environment: PathEnvironmentSaved;
+}
+
+/**
+ * One ground station: dish and pedestal, front end, and the path to one spacecraft. The host calls `update` once per
+ * step. `clock.runMs` is the running time of the equipment, `clock.nowMs` the UTC of the spacecraft and the prediction.
+ */
+export class GroundStation {
+  private readonly antenna: Antenna;
+  private readonly environment: PathEnvironment;
+  private readonly mount: DishMount;
+  private readonly front: StationFrontEnd;
+
+  constructor(private readonly ctx: EquipmentContext, readonly config: GroundStationConfig, saved?: GroundStationSnapshot) {
+    this.antenna = new Antenna(ctx, config.dish);
+    this.environment = new PathEnvironment(ctx, config.path);
+    this.mount = new DishMount(ctx, config.pedestal);
+    this.front = new StationFrontEnd(ctx, config.receive);
+    if (saved) this.restore(saved);
+  }
+
+  /** The front end's devices, for a host that operates or faults them. */
+  get frontEnd(): RfFrontEnd {
+    return this.front.equipment;
+  }
+
+  get pedestal(): Pedestal {
+    return this.mount.pedestal;
+  }
+
+  receiveView(): ReceiveChainView {
+    return this.front.receiveView();
+  }
+
+  update(input: GroundStationInput): GroundStationOutput {
+    const { dish } = this.config;
+    const { target } = input;
+    if (input.predict) {
+      this.mount.update(input.predict, { beamwidthDeg: beamwidthDeg(dish, dishReferenceHz(dish)), patternLossDb: (off) => this.antenna.pointingLossDb(off) });
+    }
+    const pointingErrorDeg = target && this.mount.pedestal.separationDeg(target.direction);
+    this.propagate(input, pointingErrorDeg ?? 0);
+    const downlink = target && this.downlink(target);
+    const uplink = target && this.uplink(target, pointingErrorDeg!);
+    const hasSignal = !!target?.isTransmitting && downlink !== null && downlink.marginDb >= DETECT_DB;
+    // After the budget: the link uses the last completed step of the front end.
+    this.front.update({
+      carrier: hasSignal ? linkCarrier('downlink', target!.downlink.frequencyHz, downlink!.carrierDbm, SignalOrigin.SATELLITE_RX, this.config.receive.polarization) : null,
+      antennaNoiseK: this.systemNoise(input.downlinkHz, 0).antennaAtLnaK,
+    });
+    return { dish: this.mount.boresight, pointingErrorDeg, downlink, hasSignal, uplink };
+  }
+
+  /** Noise at the LNA input along the boresight, in the rain of the last step. */
+  systemNoise(frequencyHz: number, receiverK: number): SystemNoise {
+    return this.antenna.systemNoise({ ...this.environment.noiseInput(this.mount.boresight, frequencyHz), receiverK });
+  }
+
+  /** Carries both directions through the path and the dish. */
+  private propagate({ target, uplinkHz, rainRateMmH = 0 }: GroundStationInput, offAxisDeg: number): void {
+    const { config } = this;
+    this.environment.update({
+      rainRateMmH,
+      sources: target ? [{
+        ...this.path(target), kind: 'space',
+        carriers: [linkCarrier('downlink', target.downlink.frequencyHz, target.downlink.eirpDbm, SignalOrigin.SATELLITE_RX, config.receive.polarization)],
+      }] : [],
+    });
+    // The antenna charges the feed loss itself, so it gets the power ahead of that loss.
+    const txDbm = wattsToDbw(config.transmit.powerAtFeedW) + 30 + feedLossDb(config.dish, uplinkHz);
+    this.antenna.update({
+      isLive: true, isLoopback: false, polarizationDeg: 0, windDePointingDeg: this.mount.pedestal.windDePointingDeg,
+      rxArrivals: this.environment.arrivals.map((a) => ({ carrier: a.carrier, offAxisDeg })),
+      txCarriers: [linkCarrier('uplink', uplinkHz, txDbm, SignalOrigin.ANTENNA_TX, config.receive.polarization)],
+    });
+  }
+
+  private path({ direction, rangeKm, dopplerFactor }: StationTarget) {
+    return { id: 'craft', direction, rangeKm, dopplerFactor };
+  }
+
+  private downlink(target: StationTarget): DownlinkReading | null {
+    const [arrived] = this.antenna.rxOutputs;
+    const { receiverK } = this.front;
+    if (!arrived || receiverK === null) return null;
+    return downlinkReading(arrived.power, this.systemNoise(target.downlink.frequencyHz, receiverK).systemK, target.downlink);
+  }
+
+  private uplink(target: StationTarget, offAxisDeg: number): UplinkArrival | null {
+    const windDeg = this.mount.pedestal.windDePointingDeg;
+    const [sent] = this.environment.uplink(this.antenna.txOutputs, {
+      ...this.path(target), pointingLossDb: (frequencyHz) => this.antenna.pointingLossDb(offAxisDeg, frequencyHz, windDeg),
+    });
+    return sent ? { frequencyHz: sent.frequency, isotropicPowerDbm: sent.power } : null;
+  }
+
+  snapshot(): GroundStationSnapshot {
+    return structuredClone({
+      runMs: this.ctx.clock.runMs(), frontEnd: this.front.snapshot(), mount: this.mount.snapshot(), antenna: this.antenna.snapshot(),
+      environment: this.environment.snapshot(),
+    });
+  }
+
+  /** The host also restores its random streams, and continues its running clock from `runMs`. */
+  restore(saved: GroundStationSnapshot): void {
+    this.front.restore(saved.frontEnd);
+    this.mount.restore(saved.mount);
+    this.antenna.restore(saved.antenna);
+    this.environment.restore(saved.environment);
+  }
+}

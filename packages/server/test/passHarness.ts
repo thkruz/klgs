@@ -2,7 +2,8 @@
 import { KLSAT_TLE, OrbitModel, buildDemoSchedule } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
 import type { CraftRadio } from '@klgs/space-link';
-import type { LinkTruthView, RadioView, ReceiveChainView } from '@klgs/mission/api';
+import type { LinkTruthView, RadioView } from '@klgs/mission/api';
+import type { ReceiveChainView } from '@klgs/station/types';
 
 export const PASS_SEED = 'recorded pass';
 /** The radio that KLSAT-2 declares. */
@@ -14,7 +15,7 @@ export const PASS_CRAFT: CraftRadio = {
 const LATE_S = 1.5;
 
 export interface PassRow { downMarginDb: number | null; upMarginDb: number | null; carrierDbm: number | null; pointingErrorDeg: number; systemTemperatureK: number | null }
-export interface PassLink { stateMessage(m: unknown): boolean; view(): RadioView; truthView(): LinkTruthView; receiveChain(): ReceiveChainView | null }
+export interface PassLink { stateMessage(m: unknown): boolean; view(): RadioView; truthView(): LinkTruthView; receiveChain(): ReceiveChainView }
 
 const demo = buildDemoSchedule({ missionId: 'm-20261219-01' });
 export const passMeta: ScheduleMeta = demo.meta;
@@ -42,7 +43,7 @@ export function flyPass(make: (now: () => number) => PassLink): PassRow[] {
     const { now } = link.truthView();
     rows.push({
       downMarginDb: now!.downMarginDb, upMarginDb: now!.upMarginDb, carrierDbm: link.view().carrierDbm, pointingErrorDeg: now!.pointingErrorDeg,
-      systemTemperatureK: link.receiveChain()!.systemTemperatureK,
+      systemTemperatureK: link.receiveChain().systemTemperatureK,
     });
   }
   return rows;

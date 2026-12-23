@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { S_BAND_LEO_3M7 as DISH, apertureEfficiency, peakGainDbi, pointingLossDb } from '@klgs/equipment';
+import { S_BAND_LEO_3M7 as DISH, apertureEfficiency, fnv1a, peakGainDbi, pointingLossDb, randomStreams } from '@klgs/equipment';
+import type { Direction } from '@klgs/equipment';
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
-import { DEFAULT_GROUND_RADIO, linkState } from '@klgs/space-link';
+import { DEFAULT_GROUND_RADIO, directionBudget, linkState } from '@klgs/space-link';
 import type { CraftRadio, LinkGeometry } from '@klgs/space-link';
-import { apertureGainDbi, axialRatioFromOppositeHandLossDb, blockageEfficiency, circularPolarizationLossDb, dishPointingLossDb, ruzeEfficiency } from 'rftk';
-import { DEFAULT_STATION_RADIO, StationLink } from '../src/stationLink';
+import { apertureGainDbi, axialRatioFromOppositeHandLossDb, blockageEfficiency, circularPolarizationLossDb, ruzeEfficiency } from 'rftk';
+import { GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
 
 /** The craft and geometry of the anchors in space-link's link test. */
 const craft: CraftRadio = {
@@ -14,11 +15,30 @@ const craft: CraftRadio = {
 };
 const g: LinkGeometry = { azDeg: 10, elDeg: 40, rangeKm: 1500, dopplerFactor: 1, toStationBody: [0, 0, 1] };
 const T0 = Date.UTC(2026, 11, 19, 6);
+/** Craft antenna on boresight, less its line loss, dB. */
+const CRAFT_GAIN_DB = 5;
+
+/** The station joined with the craft, as the server does it. The dish follows `look`. */
+function rig(look: Direction | ((utcMs: number) => Direction) = g, rainMmH: () => number = () => 0) {
+  let t = T0; const predict = typeof look === 'function' ? look : () => look;
+  const station = new GroundStation({ clock: { runMs: () => t - T0, nowMs: () => t }, random: randomStreams(fnv1a('test')) }, S_BAND_LEO_STATION);
+  const budget = (geo: LinkGeometry = g, c = craft) => {
+    const out = station.update({
+      predict, uplinkHz: c.uplink.frequencyHz, downlinkHz: c.downlink.frequencyHz, rainRateMmH: rainMmH(),
+      target: { direction: { azDeg: geo.azDeg, elDeg: geo.elDeg }, rangeKm: geo.rangeKm, dopplerFactor: geo.dopplerFactor, isTransmitting: true, downlink: { ...c.downlink, eirpDbm: 30 + CRAFT_GAIN_DB } },
+    });
+    const { downlink: d, uplink: u } = out;
+    return {
+      ...out, down: d && { ...d, carrierDbw: d.carrierDbm - 30 },
+      up: u && directionBudget(u.isotropicPowerDbm - 30 + CRAFT_GAIN_DB, c.uplink.systemTemperatureK, c.uplink),
+    };
+  };
+  const noise = () => station.systemNoise(craft.downlink.frequencyHz, station.frontEnd.lnb.state.noiseTemperature);
+  return { station, budget, noise, to: (utcMs: number) => { t = utcMs; } };
+}
 
 describe('the link of the first station, against the anchors of the bare link budget', () => {
-  const link = new StationLink('test');
-  link.track(T0, () => g);
-  const now = link.budget(craft, DEFAULT_STATION_RADIO, g);
+  const now = rig().budget();
   const bare = linkState(craft, DEFAULT_GROUND_RADIO, g, g);
   /** What the dish description adds over a plain aperture at 0.55 overall with perfect pointing and matched polarization, dB. */
   const terms = (frequencyHz: number) => ({
@@ -28,9 +48,9 @@ describe('the link of the first station, against the anchors of the bare link bu
     jitter: -pointingLossDb(DISH, 0, frequencyHz),
     polarization: -circularPolarizationLossDb({ axialRatio: axialRatioFromOppositeHandLossDb(DISH.xpdDb!), hand: 'matched' }),
   });
-  /** Gas at 40 degrees instead of the 1 dB of the bare budget, and 85.24 K instead of its 150 K (worked out below). */
+  /** Gas at 40 degrees instead of the 1 dB of the bare budget, and 86.37 K instead of its 150 K (worked out below). */
   const gas = { down: 1 - 0.05518, up: 1 - 0.05471 };
-  const noise = 10 * Math.log10(150 / 85.244);
+  const noise = 10 * Math.log10(150 / 86.370);
   const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b);
 
   it('has the overall efficiency of the ground radio, with blockage and surface error counted once', () => {
@@ -42,8 +62,8 @@ describe('the link of the first station, against the anchors of the bare link bu
     expect(t.jitter).toBeCloseTo(-0.0047, 3); expect(t.polarization).toBeCloseTo(-0.0137, 3);
     expect(now.down!.carrierDbw - bare.down!.carrierDbw).toBeCloseTo(sum(t) + gas.down, 4);
     expect(now.down!.cn0DbHz - bare.down!.cn0DbHz).toBeCloseTo(sum(t) + gas.down + noise, 3);
-    // 83.5256 with 1 dB and 150 K, then 0.9448 dB less path loss and 2.4544 dB less noise
-    expect(now.down!.cn0DbHz).toBeCloseTo(86.9248, 3);
+    // 83.5256 with 1 dB and 150 K, then 0.9448 dB less path loss and 2.3974 dB less noise
+    expect(now.down!.cn0DbHz).toBeCloseTo(86.8679, 3);
   });
   it('differs on the uplink by the same but the noise, with no feed loss: the power is given at the feed', () => {
     const t = terms(craft.uplink.frequencyHz);
@@ -55,8 +75,7 @@ describe('the link of the first station, against the anchors of the bare link bu
     expect(peakGainDbi(DISH, f)).toBeCloseTo(apertureGainDbi({ diameterM: DISH.diameterM, frequencyHz: f, efficiency: apertureEfficiency(DISH, f) }), 9);
   });
   it('charges jitter once, on top of the plain separation', () => {
-    const off = new StationLink('test'); off.track(T0, () => ({ azDeg: 10, elDeg: 41 }));
-    const p = off.budget(craft, DEFAULT_STATION_RADIO, g);
+    const p = rig({ azDeg: 10, elDeg: 41 }).budget();
     expect(p.pointingErrorDeg).toBeCloseTo(1, 9);
     const f = craft.downlink.frequencyHz;
     expect(now.down!.carrierDbw - p.down!.carrierDbw).toBeCloseTo(pointingLossDb(DISH, 1, f) - pointingLossDb(DISH, 0, f), 9);
@@ -65,10 +84,9 @@ describe('the link of the first station, against the anchors of the bare link bu
 
 describe('gas, rain and noise over elevation', () => {
   /** The same range at every elevation, so only gas, rain and noise change. */
-  const at = (elDeg: number, rainMmH = 0, station = DEFAULT_STATION_RADIO) => {
-    const link = new StationLink('test', () => rainMmH); const geo = { ...g, elDeg };
-    link.track(T0, () => geo);
-    return { ...link.budget(craft, station, geo), noise: link.systemNoise(craft.downlink.frequencyHz, station.receive?.receiverK ?? 0) };
+  const at = (elDeg: number, rainMmH = 0) => {
+    const geo = { ...g, elDeg }; const r = rig(geo, () => rainMmH);
+    return { ...r.budget(geo), noise: r.noise() };
   };
   /** P.676-13 Annex 1 at 2.245 and 2.067 GHz, 7.5 g/m3, sea level, computed with rftk from the published line data, dB. */
   const GAS = [[5, 0.38156, 0.37821], [10, 0.20081, 0.19908], [40, 0.05518, 0.05471], [90, 0.0355, 0.0352]] as const;
@@ -84,9 +102,9 @@ describe('gas, rain and noise over elevation', () => {
   });
 
   it('sums sky, spillover, feed and LNA once each at the LNA input', () => {
-    // Sky: 275 K of air, and 2.725 K cosmic plus 0.90 K galactic behind it. Spillover 5 K. Feed 0.5 dB at 290 K. LNA 0.6 dB.
+    // Sky: 275 K of air, and 2.725 K cosmic plus 0.90 K galactic behind it. Spillover 5 K. Feed 0.5 dB at 290 K. LNA 0.6 dB, and a 16 dB mixer behind its 40 dB.
     const galacticK = 290 * 10 ** ((52 - 23 * Math.log10(2245)) / 10); expect(galacticK).toBeCloseTo(0.90, 2);
-    const lnaK = 290 * (10 ** 0.06 - 1);
+    const lnaK = 290 * (10 ** 0.06 - 1) + (290 * (10 ** 1.6 - 1)) / 1e4;
     const systems = GAS.map(([el, down]) => {
       const skyK = 275 * (1 - loss(down)) + (2.725 + galacticK) * loss(down);
       const systemK = (skyK + 5) * loss(0.5) + 290 * (1 - loss(0.5)) + lnaK;
@@ -95,7 +113,7 @@ describe('gas, rain and noise over elevation', () => {
       expect(link!.carrierDbw - link!.cn0DbHz).toBeCloseTo(10 * Math.log10(1.380649e-23 * systemK), 3);
       return systemK;
     });
-    [102.53, 93.12, 85.24, 84.16].forEach((k, i) => expect(systems[i]).toBeCloseTo(k, 1));
+    [103.66, 94.25, 86.37, 85.29].forEach((k, i) => expect(systems[i]).toBeCloseTo(k, 1));
   });
 
   it('loses more C/N0 to rain than its attenuation, by the noise the rain adds, and only on the downlink', () => {
@@ -116,14 +134,14 @@ describe('gas, rain and noise over elevation', () => {
   });
 
   it('asks for the rain at every budget', () => {
-    let rain = 0; const link = new StationLink('test', () => rain); link.track(T0, () => g);
-    const cn0 = () => link.budget(craft, DEFAULT_STATION_RADIO, g).down!.cn0DbHz;
+    let rain = 0; const { budget } = rig(g, () => rain);
+    const cn0 = () => budget().down!.cn0DbHz;
     const dry = cn0(); rain = 25; expect(cn0()).toBeLessThan(dry); rain = 0; expect(cn0()).toBe(dry);
   });
 
   it('has no downlink while nothing can receive, and keeps the uplink', () => {
-    const off = at(40, 0, { ...DEFAULT_STATION_RADIO, receive: null });
-    expect(off.down).toBeNull(); expect(off.up!.cn0DbHz).toBe(at(40).up!.cn0DbHz);
+    const r = rig(); r.station.frontEnd.lnb.setPower(false); const off = r.budget();
+    expect(off.down).toBeNull(); expect(off.hasSignal).toBe(false); expect(off.up!.cn0DbHz).toBe(at(40).up!.cn0DbHz);
   });
 
   it('closes both ways from 5 degrees up for a craft at 511 km that faces the Earth, also in rain', () => {
@@ -131,17 +149,17 @@ describe('gas, rain and noise over elevation', () => {
     for (const [el, rangeKm] of Object.entries(ranges)) for (const rain of [0, 25]) {
       const nadirDeg = (Math.asin((6371 * Math.cos((Number(el) * Math.PI) / 180)) / 6882) * 180) / Math.PI;
       const geo: LinkGeometry = { ...g, elDeg: Number(el), rangeKm, toStationBody: [Math.sin((nadirDeg * Math.PI) / 180), 0, Math.cos((nadirDeg * Math.PI) / 180)] };
-      const link = new StationLink('test', () => rain); link.track(T0, () => geo); const b = link.budget(craft, DEFAULT_STATION_RADIO, geo);
+      const b = rig(geo, () => rain).budget(geo);
       expect(b.down!.marginDb).toBeGreaterThan(8); expect(b.up!.marginDb).toBeGreaterThan(20);
     }
   });
 
   it('charges no gas below 1 GHz, where the method ends', () => {
-    const link = new StationLink('test'); link.track(T0, () => g);
-    const b = link.budget({ ...craft, downlink: { ...craft.downlink, frequencyHz: 400e6 } }, DEFAULT_STATION_RADIO, g);
+    const { station, budget } = rig();
+    const b = budget(g, { ...craft, downlink: { ...craft.downlink, frequencyHz: 400e6 } });
     expect(Number.isFinite(b.down!.cn0DbHz)).toBe(true);
     // Only the cosmic and galactic background is left of the sky
-    expect(link.systemNoise(400e6, 0).skyK).toBeCloseTo(2.725 + 290 * 10 ** ((52 - 23 * Math.log10(400)) / 10), 6);
+    expect(station.systemNoise(400e6, 0).skyK).toBeCloseTo(2.725 + 290 * 10 ** ((52 - 23 * Math.log10(400)) / 10), 6);
   });
 });
 
@@ -156,9 +174,9 @@ describe('the pedestal on a pass of the scheduled orbit', () => {
   };
 
   it('keeps up with the prediction', () => {
-    const link = new StationLink('test'); const { from, to } = pass(); let worst = 0;
+    const r = rig(predict); const { from, to } = pass(); let worst = 0;
     for (let t = from; t < to; t += 1300) {
-      const dish = link.track(t, predict); const look = predict(t);
+      r.to(t); const { dish } = r.budget(); const look = predict(t);
       const d2r = Math.PI / 180;
       const cos = Math.sin(dish.elDeg * d2r) * Math.sin(look.elDeg * d2r) + Math.cos(dish.elDeg * d2r) * Math.cos(look.elDeg * d2r) * Math.cos((dish.azDeg - look.azDeg) * d2r);
       worst = Math.max(worst, Math.acos(Math.min(1, cos)) / d2r);

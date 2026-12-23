@@ -133,7 +133,7 @@ describe('the modeled radio link in a ground session', () => {
 
   it('receives no downlink frame while the LNB has no power', () => {
     const r = make(); r.state(r.pass().mid); r.att(); expect(r.received()).toBe(1);
-    (r.g as any).t.sim.radio.chain.frontEnd.lnb.setPower(false);
+    (r.g as any).t.sim.radio.station.frontEnd.lnb.setPower(false);
     r.step(1000); r.snap(); r.step(1000);
     for (let i = 0; i < 10; i++) r.att();
     expect(r.received()).toBe(1);
