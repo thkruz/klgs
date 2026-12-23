@@ -75,7 +75,7 @@ class FileCraft {
   }
 }
 
-interface RigOptions { craft?: FileCraft; t?: number; dir?: string; resume?: string; files?: boolean; radio?: boolean }
+interface RigOptions { craft?: FileCraft; t?: number; dir?: string; resume?: string; files?: boolean; radio?: boolean; contact?: number }
 function rig(o: RigOptions = {}) {
   const craft = o.craft ?? new FileCraft(), dir = o.dir ?? mkdtempSync(join(tmpdir(), 'klgs-files-'));
   if (!o.dir) dirs.push(dir);
@@ -120,7 +120,7 @@ function rig(o: RigOptions = {}) {
   const ch = { physical: null, simulated: 50, effective: 50, source: 2, policy: 1, quality: 0, sampleAgeMs: 0 };
   const beat = () => {
     craft.link.idle();
-    craft.link.telemetry(0, encode({ utcMs: t, playback: false, kind: 'housekeeping', seq: seq.next(1), mode: craft.mode, missionElapsedS: 10, contact: 1, sun: 2, linkMode: o.radio ? 0 : 1, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, captureState: 0, recorderDepth: 0, bootCount: craft.boot } as Packet));
+    craft.link.telemetry(0, encode({ utcMs: t, playback: false, kind: 'housekeeping', seq: seq.next(1), mode: craft.mode, missionElapsedS: 10, contact: o.contact ?? 1, sun: 2, linkMode: o.radio ? 0 : 1, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, captureState: 0, recorderDepth: 0, bootCount: craft.boot } as Packet));
   };
   const folderOf = () => join(dir, g.missionId);
   const snap = (position: ConsolePosition = 'FLIGHT', role: Role = 'operator') => g.snapshot(role, 0, position).view!;
@@ -324,8 +324,8 @@ describe('pictures by CFDP: what can go wrong', () => {
   const parts = (r: ReturnType<typeof rig>) => readdirSync(join(r.folderOf(), 'files', 'sim')).filter((f) => f.endsWith('.part'));
   const open = (r: ReturnType<typeof rig>): number => (r.g as any).files.of('sim').entity.open;
 
-  it('receives over a cable link of a craft that has a radio', () => {
-    const r = rig({ radio: true });
+  it.each([1, 0])('receives over a cable link of a craft that has a radio, with its contact flag at %i', (contact) => {
+    const r = rig({ radio: true, contact });
     r.run(3000);
     expect((r.g as any).t.sim.radio.view().state).toBe('cable');
     r.get(1); r.run(30_000);
