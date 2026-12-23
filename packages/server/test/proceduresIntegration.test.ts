@@ -83,7 +83,8 @@ describe('procedures on the ground', () => {
     await until(() => eps.notices.find((n) => /does not match/.test(n)), 'wrong word notice');
     expect(flight.received.length).toBe(sent);
     eps.send({ type: 'proc', action: 'confirm', text: 'sleep' });
-    await until(() => flight.received.length === sent + 1, 'command sent');
+    // The procedure sends its next command soon after, so the count can be past one already.
+    await until(() => flight.received.length > sent, 'command sent');
     // the fake craft takes the mode; the run waits for contact (canCommand stays true on ENGINEERING) and leaves power save by itself
     await until(() => run(eps)?.state === 'completed' || run(eps)?.state === 'failed', 'end of power save run', 15000);
     const r = run(eps)!;
