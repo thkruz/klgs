@@ -1,6 +1,6 @@
 import type { Host } from '@klgs/ground-network';
 import type { TlsState } from '@klgs/ground-tls';
-import type { BundleRecord, Contact, IntegrityCheck } from './types';
+import type { BundleRecord, Contact, IntegrityCheck, TlsMode } from './types';
 
 /** Largest bundle that a node takes. */
 export const MAX_BUNDLE = 1024 * 1024;
@@ -70,6 +70,10 @@ export interface NodeState {
   log: BundleRecord[];
   contacts: Contact[];
   check: IntegrityCheck;
+  /** Missing until somebody changes it: then the options of the node count. */
+  tlsMode?: TlsMode;
+  /** Missing means that copies are dropped. */
+  takeCopies?: boolean;
   /** Bundle on its way to each neighbor. */
   active: Record<number, string>;
   /** Next planned look at each neighbor. */

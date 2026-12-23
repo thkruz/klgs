@@ -39,6 +39,7 @@ station.log(net.host('station', 'bundles')); // Each record has the time, action
 - **End of a contact.** A node starts nothing after the end. A transfer that already runs goes on.
 - **Once.** After a broken transfer the bundle goes out again. The receiver knows it by its source, creation time and sequence number, and delivers it once.
 - **Integrity check.** `require` drops every bundle without a valid signature of its source, `record` only writes the result, and `off` does not look. `setCheck` changes it while the network runs.
+- **Switches.** `setTls` turns TLS off, or makes it optional or required, and ends the sessions that are open. `setDropCopies` decides if a bundle that comes a second time is dropped. A power cut does not change them.
 - **TLS.** With `tls`, both nodes show a certificate from a known authority, and the node id in it must be the one that the node says. A session without TLS is refused unless `required` is false; then somebody on the way can switch TLS off. Without `tls`, everything between the nodes is readable. `tlsLog(host)` and `tlsKeyLog(host)` from `@klgs/ground-tls` give the events and the key log. LTP has no such protection.
 - **Keys.** Keys are options of the program. A saved network does not contain them, but it does contain the secrets of TLS sessions.
 - **Power cut.** Stored bundles, the log and the plan stay. So do the parts of a bundle that LTP received. Other running transfers start again.

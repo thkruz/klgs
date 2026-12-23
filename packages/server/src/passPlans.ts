@@ -9,6 +9,8 @@ const COMING = 10;
 export interface PassPlansSnapshot extends CommandPlansSnapshot {
   /** When each planned pass was at its last prediction, and the planned commands that went out in it. */
   known: { passId: string; window: PassWindow; sent: number[] }[];
+  /** Missing in older files, where a plan stopped nothing. */
+  enforced?: boolean;
 }
 export interface PassPlansHost {
   /** Mission time, the time the passes are predicted in. It is not the time of this computer when the schedule runs faster. */
@@ -22,13 +24,16 @@ export interface Pass extends PassWindow { id: string }
 export class PassPlans<C extends CommandHeader> {
   private readonly plans: CommandPlans<C>;
   private readonly known: Map<string, { window: PassWindow; sent: number[] }>;
+  /** During a pass, only commands of its approved plan may go out. */
+  enforced: boolean;
 
   constructor(set: CommandSet<C>, private readonly host: PassPlansHost, saved?: PassPlansSnapshot) {
+    this.enforced = saved?.enforced ?? false;
     this.known = new Map(saved?.known.map((k) => [k.passId, { window: { ...k.window }, sent: [...k.sent] }]));
     this.plans = new CommandPlans(set, { now: () => host.now(), pass: (id) => this.passes().find((p) => p.id === id) ?? null }, saved);
   }
   snapshot(): PassPlansSnapshot {
-    return { ...this.plans.snapshot(), known: [...this.known].map(([passId, k]) => ({ passId, window: { ...k.window }, sent: [...k.sent] })) };
+    return { ...this.plans.snapshot(), known: [...this.known].map(([passId, k]) => ({ passId, window: { ...k.window }, sent: [...k.sent] })), enforced: this.enforced };
   }
 
   /** Every pass in the schedule, oldest first, also those that are over or have no plan. */
@@ -56,16 +61,29 @@ export class PassPlans<C extends CommandHeader> {
 
   /**
    * Compares a command that goes out now with the plan in force, and counts a planned one as sent. Null when no pass is on or its plan is
-   * not approved. It stops nothing.
+   * not approved. It stops nothing, see `refusal`.
    */
   sent(command: { name: string; args: Record<string, number> }): AttemptPlan | null {
-    const atMs = this.host.now(), pass = this.passes().find((p) => p.startMs <= atMs && atMs <= p.endMs);
+    const found = this.compare(command, this.passNow());
+    if (found && 'id' in found) this.known.get(found.passId)!.sent.push(found.id);
+    return found;
+  }
+
+  /** Why the plan stops this command now, or null. Outside a pass there is no plan to follow. */
+  refusal(command: { name: string; args: Record<string, number> }): string | null {
+    const pass = this.enforced ? this.passNow() : undefined;
+    if (!pass) return null;
+    const found = this.compare(command, pass);
+    if (!found) return 'only planned commands may go out, and this pass has no approved plan';
+    return 'reason' in found ? `only planned commands may go out: ${found.reason}` : null;
+  }
+
+  private passNow(): Pass | undefined { const atMs = this.host.now(); return this.passes().find((p) => p.startMs <= atMs && atMs <= p.endMs); }
+  private compare(command: { name: string; args: Record<string, number> }, pass: Pass | undefined): AttemptPlan | null {
     const revision = pass && this.plans.inForce(pass.id), known = pass && this.known.get(pass.id);
     if (!revision || !known) return null;
-    const found = checkAgainstPlan(revision, { ...command, atMs }, known.sent), of = { passId: pass.id, revision: revision.revision };
-    if ('reason' in found) return { ...of, reason: found.reason };
-    known.sent.push(found.planned.id);
-    return { ...of, id: found.planned.id };
+    const found = checkAgainstPlan(revision, { ...command, atMs: this.host.now() }, known.sent), of = { passId: pass.id, revision: revision.revision };
+    return 'reason' in found ? { ...of, reason: found.reason } : { ...of, id: found.planned.id };
   }
 
   /** A schedule went up, and mission time starts again with it. Returns the plans whose pass is no longer in it: they are gone from here. */
@@ -91,7 +109,7 @@ export class PassPlans<C extends CommandHeader> {
     const nowMs = this.host.now();
     let coming = 0;
     return {
-      nowMs,
+      nowMs, enforced: this.enforced,
       passes: this.passes().flatMap((pass): CommandPlansView['passes'] => {
         const p = this.plans.view(pass.id);
         if (!p) return pass.endMs >= nowMs && coming++ < COMING ? [{ ...pass, plan: null }] : [];

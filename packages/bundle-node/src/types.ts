@@ -22,6 +22,12 @@ export interface Contact { node: number; startMs: number; endMs: number }
  */
 export type IntegrityCheck = 'off' | 'record' | 'require';
 
+/**
+ * What a node with a certificate does about TLS. `off` offers none and takes none, `optional` goes on without it when the other node
+ * offers none, `required` refuses that.
+ */
+export type TlsMode = 'off' | 'optional' | 'required';
+
 export interface Delivery { source: Eid; destination: Eid; createdMs: number; sequence: string; payload: Uint8Array; integrity: string }
 
 export interface NodeTls {
@@ -109,6 +115,10 @@ export interface BundleNode extends App {
   /** Replaces the plan. Bundles for planned neighbors go out in the order they came in. */
   setContacts(host: Host, contacts: Contact[]): void;
   setCheck(host: Host, check: IntegrityCheck): void;
+  /** Ends all TCPCL sessions, so the next ones follow the new rule. A bundle on its way goes out again. Only for a node with `tls`. */
+  setTls(host: Host, mode: TlsMode): void;
+  /** Whether the node drops a bundle that it already had. It does when it starts. When false, a copy counts as a new bundle. */
+  setDropCopies(host: Host, drop: boolean): void;
   /** Oldest first. */
   log(host: Host): readonly BundleRecord[];
   /** Number of bundles that wait to go on. */

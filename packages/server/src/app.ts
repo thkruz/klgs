@@ -8,6 +8,7 @@ import type { ClientMessage, ConsolePosition, Role, TargetId } from '@klgs/missi
 import { parsePosition } from './positions';
 import { seesSecurity } from '@klgs/mission/security';
 import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
+import type { NetworkExtras } from './commandNetwork';
 import { Ground } from './ground';
 import type { FlightLink } from './ground';
 import { HistoryApi } from './historyApi';
@@ -45,6 +46,8 @@ export interface ServerOptions {
   resumeSession?: string;
   /** send commands through a simulated ground network (default false) */
   network?: boolean;
+  /** programs and a listener that the host program adds to that network */
+  networkExtras?: NetworkExtras;
   routes?: HostRoutes;
 }
 
@@ -90,7 +93,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     schedulesDir: opts.schedulesDir ?? join(groundRoot, 'schedules'),
     devToken: opts.devToken ?? process.env.KLSAT_DEV_TOKEN ?? undefined,
     port: opts.port ?? 8787, hosts: opts.hosts ?? ['localhost', ...hostAddresses()],
-    frameStaleMs: opts.frameStaleMs, autoListMinMs: opts.autoListMinMs,  liveSchedule: opts.liveSchedule, ootkVersion, newSession: opts.newSession, listenS: opts.listenS, resumeSession: opts.resumeSession, network: opts.network,
+    frameStaleMs: opts.frameStaleMs, autoListMinMs: opts.autoListMinMs,  liveSchedule: opts.liveSchedule, ootkVersion, newSession: opts.newSession, listenS: opts.listenS, resumeSession: opts.resumeSession, network: opts.network, networkExtras: opts.networkExtras,
   });
 
   await ground.restoreHistory();

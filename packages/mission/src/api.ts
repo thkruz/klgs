@@ -121,7 +121,7 @@ export interface CommandAttempt {
   procedure?: CommandRecord['procedure'];
   outcome: 'sent' | 'refused';
   /** Which rule refused it. */
-  rule?: 'authority' | 'arguments' | 'confirmation' | 'hold' | 'target';
+  rule?: 'authority' | 'arguments' | 'confirmation' | 'hold' | 'plan' | 'target';
   /** Why it was refused; null when it was sent. */
   reason: string | null;
   /** Why FLIGHT or the instructor sent it through a command hold. */
@@ -136,6 +136,8 @@ export type AttemptPlan = { passId: string; revision: number } & ({ id: number }
 export interface CommandPlansView {
   /** Mission time, which passes and plans use. */
   nowMs: number;
+  /** During a pass, only commands of its approved plan go out. */
+  enforced: boolean;
   /** Every pass with a plan, and the next ones without. */
   passes: {
     id: string; startMs: number; endMs: number;
