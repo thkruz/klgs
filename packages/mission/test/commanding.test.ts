@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COMMAND_LOG_SIZE, CommandIds, Commanding } from '../src/commanding';
+import { COMMAND_LOG_SIZE, CommandIds, Commanding, operatorAudit } from '../src/commanding';
 import type { CommandHeader, CommandHost, CommandLink, CommandSet, CommandingSnapshot } from '../src/commanding';
 import type { ClientMessage, CommandRecord } from '../src/api';
 
@@ -20,6 +20,7 @@ const set: CommandSet<TestCommand> = {
     };
   },
   resendAuthority: (rec, _role, position) => (position === 'EPS' && rec.name !== 'PING' ? 'not at EPS' : null),
+  neverHeld: (op, args) => op === 2 && args.mode === 0,
   encode: (c) => Uint8Array.of(c.op, c.seq, c.commandId & 255),
   instructorOps: new Set([FAULT]), sequenceCounts: 4,
 };
@@ -91,7 +92,7 @@ describe('refusing a command', () => {
     const { h, c } = rig({ link: { inContact: false } });
     const rec = c.issue('operator', PING)!; const reason = 'no contact (ground refused, MISSION link mode)';
     expect(rec).toMatchObject({ commandId: 50, stage: 'refused', reason, sends: 0, stages: [{ stage: 'sent', t: 1000 }, { stage: 'refused', t: 1000, reason }] });
-    expect(h.sent).toHaveLength(0); expect(h.id).toBe(51); expect(h.events).toEqual([['command_refused', { name: 'PING', reason, auto: undefined }]]);
+    expect(h.sent).toHaveLength(0); expect(h.id).toBe(51); expect(h.events).toEqual([['command_refused', { commandId: 50, name: 'PING', args: {}, reason, role: 'operator', position: 'FLIGHT' }]]);
     h.link.inContact = true; c.issue('operator', PING);
     expect(h.sent[0].cmd.seq).toBe(0); // a refused command uses no sequence count
   });
@@ -129,7 +130,7 @@ describe('resend', () => {
   it('a refusal is an event only: the record keeps its stage', () => {
     const { h, c } = rig(); const rec = c.issue('operator', { type: 'command', name: 'SET_MODE', mode: 1 })!;
     expect(c.resend('operator', rec.commandId, 'EPS')).toEqual({ record: rec, refused: 'not at EPS' });
-    expect(h.events.at(-1)).toEqual(['command_refused', { name: 'SET_MODE', reason: 'not at EPS', resend: true }]);
+    expect(h.events.at(-1)).toEqual(['command_refused', { commandId: 50, name: 'SET_MODE', args: { mode: 1 }, reason: 'not at EPS', resend: true, role: 'operator', position: 'EPS' }]);
     h.link.inContact = false; c.resend('operator', rec.commandId);
     expect(h.events.at(-1)![1].reason).toMatch(/^no contact/u); expect(rec).toMatchObject({ stage: 'sent', sends: 1 });
   });
@@ -181,4 +182,78 @@ describe('state', () => {
     const b = new CommandIds(0, 0); b.skipTo(a.upcoming); expect(b.next()).toBe(161);
     b.skipTo(5); expect(b.next()).toBe(162);
   });
+});
+
+describe('attempts', () => {
+  it('has a row for every send, resend and refusal, with the console that tried', () => {
+    const { h, c } = rig(); const id = c.issue('operator', PING, { position: 'COMMS' })!.commandId;
+    h.t = 2000; c.resend('instructor', id, 'FLIGHT');
+    c.issue('operator', { type: 'command', name: 'SET_MODE', mode: 1 }, { position: 'EPS' });
+    h.link.inContact = false; c.resend('operator', id, 'EPS');
+    expect(c.attempts.map((a) => [a.atMs, a.commandId, a.role, a.position, a.resend, a.outcome, a.reason])).toEqual([
+      [1000, 50, 'operator', 'COMMS', false, 'sent', null], [2000, 50, 'instructor', 'FLIGHT', true, 'sent', null],
+      [2000, 51, 'operator', 'EPS', false, 'refused', 'not at EPS'], [2000, 50, 'operator', 'EPS', true, 'refused', 'no contact (ground refused, MISSION link mode)']]);
+    expect(h.events[1][1]).toMatchObject({ role: 'instructor', position: 'FLIGHT', resend: true, sends: 2 });
+  });
+  it('keeps a limited number', () => {
+    const { c } = rig(); const id = c.issue('operator', PING)!.commandId;
+    for (let i = 0; i < COMMAND_LOG_SIZE; i++) c.resend('operator', id);
+    expect(c.attempts).toHaveLength(COMMAND_LOG_SIZE); expect(c.attempts[0].resend).toBe(true);
+  });
+  it('shows operators that somebody tried an instructor command, not which one, and nothing the instructor did', () => {
+    const { c } = rig(); const fault: ClientMessage = { type: 'fault', fault: 1, active: true };
+    c.issue('instructor', fault); c.issue('operator', fault, { position: 'PAYLOAD' }); c.issue('instructor', PING);
+    expect(operatorAudit(c.attempts).map((a) => [a.name, a.args, a.role, a.position])).toEqual([['PING', {}, 'instructor', 'FLIGHT'], ['instructor command', {}, 'operator', 'PAYLOAD']]);
+  });
+});
+
+describe('command hold', () => {
+  const held = 'commands are on hold (CYBER: strange uplink)';
+  const onHold = () => { const r = rig(); expect(r.c.placeHold('operator', 'CYBER', '  strange uplink ')).toBeNull(); return r; };
+  it('belongs to CYBER and the instructor, and needs a reason', () => {
+    const { h, c } = rig();
+    for (const p of ['FLIGHT', 'COMMS', 'ANALYSIS', 'WALL'] as const) expect(c.placeHold('operator', p, 'x')).toMatch(/only the CYBER/u);
+    for (const why of [undefined, '  ', 7]) expect(c.placeHold('operator', 'CYBER', why)).toMatch(/needs a reason/u);
+    expect(c.hold).toBeNull(); expect(c.liftHold('operator', 'CYBER')).toMatch(/not on hold/u); expect(h.events).toHaveLength(0);
+    expect(c.placeHold('operator', 'CYBER', 'strange uplink')).toBeNull();
+    expect(c.hold).toEqual({ placedAtMs: 1000, role: 'operator', position: 'CYBER', reason: 'strange uplink' });
+    expect(c.liftHold('operator', 'FLIGHT')).toMatch(/only the CYBER/u); expect(c.liftHold('instructor', 'FLIGHT', 'clear')).toBeNull();
+    expect(c.hold).toBeNull(); expect(c.issue('operator', PING)!.stage).toBe('sent');
+    expect(h.events.slice(0, 2)).toEqual([['command_hold', { action: 'place', role: 'operator', position: 'CYBER', reason: 'strange uplink' }], ['command_hold', { action: 'lift', role: 'instructor', position: 'FLIGHT', reason: 'clear' }]]);
+  });
+  it('stops a command, a resend, a procedure step and what the ground sends itself', () => {
+    const { h, c } = rig(); const id = c.issue('operator', PING)!.commandId; c.placeHold('operator', 'CYBER', 'strange uplink');
+    expect(c.issue('operator', PING)!.reason).toBe(held); expect(c.issue('instructor', PING)!.reason).toBe(held);
+    expect(c.resend('operator', id)!.refused).toBe(held); expect(c.issue('operator', PING, { auto: true })!.reason).toBe(held);
+    expect(c.issue('operator', PING, { procedure: { id: 'p', step: 1, runId: 'r' } })!.reason).toBe(held);
+    expect(h.sent).toHaveLength(1);
+  });
+  it('never stops the safe mode, first or again, nor what the instructor does to the simulator', () => {
+    const { h, c } = onHold(); const safe = c.issue('operator', { ...SAFE, confirmed: true } as ClientMessage)!;
+    expect(safe.stage).toBe('sent'); expect(c.resend('operator', safe.commandId)!.refused).toBeNull();
+    expect(c.issue('operator', { type: 'command', name: 'SET_MODE', mode: 1 })!.reason).toBe(held);
+    expect(c.issue('instructor', { type: 'fault', fault: 1, active: true })!.stage).toBe('sent'); expect(h.sent).toHaveLength(3);
+  });
+  it('lets FLIGHT send one command through it with a logged reason, and nobody else', () => {
+    const { h, c } = onHold(); const over = { holdOverride: 'battery is low' };
+    expect(c.issue('operator', PING, { position: 'COMMS', ...over })!.reason).toMatch(/only the FLIGHT/u);
+    expect(c.issue('operator', PING, { position: 'CYBER', ...over })!.reason).toMatch(/only the FLIGHT/u);
+    expect(c.issue('operator', PING, { holdOverride: '  ' })!.reason).toBe(held);
+    const id = c.issue('operator', PING, over)!.commandId;
+    expect(c.attempts.at(-1)).toMatchObject({ commandId: id, outcome: 'sent', holdOverride: 'battery is low' }); expect(h.events.at(-1)![1].holdOverride).toBe('battery is low');
+    expect(c.resend('operator', id)!.refused).toBe(held); expect(c.resend('operator', id, 'FLIGHT', 'again')!.refused).toBeNull();
+    expect(c.issue('operator', PING)!.reason).toBe(held);
+  });
+  it('an override opens the hold only, and is not logged when there is no hold', () => {
+    const { h, c } = rig(); c.issue('operator', PING, { holdOverride: 'x' }); expect(c.attempts[0].holdOverride).toBeUndefined();
+    c.placeHold('operator', 'CYBER', 'y'); h.link.inContact = false;
+    expect(c.issue('operator', PING, { holdOverride: 'x' })!.reason).toMatch(/^no contact/u); expect(c.attempts.at(-1)!.holdOverride).toBeUndefined();
+  });
+  it('stays in force and keeps the attempts across a restart; an older snapshot has neither', () => {
+    const { c } = onHold(); c.issue('operator', PING);
+    const again = rig({ saved: c.snapshot() }).c;
+    expect(again.hold).toEqual(c.hold); expect(again.attempts).toEqual(c.attempts); expect(again.issue('operator', PING)!.reason).toBe(held);
+    const old = rig({ saved: { records: [], sent: [], seq: 0 } }).c; expect(old.hold).toBeNull(); expect(old.attempts).toEqual([]);
+  });
+  it('can not be placed on a recording', () => { expect(rig({ link: { disabled: 'a recording' } }).c.placeHold('operator', 'CYBER', 'x')).toBe('a recording'); });
 });

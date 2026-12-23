@@ -34,6 +34,11 @@ export function onlyObserves(role: Role, position: PositionId | 'WALL'): boolean
   return position === 'WALL' || (role !== 'instructor' && POSITIONS[position].allow.length === 0);
 }
 
+/** Who may stop commands with a hold, and allow them again. */
+export const mayHoldCommands = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'CYBER');
+/** Who may send a single command through a hold. */
+export const mayOverrideHold = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'FLIGHT');
+
 /** The authority key of a command message, or null for a message that is not a command. */
 export function authKey(m: ClientMessage): AuthKey | null {
   if (m.type !== 'command') return null;

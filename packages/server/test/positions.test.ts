@@ -142,6 +142,19 @@ describe('Ground: positions on the server', () => {
     expect(g.handleMessage('operator', { type: 'go_status', status: 'GO' }, 'CYBER')).toBeNull();
     expect(g.handleMessage('operator', { type: 'go_status', status: 'GO' }, 'ANALYSIS')).toMatch(/does not report/);
   });
+  it('a command hold: every console sees it and the tries it stopped, and the wall is logged too', () => {
+    const view = () => g.snapshot('operator', 0, 'ANALYSIS').view!;
+    expect(g.handleMessage('operator', { type: 'command_hold', action: 'place', reason: 'odd carrier' }, 'FLIGHT')).toMatch(/only the CYBER/);
+    expect(g.handleMessage('operator', { type: 'command_hold', action: 'place', reason: 'odd carrier' }, 'CYBER')).toBeNull();
+    expect(view().commandHold).toEqual({ placedAtMs: t, role: 'operator', position: 'CYBER', reason: 'odd carrier' });
+    expect(g.handleMessage('operator', { type: 'command', name: 'PING' }, 'COMMS')).toMatch(/on hold \(CYBER: odd carrier\)/);
+    expect(g.handleMessage('operator', { type: 'command', name: 'PING' }, 'WALL')).toMatch(/read-only/);
+    expect(g.handleMessage('operator', { type: 'command', name: 'SET_GPS', gpsReceiver: true, gpsReal: false }, 'FLIGHT')).toBe('instructor only');
+    expect(view().commandAudit.slice(0, 3).map((a) => [a.name, a.position, a.outcome])).toEqual([['instructor command', 'FLIGHT', 'refused'], ['PING', 'WALL', 'refused'], ['PING', 'COMMS', 'refused']]);
+    expect(view().sys.events.map((e) => e.text)).toContain('Command hold placed by CYBER: odd carrier');
+    expect(g.handleMessage('operator', { type: 'command_hold', action: 'lift' }, 'CYBER')).toBeNull();
+    expect(view().commandHold).toBeNull();
+  });
   it('the master caution ACK records the position', () => {
     g.handleMessage('operator', { type: 'ack_caution' }, 'COMMS');
     // nothing to acknowledge on a quiet craft, so no event; the position travels in the snapshot shape

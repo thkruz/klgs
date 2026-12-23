@@ -13,7 +13,31 @@ export interface PositionInfo { id: ConsolePosition; label: string; /** Null for
 export interface BoardEntry { position: PositionId; status: GoStatus; atMs: number | null; connected: boolean }
 export type Band = 'green' | 'yellow' | 'red' | 'none';
 
-export type ImageListStatus = 'current' | 'refreshing' | 'waiting for contact';
+export type ImageListStatus = 'current' | 'refreshing' | 'waiting for contact' | 'commands on hold';
+
+/** A stop on commands to one target, placed by CYBER or the instructor. SAFE and the instructor's simulator commands still go out. */
+export interface CommandHold { placedAtMs: number; role: Role; position: ConsolePosition; reason: string }
+
+/** One try to send a command: sent or refused, first send or resend. */
+export interface CommandAttempt {
+  atMs: number;
+  commandId: number;
+  name: string;
+  args: Record<string, number>;
+  channel: Role;
+  resend: boolean;
+  /** The console that tried, which for a resend can be another one than sent the command first. */
+  role: Role;
+  position: ConsolePosition;
+  /** True when the ground tried by itself. */
+  auto?: boolean;
+  procedure?: CommandRecord['procedure'];
+  outcome: 'sent' | 'refused';
+  /** Why it was refused; null when it was sent. */
+  reason: string | null;
+  /** Why FLIGHT or the instructor sent it through a command hold. */
+  holdOverride?: string;
+}
 
 export interface CommandRecord {
   commandId: number;
@@ -309,6 +333,10 @@ export interface View {
   commands: CommandRecord[];
   /** Command timeline, newest first, all commands of this target (operator and instructor), identical for every console. SET_FAULT is left out: the operator has to find a fault from its effects. */
   timeline: TimelineRow[];
+  /** Set while commands to this target are on hold. */
+  commandHold: CommandHold | null;
+  /** Every try to send a command, newest first. What the instructor did to the simulator is left out, see operatorAudit. */
+  commandAudit: CommandAttempt[];
   images: ImageInfo[];
   /** Last LIST_IMAGES result merged with the verified cache, newest first. Survives restarts. */
   imageCatalog: ImageCatalogEntry[];
@@ -387,8 +415,10 @@ export type ClientMessage =
   | { type: 'station_open' }
   | { type: 'station_mode'; mode: 'bench' | 'hackrf' | 'off' }
   | { type: 'select'; target: TargetId | null }
-  | { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean }
-  | { type: 'resend'; commandId: number }
+  | { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean; /** Send it through a command hold, for this reason (FLIGHT or the instructor). */ holdOverride?: string }
+  | { type: 'resend'; commandId: number; holdOverride?: string }
+  /** Stop commands to the selected target, or allow them again (CYBER or the instructor). Placing needs a reason. */
+  | { type: 'command_hold'; action: 'place' | 'lift'; reason?: string }
   | { type: 'proc'; action: RunAction; procedureId?: string; singleStep?: boolean; text?: string }
   | { type: 'new_token' }
   | { type: 'ack_caution' }

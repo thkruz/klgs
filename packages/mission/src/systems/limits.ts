@@ -153,7 +153,8 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
     if (d.name === 'SET_FAULT') continue;
     switch (e.kind) {
       case 'sys_event': out.push({ ...(d as SysEvent), t: e.t }); break;
-      case 'command_sent': if (d.auto) break; out.push({ t: e.t, kind: 'CMD', tag: 'sent', level: 'info', text: `${d.name} sent${d.sends > 1 ? ` (send ${d.sends})` : ''}` }); break;
+      case 'command_sent': if (d.auto) break; out.push({ t: e.t, kind: 'CMD', tag: 'sent', level: d.holdOverride ? 'caution' : 'info', text: `${d.name} sent${d.sends > 1 ? ` (send ${d.sends})` : ''}${d.holdOverride ? ` through the command hold by ${d.position}: ${d.holdOverride}` : ''}` }); break;
+      case 'command_hold': out.push({ t: e.t, kind: 'CMD', tag: 'hold', level: d.action === 'place' ? 'caution' : 'info', text: `Command hold ${d.action === 'place' ? 'placed' : 'lifted'} by ${d.position}${d.reason ? `: ${d.reason}` : ''}` }); break;
       case 'command_refused': out.push({ t: e.t, kind: 'CMD', tag: 'refused', level: 'caution', text: `${d.name} refused: ${d.reason}` }); break;
       case 'verification': {
         const known = cmdName(d.commandId); if (known === null) break;
