@@ -105,6 +105,8 @@ export interface GroundOptions {
 
 /** An image transfer without a new chunk for this long is over. */
 const IMAGE_SILENCE_MS = 5000;
+/** After an upload, how long the mission clock in the packets is ignored when the craft does not acknowledge the schedule. */
+const SCHEDULE_ACK_MS = 10_000;
 
 /** Contacts in the view, which goes to every console several times a second. The run file has more. */
 const CONTACTS_SHOWN = 10;
@@ -676,7 +678,9 @@ export class Ground implements ReplayHost {
   private onHousekeeping(s: TargetState, p: Housekeeping, bootCount: number | undefined, now: number) {
     // The hardware model starts whole again with the flight program.
     if (bootCount !== undefined && bootCount !== p.bootCount) s.faults.clear();
-    s.clockAnchor = { realMs: now, missionS: p.missionElapsedS };
+    // Until the craft has the new schedule, its packets still have the mission clock of the old one. The time limit is for a lost answer.
+    const sent = s.scheduleSent;
+    if (!sent || sent.ackAtMs !== null || now - sent.sentAtMs >= SCHEDULE_ACK_MS) s.clockAnchor = { realMs: now, missionS: p.missionElapsedS };
     this.autoRefreshList(s, now);
   }
 

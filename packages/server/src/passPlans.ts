@@ -32,11 +32,16 @@ export class PassPlans<C extends CommandHeader> {
   }
 
   private passes(): Pass[] {
-    const free = new Map(this.known);
-    return this.host.windows().map((w) => {
-      const id = [...free].find(([, k]) => k.window.startMs < w.endMs && w.startMs < k.window.endMs)?.[0];
-      if (id) free.delete(id);
-      return { id: id ?? `pass-${new Date(w.startMs).toISOString().slice(0, 16).replace(/[-:]/g, '')}Z`, startMs: w.startMs, endMs: w.endMs };
+    const windows = this.host.windows(), ids = new Map<PassWindow, string>(), used = new Set(this.known.keys()), matched = new Set<string>();
+    const common = windows.flatMap((w) => [...this.known].map(([id, k]) => ({ w, id, ms: Math.min(w.endMs, k.window.endMs) - Math.max(w.startMs, k.window.startMs) })));
+    // The pair with the most time in common goes first.
+    for (const { w, id } of common.filter((c) => c.ms > 0).sort((a, b) => b.ms - a.ms)) if (!ids.has(w) && !matched.has(id)) { ids.set(w, id); matched.add(id); }
+    return windows.map((w) => {
+      const start = `pass-${new Date(w.startMs).toISOString().slice(0, 16).replace(/[-:]/g, '')}Z`;
+      let id = ids.get(w) ?? start;
+      if (!ids.has(w)) for (let n = 2; used.has(id); n++) id = `${start}-${n}`;
+      used.add(id);
+      return { id, startMs: w.startMs, endMs: w.endMs };
     });
   }
 

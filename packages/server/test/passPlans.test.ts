@@ -37,6 +37,22 @@ describe('the plans of the passes of one target', () => {
     expect(p.scheduleSent()).toEqual([]);
     at.windows = [FIRST, { startMs: SECOND.startMs + 11 * MIN, endMs: SECOND.endMs + 11 * MIN }]; expect(p.view().passes[1].id).toBe(id);
   });
+  it('never gives two passes one id', () => {
+    const at = (a: number, b: number) => ({ startMs: START + a * MIN, endMs: START + b * MIN });
+    const { at: host, p, add } = plans([at(90, 100)]), id = p.view().passes[0].id; add(id, PING, at(90, 100).startMs, at(90, 100).endMs);
+    host.windows = [at(99, 109)]; p.scheduleSent(); host.windows = [at(90, 98), at(105, 115)];
+    expect(p.view().passes.map((x) => [x.id, !!x.plan])).toEqual([[`${id}-2`, false], [id, true]]);
+    // The one with the suffix gets its own plan and keeps its id.
+    expect(add(`${id}-2`, PING, at(90, 98).startMs, at(90, 98).endMs)).toHaveProperty('change'); expect(p.scheduleSent()).toEqual([]);
+    expect(p.view().passes.map((x) => [x.id, x.plan?.changes])).toEqual([[`${id}-2`, 1], [id, 1]]);
+    host.windows = [at(200, 200.2), at(200.5, 210)]; const same = p.view().passes.map((x) => x.id); expect(same[1]).toBe(`${same[0]}-2`);
+  });
+  it('gives a plan to the pass with the most time in common', () => {
+    const at = (a: number, b: number) => ({ startMs: START + a * MIN, endMs: START + b * MIN });
+    const { at: host, p, add } = plans([at(0, 10), at(12, 22)]), [a, b] = p.view().passes.map((x) => x.id);
+    add(a, PING, at(0, 10).startMs, at(0, 10).endMs); add(b, PING, at(12, 22).startMs, at(12, 22).endMs);
+    host.windows = [at(9, 21)]; expect(p.view().passes.map((x) => x.id)).toEqual([b]); expect(p.scheduleSent().map((x) => x.passId)).toEqual([a]);
+  });
   it('gives back the plans whose pass is gone, and counts nothing as sent after a new upload', () => {
     const { at, p, add, approve } = plans([FIRST, SECOND]), [a, b] = p.view().passes.map((x) => x.id);
     add(a, PING, FIRST.startMs, FIRST.endMs); approve(a); add(b, PING, SECOND.startMs, SECOND.endMs);
@@ -102,6 +118,15 @@ describe('command plans in a ground session', () => {
     const saved = session(r.dir); expect(saved.g.resumed).toBe(true); expect(saved.g.commandPlan('sim', pass.id)).toEqual(r.g.commandPlan('sim', pass.id));
     // The same schedule again: the pass is flown again from its start.
     r.step(5000); r.upload(); expect(r.g.commandPlan('sim', pass.id)!.sent).toEqual([]);
+  });
+  it('does not take the mission clock of the old schedule after an upload', () => {
+    const r = session(); r.upload(); r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId }));
+    const zero = r.view().commandPlans!.nowMs, now = () => r.view().commandPlans!.nowMs - zero;
+    r.step(20_000); const later = now(); expect(later).toBeGreaterThanOrEqual(20_000);
+    r.g.sendSchedule('sim'); expect(now()).toBe(0); r.step(200); expect(now()).toBeLessThan(later / 2); // this packet still has the old clock
+    r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId })); r.step(200); expect(now()).toBeGreaterThan(later);
+    // The answer never came: after ten seconds the clock of the craft counts again.
+    r.g.sendSchedule('sim'); r.step(10_000); expect(now()).toBeGreaterThan(later + 9000);
   });
   it('can plan before the first upload', () => {
     const r = session(), { nowMs, passes } = r.view().commandPlans!, pass = passes[0];
