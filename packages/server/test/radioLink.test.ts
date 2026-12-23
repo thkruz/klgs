@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
@@ -10,8 +10,8 @@ import { Ground } from '../src/ground';
 const hello = JSON.parse(JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')).find((f: any) => f.name === 'hello-sim-klsat-2').text);
 const model = new OrbitModel(KLSAT_TLE);
 
-function rig(radio = true) {
-  const dir = mkdtempSync(join(tmpdir(), 'klsat-rl-')); let t = Date.UTC(2026, 11, 19, 6);
+function rig(radio = true, earlier?: { dir: string; utcMs: number }) {
+  const dir = earlier?.dir ?? mkdtempSync(join(tmpdir(), 'klsat-rl-')); let t = earlier?.utcMs ?? Date.UTC(2026, 11, 19, 6);
   const g = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t });
   const sent: (string | Uint8Array)[] = []; const seq = new SequenceCounter();
   const link = { send: (d: any) => { sent.push(d); }, close: () => undefined };
@@ -36,9 +36,9 @@ function rig(radio = true) {
   };
   const received = () => snap().interfaces.targets.find((x) => x.target === 'sim')!.packetsRx;
   const pass = () => { const c = info(); const p = c.currentMeta.passes[0]; return { aos: c.current.startUtcMs + p.aosS * 1000, mid: c.current.startUtcMs + ((p.aosS + p.losS) / 2) * 1000, los: c.current.startUtcMs + p.losS * 1000 }; };
-  return { g, dir, sent, seq, text, snap, state, att, hk, received, pass, step: (ms: number) => { t += ms; }, commands: () => sent.filter((d): d is Uint8Array => typeof d !== 'string').map((d) => decode(d) as Command) };
+  return { g, dir, now: () => t, sent, seq, text, snap, state, att, hk, received, pass, step: (ms: number) => { t += ms; }, commands: () => sent.filter((d): d is Uint8Array => typeof d !== 'string').map((d) => decode(d) as Command) };
 }
-const rigs: ReturnType<typeof rig>[] = []; const make = (radio?: boolean) => { const r = rig(radio); rigs.push(r); return r; };
+const rigs: ReturnType<typeof rig>[] = []; const make = (radio?: boolean, earlier?: Parameters<typeof rig>[1]) => { const r = rig(radio, earlier); rigs.push(r); return r; };
 afterAll(() => { for (const r of rigs) rmSync(r.dir, { recursive: true, force: true }); });
 
 describe('the modeled radio link in a ground session', () => {
@@ -157,5 +157,42 @@ describe('the modeled radio link in a ground session', () => {
 
   it('changes nothing for a craft without a radio', () => {
     const r = make(false); r.state(r.pass().aos - 600_000); r.att(); expect(r.received()).toBe(1); expect(r.snap().view!.radio).toBeNull(); expect(r.snap().view!.receiveChain).toBeNull(); expect(r.snap().instructor!.link).toBeNull();
+  });
+});
+
+describe('the station of a restarted server', () => {
+  const file = (dir: string) => join(dir, 'current-run.json');
+  /** A server that tracked for 20 s in the middle of a pass and stopped. */
+  const stopped = () => {
+    const r = make(); r.step(r.pass().mid - r.now());
+    r.g.handleMessage('instructor', { type: 'schedule_send' } as never);
+    for (let i = 0; i < 20; i++) { r.state(r.now()); r.g.radioTick(); r.step(1000); }
+    r.state(r.now()); r.g.radioTick();
+    r.g.close(); return r;
+  };
+  it('goes on with the dish and the receive chain where they were', () => {
+    const first = stopped(); const before = first.snap().view!;
+    const second = make(true, { dir: first.dir, utcMs: first.now() });
+    expect(second.g.missionId).toBe(first.g.missionId);
+    const parked = second.snap().view!;
+    expect(parked.receiveChain).toEqual(before.receiveChain);
+    second.state(second.now());
+    expect(second.snap().view!.radio!.dish).toEqual(before.radio!.dish);
+  });
+  it('saves the station every minute, so a killed server loses no more', () => {
+    const r = make(); r.state(r.now());
+    const runMs = () => JSON.parse(readFileSync(file(r.dir), 'utf8')).stations.sim?.station.runMs;
+    expect(runMs()).toBe(0);
+    for (let i = 0; i < 61; i++) { r.step(1000); r.g.radioTick(); }
+    expect(runMs()).toBe(60_000);
+  });
+  it.each([['without a station', undefined], ['with a damaged station', { sim: { station: {}, random: {} } }]])('loads a run file %s', (_name, stations) => {
+    const first = stopped();
+    const run = JSON.parse(readFileSync(file(first.dir), 'utf8'));
+    writeFileSync(file(first.dir), JSON.stringify({ ...run, stations }));
+    const second = make(true, { dir: first.dir, utcMs: first.now() });
+    expect(second.g.missionId).toBe(first.g.missionId);
+    second.state(second.now()); second.step(1000); second.state(second.now());
+    expect(second.snap().view!.radio!.state).toBe('locked');
   });
 });

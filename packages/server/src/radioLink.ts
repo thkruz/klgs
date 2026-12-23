@@ -1,10 +1,11 @@
 import { fnv1a, randomStreams } from '@klgs/equipment';
+import type { RandomStreams } from '@klgs/equipment';
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
 import { DEFAULT_GROUND_RADIO, advance, directionBudget, frameChance, geometry, linkState, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
 import { GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
-import type { GroundStationOutput } from '@klgs/station';
+import type { GroundStationOutput, GroundStationSnapshot } from '@klgs/station';
 import type { LinkTruthView, RadioView } from '@klgs/mission/api';
 import type { ReceiveChainView } from '@klgs/station/types';
 import { wattsToDbw } from 'rftk';
@@ -13,6 +14,9 @@ import { wattsToDbw } from 'rftk';
 const REUSE_MS = 100;
 /** The craft's receiver finds an uplink this far off its frequency. Assumed: no craft declares it. It follows Doppler itself. */
 const UPLINK_ACQUIRE_HZ = 100e3;
+
+/** What a restarted server needs to go on with the same station. */
+export interface RadioSaved { station: GroundStationSnapshot; random: ReturnType<RandomStreams['snapshot']> }
 
 interface Now { craft: CraftState; geometry: LinkGeometry; link: LinkState; station: GroundStationOutput; up: Direction | null }
 
@@ -26,15 +30,21 @@ export class RadioLink {
   private cached: { at: number; now: Now | null } | null = null;
   private model: { key: string; orbit: OrbitModel } | null = null;
   private random: () => number;
+  private readonly stationRandom: RandomStreams;
   /** UTC of the craft, which the dish follows. */
   private missionMs: number;
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
-  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number) {
-    this.random = seededRandom(seed);
-    const startMs = now(); this.missionMs = startMs;
-    this.station = new GroundStation({ clock: { runMs: () => this.now() - startMs, nowMs: () => this.missionMs }, random: randomStreams(fnv1a(seed)) }, S_BAND_LEO_STATION);
+  /** `saved` puts the station back as it was. Time without a server does not count as running time of the equipment. */
+  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved) {
+    this.random = seededRandom(seed); this.stationRandom = randomStreams(fnv1a(seed));
+    this.missionMs = now(); const startMs = now() - (saved?.station.runMs ?? 0);
+    this.station = new GroundStation({ clock: { runMs: () => this.now() - startMs, nowMs: () => this.missionMs }, random: this.stationRandom }, S_BAND_LEO_STATION, saved?.station);
+    // After the devices: some draw a number when they are made.
+    if (saved) this.stationRandom.restore(saved.random);
   }
+
+  snapshot(): RadioSaved { return { station: this.station.snapshot(), random: this.stationRandom.snapshot() }; }
 
   /** A new connection: the craft sends its state again right after the hello. */
   connected(craft: CraftRadio) { this.craft = craft; this.truth = null; this.cached = null; }
@@ -83,6 +93,9 @@ export class RadioLink {
     const up = isHeard ? directionBudget(station.uplink!.isotropicPowerDbm - 30 + craftGainDb, uplink.systemTemperatureK, uplink) : null;
     return { craft, geometry: g, link, station, up };
   }
+
+  /** Brings the station up to now. */
+  tick() { this.current(); }
 
   receiveChain(): ReceiveChainView {
     this.current();

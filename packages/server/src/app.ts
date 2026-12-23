@@ -247,7 +247,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     ws.send(JSON.stringify(ground.snapshot(me.role, boundPort, me.position, ws)));
     for (const n of ground.takeNotices()) ws.send(JSON.stringify({ type: 'notice', level: 'info', text: n }));
   }
-  const timer = setInterval(() => { ground.holdTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
+  const timer = setInterval(() => { ground.holdTick(); ground.radioTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
 
   await new Promise<void>((ok, fail) => {
     server.once('error', fail);

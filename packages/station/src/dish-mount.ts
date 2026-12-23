@@ -39,7 +39,8 @@ export class DishMount {
     const utcMs = this.ctx.clock.nowMs();
     const gapMs = this.atMs === null ? Infinity : utcMs - this.atMs;
     if (Math.abs(gapMs) > MAX_FOLLOW_MS) {
-      if (!this.isResumed) this.putOnTarget(predict(utcMs));
+      if (this.isResumed) this.restartClock();
+      else this.putOnTarget(predict(utcMs));
       this.atMs = utcMs;
     }
     this.isResumed = false;
@@ -60,6 +61,12 @@ export class DishMount {
       state: { ...state, azimuthDeg: azDeg, elevationDeg: el, targetAzimuthDeg: azDeg, targetElevationDeg: el, isSlewing: false, isLocked: false, isBeaconLocked: false },
       stepTrack: stepTrack.snapshot(),
     });
+  }
+
+  /** The pedestal would take the time the station was off as time to slew. */
+  private restartClock(): void {
+    const { memory, ...saved } = this.pedestal.snapshot();
+    this.pedestal.restore({ ...saved, memory: { ...memory, lastRunMs: null, lastUtcMs: null } });
   }
 
   snapshot(): DishMountSnapshot {

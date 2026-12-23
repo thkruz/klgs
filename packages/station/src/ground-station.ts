@@ -178,7 +178,7 @@ export class GroundStation {
     });
   }
 
-  /** The host also restores its random streams, and continues its running clock from `runMs`. */
+  /** The host also restores its random streams, after it made the station, and continues its running clock from `runMs`. */
   restore(saved: GroundStationSnapshot): void {
     this.front.restore(saved.frontEnd);
     this.mount.restore(saved.mount);

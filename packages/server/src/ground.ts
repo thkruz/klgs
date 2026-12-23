@@ -35,11 +35,13 @@ import type { RunFile } from './runFile';
 import type { Appended } from './history';
 import systemsProfile from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/systems.json';
 import { parseCraftRadio } from '@klgs/space-link';
+import type { CraftRadio } from '@klgs/space-link';
 import { missionTimeMs, orbitDirections } from './directions';
 import type { PositionSample } from './directions';
 import { missingRanges } from './imageRanges';
 import { PlaybackAck } from './playbackAck';
 import { RadioLink } from './radioLink';
+import type { RadioSaved } from './radioLink';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
@@ -108,6 +110,8 @@ interface TargetState {
   faults: Set<number>;
   /** modeled radio path; null when every frame simply arrives */
   radio: RadioLink | null;
+  /** The station of an earlier run, until the craft connects. */
+  radioSaved?: RadioSaved;
   gaps: { startMs: number; endMs: number | null }[];
   assemblies: Map<number, Assembly>;
   imageList: Map<number, ImageListEntry>;
@@ -117,6 +121,9 @@ interface TargetState {
   /** Automatic LIST_IMAGES bookkeeping: the housekeeping state it was last sent for, and when. */
   autoListKey: string | null; autoListAtMs: number;
 }
+
+/** Longest time of a modeled station that a killed server loses. */
+const STATION_SAVE_MS = 60_000;
 
 const newTarget = (id: TargetId, tm: TargetState['tm']): TargetState => ({
   id, tm, link: null, hello: null, hold: noHold(), sleeping: false, radioOffUntilMs: null, positions: [], gaps: [],
@@ -272,6 +279,7 @@ export class Ground implements ReplayHost {
       this.t[id].clockAnchor = { realMs: rec.sentAtMs, missionS: 0 };
     }
     for (const id of ['sim', 'phone'] as const) { const h = r.hold?.[id]; if (h) this.t[id].hold = { armedS: h.armedS ?? null, untilMs: h.untilMs ?? null, procedure: !!h.procedure }; }
+    for (const id of ['sim', 'phone'] as const) this.t[id].radioSaved = r.stations?.[id];
     if (r.security) this.securityLog = new SecurityLog(() => this.now(), r.security);
     if (r.commands) {
       for (const id of TARGETS) { const saved = r.commands.targets[id]; if (saved) this.commanding[id] = this.commandingFor(id, saved); }
@@ -295,13 +303,16 @@ export class Ground implements ReplayHost {
     const prev = this.resumePlan?.run;
     const hold: RunFile['hold'] = {};
     for (const id of ['sim', 'phone'] as const) { const h = this.t[id].hold; if (h.armedS !== null || h.untilMs !== null) hold[id] = h; }
+    const stations: RunFile['stations'] = {};
+    for (const id of ['sim', 'phone'] as const) { const saved = this.t[id].radio?.snapshot() ?? this.t[id].radioSaved; if (saved) stations[id] = saved; }
+    this.savedAtMs = this.now();
     try {
       writeRunFile(this.sessionsDir, {
         version: 1, missionId: this.missionId, startedAtMs: prev?.startedAtMs ?? this.startedAtMs, updatedAtMs: this.now(), scheduleSource: this.scheduleSource,
         scheduleFile: process.env.KLSAT_SCHEDULE_FILE ?? prev?.scheduleFile ?? null, linkMode: this.linkModeConfigured,
         schedule: this.schedule, scheduleMeta: this.scheduleMeta, sent, hold,
         commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
-        security: this.securityLog.snapshot(),
+        security: this.securityLog.snapshot(), stations,
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
   }
@@ -440,7 +451,14 @@ export class Ground implements ReplayHost {
   private applyRadio(s: TargetState, hello: any) {
     const craft = s.id === 'sim' || s.id === 'phone' ? parseCraftRadio(hello?.craft?.radio) : null;
     if (craft && s.radio) s.radio.connected(craft);
-    else s.radio = craft && new RadioLink(craft, `${this.missionId} ${s.id}`, () => this.scheduleMeta, () => this.now());
+    else s.radio = craft && this.newRadio(s, craft);
+  }
+  /** Goes on with the station of the earlier run, if there is one. */
+  private newRadio(s: TargetState, craft: CraftRadio): RadioLink {
+    const make = (saved?: RadioSaved) => new RadioLink(craft, `${this.missionId} ${s.id}`, () => this.scheduleMeta, () => this.now(), saved);
+    const saved = s.radioSaved; s.radioSaved = undefined;
+    try { return make(saved); }
+    catch (e) { this.event('station_not_restored', s.id, { reason: (e as Error).message }); return make(); }
   }
   flightText(id: TargetId, text: string) {
     const s = this.t[id];
@@ -492,6 +510,13 @@ export class Ground implements ReplayHost {
       this.event('contact_instruction', s.id, { action: r.send.action, holdS: 'holdS' in r.send ? r.send.holdS : undefined, procedure: r.state.procedure || undefined });
     }
     if (changed) this.saveRun();
+  }
+  private savedAtMs = 0;
+  /** Called by the server's broadcast timer: keeps the modeled station running with no console open, and saves it. */
+  radioTick() {
+    const radios = (['sim', 'phone'] as const).flatMap((id) => this.t[id].radio ?? []);
+    for (const radio of radios) radio.tick();
+    if (radios.length && this.now() - this.savedAtMs >= STATION_SAVE_MS) this.saveRun();
   }
   /** Called by the server's broadcast timer: the automatic hold while a procedure runs. */
   holdTick() {

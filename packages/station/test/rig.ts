@@ -11,8 +11,9 @@ export const direction = (utcMs: number) => ({ azDeg: 100 + (utcMs - T0) / 10_00
 /** A station with its host: one clock for the equipment and the mission, and seeded random streams. */
 export function rig(saved?: { station: GroundStationSnapshot; random: ReturnType<ReturnType<typeof randomStreams>['snapshot']>; utcMs: number }) {
   const startRunMs = saved?.station.runMs ?? 0; const startUtcMs = saved?.utcMs ?? T0; let t = 0;
-  const random = randomStreams(fnv1a('test')); if (saved) random.restore(saved.random);
+  const random = randomStreams(fnv1a('test'));
   const station = new GroundStation({ clock: { runMs: () => startRunMs + t, nowMs: () => startUtcMs + t }, random }, S_BAND_LEO_STATION, saved?.station);
+  if (saved) random.restore(saved.random);
   const target = (): StationTarget => ({
     direction: direction(startUtcMs + t), rangeKm: 1000, dopplerFactor: 1, isTransmitting: true,
     downlink: { eirpDbm: 35, frequencyHz: 2245e6, bitRateBps: 1e6, requiredEbN0Db: 6 },
