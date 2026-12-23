@@ -1,6 +1,7 @@
 /** The KLSAT command set: how a console message becomes a command packet, and what a verification packet says in words. */
 import type { ClientMessage } from '@klgs/mission/api';
 import type { CommandRequest, CommandSet, VerificationReport } from '@klgs/mission/commanding';
+import { equipmentSettings } from '@klgs/mission/equipment';
 import { authKey, authKeyOfRecord, authorityRefusal } from '@klgs/mission/positions';
 import dictionary from '../protocol/dictionary.json';
 import { OPCODE, OPCODE_NAMES, encode } from './codec';
@@ -31,6 +32,11 @@ function consoleArguments(m: ConsoleCommand): { bad: boolean; args: Record<strin
       args: { gpsReceiver: m.gpsReceiver ? 1 : 0, gpsReal: m.gpsReal ? 1 : 0 }, fields: { gpsReceiver: !!m.gpsReceiver, gpsReal: !!m.gpsReal },
     };
     case 'SET_POINTING': return { bad: m.pointing !== 0 && m.pointing !== 1 && m.pointing !== 2, args: { pointing: m.pointing ?? -1 }, fields: { pointing: m.pointing } };
+    case 'SET_EQUIPMENT': {
+      const { item, setting } = m;
+      const bad = !Number.isInteger(setting) || equipmentSettings(item)?.[setting!] === undefined;
+      return { bad, args: { item: item ?? -1, setting: setting ?? -1 }, fields: { item, setting } };
+    }
     case 'GET_IMAGE': { const imageId = m.imageId ?? -1; return { bad: !Number.isInteger(imageId) || imageId < 1 || imageId > 65535, args: { imageId }, fields: { imageId } }; }
     default: return { bad: false, args: {}, fields: {} };
   }

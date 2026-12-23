@@ -322,6 +322,15 @@ describe('mission flow with a scripted sim target', () => {
     expect((await recs()).map((c) => [c.stage, c.args.pointing]).sort()).toEqual([['completed', 2], ['refused', 7]]);
     expect(sim.received.filter((c) => c.opcode === OPCODE.SET_POINTING).map((c) => c.pointing)).toEqual([2]);
   });
+  it('sends the equipment command to the position that may use it, and refuses a setting that does not exist', async () => {
+    const o = op(); await o.opened;
+    sim.beacon(); await sleep(60);
+    o.send({ type: 'command', name: 'SET_EQUIPMENT', item: 3, setting: 1 }); o.send({ type: 'command', name: 'SET_EQUIPMENT', item: 3, setting: 2 });
+    const recs = () => state().then((x) => x.view!.commands.filter((c) => c.name === 'SET_EQUIPMENT'));
+    await waitFor(async () => (await recs()).some((c) => c.stage === 'completed'), 'equipment completed');
+    expect((await recs()).map((c) => [c.stage, c.args.item, c.args.setting]).sort()).toEqual([['completed', 3, 1], ['refused', 3, 2]]);
+    expect(sim.received.filter((c) => c.opcode === OPCODE.SET_EQUIPMENT).map((c) => [c.item, c.setting])).toEqual([[3, 1]]);
+  });
   it('lets only the instructor break the hardware, and shows the operator nothing of it', async () => {
     const o = op(); await o.opened;
     const notice = new Promise<any>((ok) => o.ws.on('message', (d) => { const m = JSON.parse(d.toString()); if (m.type === 'notice') ok(m); }));

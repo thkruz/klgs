@@ -110,6 +110,10 @@ describe('messages', () => {
   it('refuses radios and states that make no sense', () => {
     expect(parseCraftRadio(craft)).toEqual(craft);
     for (const bad of [undefined, {}, { ...craft, antennas: [] }, { ...craft, lineLossDb: -1 }, { ...craft, downlink: { ...craft.downlink, powerW: 0 } }, { ...craft, downlink: { ...craft.downlink, frequencyHz: 2e12 } }, { ...craft, uplink: { ...craft.uplink, frequencyHz: 1 } }, { ...craft, antennas: [{ ...craft.antennas[0], boresight: [0, 0, 2] }] }, { ...craft, antennas: [{ ...craft.antennas[0], beamwidthDeg: 1e-300 }] }]) expect(parseCraftRadio(bad)).toBeNull();
+    const slow = { ...craft, downlink: { ...craft.downlink, lowBitRateBps: 125000 } };
+    expect(parseCraftRadio(slow)).toEqual(slow); expect(parseCraftRadio({ ...slow, downlink: { ...slow.downlink, lowBitRateBps: 0 } })).toBeNull();
+    const low = { ...state([7000, 0, 0]), downlinkBitRateBps: 125000 };
+    expect(parseCraftState(low)).toEqual(low); expect(parseCraftState({ ...low, downlinkBitRateBps: -1 })).toBeNull();
     const s = state([7000, 0, 0]); expect(parseCraftState(s)).toEqual(s);
     for (const bad of [null, { ...s, rKm: [0, 0, 0] }, { ...s, q: [0, 0, 0, 0] }, { ...s, rate: 0 }, { ...s, utcMs: 'x' }, { ...s, linkMode: 'X' }, { ...s, vKmS: [1, 2] }]) expect(parseCraftState(bad)).toBeNull();
   });

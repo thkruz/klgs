@@ -180,6 +180,17 @@ for (const [name, p] of [
   cmd('cmd-set-pointing-nadir', { commandId: 15, opcode: OPCODE.SET_POINTING, pointing: 2 }, 14),
 ] as [string, Packet][]) out.push({ name, hex: toHex(encode(p)), decoded: decode(encode(p)) });
 
+// The equipment block of APID 11 and opcode 11 SET_EQUIPMENT (added without a version change). Appended last.
+const beforeEquipment = { control: { mode: 2, modeReason: 1, sunAngleDeg: 0.75 }, thermal: { tempC: [40.5, -6.25, 32, 3.5, 11, 12, 20.75], heaterOn: true }, pointing: { target: 1, nadirAngleDeg: 88.5 } };
+for (const [name, p] of [
+  ['craft-equipment', craft(100, T0 + 28000, { ...beforeEquipment, equipment: [1, 1, 1, 1] } as Partial<Packet>)],
+  ['craft-equipment-not-fitted', craft(101, T0 + 29000, { ...beforeEquipment, equipment: [2, 255, 0, 255] } as Partial<Packet>)],
+  cmd('cmd-set-equipment-heater-off', { commandId: 16, opcode: OPCODE.SET_EQUIPMENT, item: 1, setting: 2 }, 15),
+  cmd('cmd-set-equipment-gyro-spare', { commandId: 17, opcode: OPCODE.SET_EQUIPMENT, item: 2, setting: 1 }, 16),
+  cmd('cmd-set-equipment-rate-low', { commandId: 18, opcode: OPCODE.SET_EQUIPMENT, item: 3, setting: 1 }, 17),
+  cmd('cmd-set-equipment-cover-closed', { commandId: 19, opcode: OPCODE.SET_EQUIPMENT, item: 4, setting: 1 }, 18),
+] as [string, Packet][]) out.push({ name, hex: toHex(encode(p)), decoded: decode(encode(p)) });
+
 const file = fileURLToPath(new URL('../../../missions/klsat/protocol/fixtures.json', import.meta.url));
 writeFileSync(file, JSON.stringify(out, null, 1) + '\n');
 console.log(`wrote ${out.length} fixtures`);

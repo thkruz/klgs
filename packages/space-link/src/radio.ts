@@ -9,8 +9,8 @@ export interface CraftAntenna {
 
 /** What a simulated craft declares in its hello (PROTOCOL.md, `craft.radio`). */
 export interface CraftRadio {
-  /** Power at the transmitter output. */
-  downlink: { frequencyHz: number; powerW: number; bitRateBps: number; requiredEbN0Db: number };
+  /** Power at the transmitter output. `lowBitRateBps`: the slower rate the crew can choose, if there is one. */
+  downlink: { frequencyHz: number; powerW: number; bitRateBps: number; lowBitRateBps?: number; requiredEbN0Db: number };
   /** System noise temperature at the receiver input. */
   uplink: { frequencyHz: number; systemTemperatureK: number; bitRateBps: number; requiredEbN0Db: number };
   /** Between the transmitter output or the receiver input and the antennas. */
@@ -57,6 +57,8 @@ export interface CraftState {
   vKmS: [number, number, number];
   /** Body to inertial, x y z w. */
   q: [number, number, number, number];
+  /** The downlink rate in use; absent while it is the usual rate of the hello. */
+  downlinkBitRateBps?: number;
 }
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -69,7 +71,7 @@ const carrierHz = (v: unknown): v is number => finite(v) && v >= 100e6 && v <= 5
 /** The radio of a hello's `craft` object, or null when there is none or it makes no sense. */
 export function parseCraftRadio(v: any): CraftRadio | null {
   const d = v?.downlink; const u = v?.uplink;
-  if (!carrierHz(d?.frequencyHz) || !above(d.powerW) || !above(d.bitRateBps) || !finite(d.requiredEbN0Db)) return null;
+  if (!carrierHz(d?.frequencyHz) || !above(d.powerW) || !above(d.bitRateBps) || !finite(d.requiredEbN0Db) || (d.lowBitRateBps !== undefined && !above(d.lowBitRateBps))) return null;
   if (!carrierHz(u?.frequencyHz) || !above(u.systemTemperatureK) || !above(u.bitRateBps) || !finite(u.requiredEbN0Db)) return null;
   if (!finite(v.lineLossDb) || v.lineLossDb < 0 || !Array.isArray(v.antennas) || v.antennas.length === 0 || v.antennas.length > 16) return null;
   for (const a of v.antennas) {
@@ -82,7 +84,8 @@ export function parseCraftRadio(v: any): CraftRadio | null {
 /** A `sim_state` message, or null when it makes no sense. */
 export function parseCraftState(m: any): CraftState | null {
   if (!finite(m?.utcMs) || Math.abs(m.utcMs) > 8.64e15 || !above(m.rate) || typeof m.transmitting !== 'boolean') return null;
+  if (m.downlinkBitRateBps !== undefined && !above(m.downlinkBitRateBps)) return null;
   if (m.linkMode !== 'MISSION' && m.linkMode !== 'ENGINEERING') return null;
   if (!list(m.rKm, 3) || !list(m.vKmS, 3) || !list(m.q, 4) || Math.hypot(...(m.rKm as number[])) < 6000 || Math.abs(Math.hypot(...(m.q as number[])) - 1) > 1e-2) return null;
-  return { utcMs: m.utcMs, rate: m.rate, linkMode: m.linkMode, transmitting: m.transmitting, rKm: m.rKm, vKmS: m.vKmS, q: m.q };
+  return { utcMs: m.utcMs, rate: m.rate, linkMode: m.linkMode, transmitting: m.transmitting, rKm: m.rKm, vKmS: m.vKmS, q: m.q, ...(m.downlinkBitRateBps !== undefined && { downlinkBitRateBps: m.downlinkBitRateBps }) };
 }

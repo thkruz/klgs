@@ -1,5 +1,6 @@
 /** The KLSAT telemetry: which packets carry it, what a housekeeping frame says about the link, and codes in words. */
-import type { Autonomy, CraftThermal, SensorSource, SensorSources } from '@klgs/mission/api';
+import type { Autonomy, CraftEquipment, CraftThermal, SensorSource, SensorSources } from '@klgs/mission/api';
+import { EQUIPMENT } from '@klgs/mission/equipment';
 import type { TelemetryNotice, TelemetrySet } from '@klgs/mission/telemetry';
 import dictionary from '../protocol/dictionary.json';
 import { APID, seqDelta } from './codec';
@@ -62,4 +63,11 @@ export function autonomyOf(c: CraftStatus['control'], p?: CraftStatus['pointing'
 /** The temperature block of a Craft status packet; null when the packet has none. */
 export function thermalOf(t: CraftStatus['thermal']): CraftThermal | null {
   return t ? { faces: t.tempC.slice(0, 6), inside: t.tempC[6], heaterOn: t.heaterOn } : null;
+}
+
+/** The equipment block of a Craft status packet in words; null when the packet has none. */
+export function equipmentOf(e: CraftStatus['equipment']): CraftEquipment | null {
+  if (!e) return null;
+  const at = (i: number) => (e[i] === 255 ? null : EQUIPMENT[i].settings[e[i]] ?? 'UNKNOWN');
+  return { heater: at(0), gyro: at(1), downlinkRate: at(2), cameraCover: at(3) } as CraftEquipment;
 }

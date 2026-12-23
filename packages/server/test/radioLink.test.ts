@@ -23,11 +23,11 @@ function rig(radio = true, earlier?: { dir: string; utcMs: number }) {
   const snap = (role: 'operator' | 'instructor' = 'instructor') => g.snapshot(role, 0, 'FLIGHT');
   const info = () => snap().instructor!.schedule as any;
   /** The craft exactly where the ground predicts it (or `offsetS` behind), one antenna turned to the Earth. */
-  const state = (utcMs: number, o: { transmitting?: boolean; linkMode?: string; offsetS?: number; side?: boolean } = {}) => {
+  const state = (utcMs: number, o: { bitRateBps?: number; transmitting?: boolean; linkMode?: string; offsetS?: number; side?: boolean } = {}) => {
     const e = model.sat.eci(new Date(utcMs - (o.offsetS ?? 0) * 1000))!; const r = [e.position.x, e.position.y, e.position.z]; const v = [e.velocity.x, e.velocity.y, e.velocity.z];
     const n = Math.hypot(...r); const [x, y, z] = r.map((c) => c / n); // turn body z onto the radial, or onto the poles of the orbit plane
     const q = o.side ? [0, 0, 0, 1] : [-y, x, 0, 1 + z].map((c) => c / Math.sqrt(2 + 2 * z));
-    text({ type: 'sim_state', utcMs, rate: 1, linkMode: o.linkMode ?? 'MISSION', transmitting: o.transmitting ?? true, rKm: r, vKmS: v, q });
+    text({ type: 'sim_state', utcMs, rate: 1, linkMode: o.linkMode ?? 'MISSION', transmitting: o.transmitting ?? true, rKm: r, vKmS: v, q, downlinkBitRateBps: o.bitRateBps });
   };
   const att = () => { const p: Packet = { kind: 'attitude', seq: seq.next(3), utcMs: t, playback: false, q: [0, 0, 0, 1], source: 2, quality: 0, sampleAgeMs: 0 }; g.flightBinary('sim', encode(p)); };
   const hk = (contact = 1) => {
@@ -70,6 +70,14 @@ describe('the modeled radio link in a ground session', () => {
     const now = r.snap().instructor!.link!.now!;
     expect(now.elDeg).toBeGreaterThan(0); expect(now.pointingErrorDeg).toBeGreaterThan(3); expect(now.downMarginDb!).toBeLessThan(-3);
     expect(r.received()).toBe(0); expect(r.snap().view!.radio!.state).toBe('none');
+  });
+
+  it('an eighth of the bit rate gives 9 dB more margin with the same carrier', () => {
+    const r = make(); const { mid } = r.pass();
+    r.state(mid); const high = r.snap().view!.radio!; r.state(mid, { bitRateBps: 125_000 }); const low = r.snap().view!.radio!;
+    expect([high.bitRateBps, low.bitRateBps]).toEqual([1_000_000, 125_000]); expect(low.carrierDbm!).toBeCloseTo(high.carrierDbm!, 6);
+    expect(low.marginDb! - high.marginDb!).toBeCloseTo(10 * Math.log10(8), 3);
+    r.state(mid, { bitRateBps: 125_000, transmitting: false }); expect(r.snap().view!.radio!.bitRateBps).toBe(1_000_000);
   });
 
   it('no carrier while the craft does not transmit', () => {
