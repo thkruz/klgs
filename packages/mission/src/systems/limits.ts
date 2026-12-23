@@ -143,8 +143,9 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /**
  * The newest [max] events a console shows, newest first, built from the server's session events (mode changes, commands and their
  * verification stages, AOS and LOS, link up and down) plus the limit and stale events the monitor logged as 'sys_event'.
+ * Events about the commands that [aside] names are cut to [max] on their own, so that they never push another event out of the list.
  */
-export function buildEventLog(events: RawEvent[], target: string, cmdName: (commandId: number) => string | undefined | null, max = 12): SysEvent[] {
+export function buildEventLog(events: RawEvent[], target: string, cmdName: (commandId: number) => string | undefined | null, max = 12, aside: (name: string) => boolean = () => false): SysEvent[] {
   const out: SysEvent[] = [];
   for (const e of events) {
     if (e.target && e.target !== target) continue;
@@ -175,7 +176,9 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
       default: break;
     }
   }
-  return out.map((e, i) => ({ e, i })).sort((a, b) => b.e.t - a.e.t || b.i - a.i).slice(0, max).map(({ e }) => ({ ...e, text: cap(e.text) }));
+  const left = [max, max];
+  return out.map((e, i) => ({ e, i })).sort((a, b) => b.e.t - a.e.t || b.i - a.i)
+    .filter(({ e }) => left[e.kind === 'CMD' && aside(e.text.split(' ')[0]) ? 1 : 0]-- > 0).map(({ e }) => ({ ...e, text: cap(e.text) }));
 }
 
 /** One line for a queue action, or null when another line already says it: a command that goes out and its answer have their own. */

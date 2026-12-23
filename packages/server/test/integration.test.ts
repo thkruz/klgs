@@ -304,6 +304,8 @@ describe('mission flow with a scripted sim target', () => {
     const notice = new Promise<any>((ok) => o.ws.on('message', (d) => { const m = JSON.parse(d.toString()); if (m.type === 'notice') ok(m); }));
     o.send({ type: 'override', channel: 0, value: 12, durationS: 60 });
     expect((await notice).text).toMatch(/instructor only/);
+    const sent = async () => { const t = (await state()).interfaces.targets.find((x) => x.target === 'sim')!; return [t.commandsTx, t.bytesTx]; };
+    const before = await sent();
     i.send({ type: 'override', channel: 0, value: 12, durationS: 60 });
     const rec = await waitFor(async () => (await state('instructor')).instructor!.commands.find((c) => c.name === 'SET_OVERRIDE' && c.stage === 'completed'), 'override completed');
     expect(rec.channel).toBe('instructor');
@@ -312,6 +314,8 @@ describe('mission flow with a scripted sim target', () => {
     expect((await state()).view!.commands.some((c) => c.name === 'SET_OVERRIDE')).toBe(false);
     i.send({ type: 'clear_override', channel: 0 });
     await waitFor(async () => (await state('instructor')).instructor!.channels[0].override === null, 'override cleared');
+    // nor do the link counters, which every console shows, count them
+    expect(await sent()).toEqual(before);
   });
   it('sends the pointing command for an operator and refuses a target that does not exist', async () => {
     const o = op(); await o.opened;
@@ -376,7 +380,7 @@ describe('mission flow with a scripted sim target', () => {
     expect(sys.rows.WIFI_ACC.trend.length).toBe(60);
     expect(sys.rows.WIFI_ACC.min).toBe(25);
     expect(sys.rows.GPS_SATS).toBeDefined();
-    expect(sys.events.length).toBeLessThanOrEqual(12);
+    expect(sys.events.filter((e) => !/_OVERRIDE|SET_FAULT|SET_GPS/i.test(e.text)).length).toBeLessThanOrEqual(12);
     expect(sys.events.length).toBeGreaterThan(0);
     expect(sys.events.every((e) => e.text.length > 0 && e.t > 0)).toBe(true);
     for (let i = 1; i < sys.events.length; i++) expect(sys.events[i - 1].t).toBeGreaterThanOrEqual(sys.events[i].t);

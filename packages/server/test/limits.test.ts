@@ -124,6 +124,13 @@ describe('buildEventLog', () => {
     expect(log.some((e) => e.t === 13)).toBe(false);
     expect(buildEventLog(events, 'sim', () => 'X', 3)).toHaveLength(3);
   });
+  it('cuts the events of the commands set aside on their own, so that they push no other event out', () => {
+    const names = ['PING', 'CAPTURE', 'SET_MODE', 'SET_OVERRIDE', 'SET_OVERRIDE', 'SET_OVERRIDE'];
+    const events = names.map((name, i) => ev(i, 'command_sent', { commandId: i, name, sends: 1 }));
+    const aside = (n: string) => n === 'SET_OVERRIDE';
+    expect(buildEventLog(events, 'sim', () => 'X', 2, aside).map((e) => e.t)).toEqual([5, 4, 2, 1]);
+    expect(buildEventLog([...events, ev(9, 'verification', { commandId: 5, stage: 'completed' })], 'sim', () => 'SET_OVERRIDE', 2, aside).map((e) => e.t)).toEqual([9, 5, 2, 1]);
+  });
   it('skips automatic commands and unknown kinds', () => {
     const events = [ev(1, 'command_sent', { commandId: 9, name: 'SET_TIME', sends: 1, auto: true }), ev(2, 'verification', { commandId: 9, stage: 'completed' }), ev(3, 'schedule_sent')];
     expect(buildEventLog(events, 'sim', () => null)).toEqual([]);
