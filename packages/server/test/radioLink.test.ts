@@ -239,10 +239,18 @@ describe('the contact record in a ground session', () => {
     fly(r, mid);
     const [before] = r.snap().view!.contacts!; r.g.close();
     const second = make(true, { dir: r.dir, utcMs: r.now() + 20_000 });
-    expect(second.snap().view!.contacts).toEqual([before]);
+    expect(second.snap().view!.contacts).toEqual([before]); expect(second.g.passRecord('sim')!.contacts).toEqual([before]);
     second.state(second.now()); second.g.radioTick();
     const [after] = second.snap().view!.contacts!;
     expect(after).toMatchObject({ id: before.id, open: true, interrupted: true, lockedS: before.lockedS });
+  });
+  it('gives only the contacts since the last upload with the passes', () => {
+    const r = make(); const { aos, los } = r.pass(); r.step(aos - 200_000 - r.now());
+    r.g.handleMessage('instructor', { type: 'schedule_send' } as never); fly(r, los + 200_000);
+    expect(r.g.passRecord('sim')!.contacts).toMatchObject([{ id: 1, open: false }]);
+    r.g.handleMessage('instructor', { type: 'schedule_send' } as never);
+    expect(r.g.passRecord('sim')!.contacts).toEqual([]); expect(r.snap().view!.contacts).toHaveLength(1);
+    r.g.close(); expect(make(true, { dir: r.dir, utcMs: r.now() }).g.passRecord('sim')!.contacts).toEqual([]);
   });
   it('is absent without a modeled radio', () => {
     expect(make(false).snap().view!.contacts).toBeUndefined();

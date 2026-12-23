@@ -16,6 +16,13 @@ import { handleDataRequest } from './dataApi';
 import { klsatRoot, ootkPackage } from './paths';
 const groundRoot = fileURLToPath(new URL('../', import.meta.url));
 
+/**
+ * Requests that the host program answers itself, for example a page of its own. It returns true when it took the request. It gets requests
+ * from this computer only, before every route of the server except /api/data/, and it checks the role in the address itself. An error that it
+ * throws becomes the answer 500, or a broken answer when that had begun. It must catch the errors of its own promises: the server cannot.
+ */
+export type HostRoutes = (req: http.IncomingMessage, res: http.ServerResponse, url: URL, ground: Ground) => boolean;
+
 export interface ServerOptions {
   station?: import('./station').StationPort;
   port?: number;
@@ -38,6 +45,7 @@ export interface ServerOptions {
   resumeSession?: string;
   /** send commands through a simulated ground network (default false) */
   network?: boolean;
+  routes?: HostRoutes;
 }
 
 export interface RunningServer {
@@ -112,6 +120,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     return true;
   };
 
+  /** An error of the host program must not stop the ground server, nor look like a missing page. */
+  const hostRoute = (req: http.IncomingMessage, res: http.ServerResponse, url: URL): boolean => {
+    try { return opts.routes?.(req, res, url, ground) ?? false; } catch (e) {
+      console.error(`host route ${url.pathname}:`, e);
+      if (res.headersSent) res.destroy(); else { res.writeHead(500, { 'content-type': 'text/plain' }); res.end('internal error'); }
+      return true;
+    }
+  };
   const from = (req: http.IncomingMessage) => req.socket.remoteAddress ?? 'unknown address';
   const accessRefused = (req: http.IncomingMessage, text: string) => ground.security({ kind: 'access_refused', level: 'caution', target: null, source: from(req), text });
 
@@ -122,6 +138,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const p = url.pathname;
     try {
       if (handleDataRequest(req, res, url, { sessionsDir: ground.sessionsDir, missionId: ground.missionId })) return;
+      if (hostRoute(req, res, url)) return;
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
       const img = /^\/api\/image\/(sim|phone|replay)\/(\d+)(?:\/([0-9a-f]{8}))?$/.exec(p);
       if (img) {
