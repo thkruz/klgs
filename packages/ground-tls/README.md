@@ -42,7 +42,8 @@ A program that starts TLS in the middle of a connection uses `tlsClient`, `tlsSe
 - **What a saved network holds.** The secrets of the sessions and the key log, because it must be able to go on. The private keys of the certificates are options of the program and are not in it.
 - **Key log.** Whoever has these lines can read the sessions. `writePcapng` puts them in the file when you ask for it.
 - **`trust: 'any'`** accepts every certificate. The session is then encrypted, but nobody knows with whom.
-- **End.** A connection that closes without a closing alert is reported to the program as `reset`, because somebody can have cut off the end of the data. After `end`, a program gets no more data.
+- **End.** A connection that closes without a closing alert is reported to the program as `reset`, because somebody can have cut off the end of the data. As on the plain network, a program can write and end before the connection is open, and still gets data after its own `end`.
+- **Acting from outside.** `net.host(machine, program)` is the host below TLS: what it writes to an open connection goes out readable and breaks the session, and a connection it opens never reaches the program. Use `tlsHost(net.host(machine, program))` to write, end or connect as the program.
 - **Limits.** A handshake must finish within 30 s. One address can have 32 sessions with a server. The last 5000 key log lines and events are kept, so long runs lose the oldest keys.
 - **Same certificate, same bytes.** A certificate depends only on its options, also its key and its serial number.
 

@@ -55,11 +55,14 @@ export class TcpclCarrier {
   data(h: Host, c: number, data: Uint8Array): void {
     const s = stateOf(h).tcpcl[c];
     if (!s) return;
-    s.lastMs = h.nowMs;
+    // A session that is not ready must become so in time, however often the other side sends a byte.
+    if (s.stage === 'ready' || s.stage === 'ending') s.lastMs = h.nowMs;
     if (!s.tls) { this.plain(h, c, s, data); return; }
     const r = tlsRead(s.tls, data, this.options!, { nowMs: h.nowMs, random: randomFrom(h) });
-    const why = r.ended && (r.ended.by === 'here' ? `TLS failed: ${r.ended.reason}` : r.ended.alert === 'close_notify' ? 'the other node ended the session' : `TLS refused by the other node: ${r.ended.reason}`);
-    noteTls(h, s.peer, r.keyLog, r.opened ? 'opened' : r.ended?.alert === 'close_notify' ? undefined : why);
+    const clean = r.ended?.alert === 'close_notify' && (r.opened || s.stage !== 'tls');
+    const why = r.ended && (r.ended.by === 'here' ? `TLS failed: ${r.ended.reason}` : clean ? 'the other node ended the session' : `TLS refused by the other node: ${r.ended.reason}`);
+    noteTls(h, s.peer, r.keyLog, r.opened ? 'opened' : undefined);
+    if (why && !clean) noteTls(h, s.peer, [], why);
     if (r.send.length) h.write(c, r.send);
     if (r.opened) { s.stage = 'init'; if (s.outgoing) this.init(h, c); }
     for (const d of r.data) if (stateOf(h).tcpcl[c]) this.plain(h, c, s, d);
@@ -195,7 +198,7 @@ export class TcpclCarrier {
         // Section 4.8: no session extension is known here, so a critical one ends the session.
         if (m.extensions.some((x) => x.critical)) { this.fail(h, c, 'critical session extension'); return; }
         if (m.segmentMru < MIN_SEGMENT) { this.fail(h, c, 'segment limit of the other node is too small'); return; }
-        s.stage = 'ready'; s.segmentMru = Number(m.segmentMru); s.transferMru = Number(m.transferMru);
+        s.stage = 'ready'; s.lastMs = h.nowMs; s.segmentMru = Number(m.segmentMru); s.transferMru = Number(m.transferMru);
         this.startTransfer(h, c, s);
         return;
       case 'segment': this.segment(h, c, s, m, unexpected); return;

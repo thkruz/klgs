@@ -3,10 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GroundNetwork, statusReporter } from '@klgs/ground-network';
-import type { App, SiteFrame } from '@klgs/ground-network';
+import type { App, Host, SiteFrame } from '@klgs/ground-network';
 import { writePcapng } from '@klgs/packet-capture';
 import { describe, expect, it } from 'vitest';
-import { overTls, tlsKeyLog, tlsLog } from '../src/index';
+import { overTls, tlsHost, tlsKeyLog, tlsLog } from '../src/index';
 import type { TlsOptions } from '../src/index';
 import { issue, NOW, root, server } from './identities';
 
@@ -73,6 +73,57 @@ describe('a program over TLS', () => {
     silent.to(45_000);
     expect(tlsLog(silent.host('reporter'))[0].event).toBe('no answer');
   });
+});
+
+/** Runs the same two programs with and without TLS, and gives what each of them saw. */
+function both(client: App, serverApp: App, act?: (h: Host, saw: string[]) => void, ms = 5000): string[][] {
+  return [false, true].map((secure) => {
+    const saw: string[] = [], frames: Uint8Array[] = [];
+    const watch = (name: string, app: App): App => ({
+      ...app,
+      open: (h, c, peer, incoming) => { saw.push(`${name} open ${peer.port > 0}`); app.open?.(h, c, peer, incoming); },
+      data: (h, c, d) => { saw.push(`${name} got ${Buffer.from(d).toString()}`); app.data?.(h, c, d); },
+      close: (h, c, reason) => { saw.push(`${name} ${reason}`); app.close?.(h, c, reason); },
+    });
+    const a = watch('client', client), b = watch('server', serverApp);
+    const net = new GroundNetwork({
+      sites: [{ id: 'a', router: '192.0.2.1' }], links: [],
+      machines: [
+        { id: 'c', site: 'a', ip: '192.0.2.10', apps: { app: secure ? overTls(a, { trust: [root.cert], serverName: 'server.example' }) : a } },
+        { id: 's', site: 'a', ip: '192.0.2.20', apps: { app: secure ? overTls(b, { trust: [], identity: server }) : b } },
+      ],
+    }, { startMs: NOW, seed: 3, onFrame: (f) => { frames.push(f.data); } });
+    const h = net.host('c', 'app');
+    act?.(secure ? tlsHost(h) : h, saw);
+    net.advanceTo(NOW + ms);
+    if (secure) expect(frames.some((f) => Buffer.from(f).includes('secret'))).toBe(false);
+    return saw.sort();
+  });
+}
+const say = (s: string): Uint8Array => new TextEncoder().encode(s);
+describe('a program sees the same as on the plain network', () => {
+  const echo: App = { tcp: [80], data: (h, c, d) => h.write(c, d), close: () => {} };
+  it('when it writes and ends before the connection is open', () => {
+    const [plain, secure] = both({ start: (h) => { const c = h.connect('s', 80); h.write(c, say('secret 1')); h.end(c); } }, echo);
+    expect(plain).toContain('client got secret 1'); expect(secure).toEqual(plain);
+  });
+  it('when it acts from outside, and the peers have real ports', () => {
+    const [plain, secure] = both({}, echo, (h) => { const c = h.connect('s', 80); h.write(c, say('secret 2')); });
+    expect(plain).toContain('server open true'); expect(secure).toEqual(plain);
+  });
+  it('when both ends close at the same time, and when nobody listens', () => {
+    const quick: App = { open: (h, c) => { h.write(c, say('secret 3')); h.end(c); } };
+    const [plain, secure] = both({ ...quick, start: (h) => { h.connect('s', 80); } }, { ...quick, tcp: [80] });
+    expect(secure).toEqual(plain);
+    const [none, noneSecure] = both({ start: (h) => { h.connect('s', 81); } }, echo);
+    expect(none).toEqual(['client refused']); expect(noneSecure).toEqual(none);
+  });
+});
+it('reports a server that ends the handshake', () => {
+  const l = lab({ server: { tcp: [8443], data: (h, c) => { h.write(c, Uint8Array.of(21, 3, 3, 0, 2, 1, 0)); h.end(c); } } });
+  l.to(5_000);
+  expect(l.host('reporter').state.lastFailure).toBe('reset');
+  expect(tlsLog(l.host('reporter'))[0].event).toBe('refused by the other end: close_notify');
 });
 
 const tshark = process.env.TSHARK;

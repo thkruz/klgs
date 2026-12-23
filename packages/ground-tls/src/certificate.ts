@@ -109,6 +109,17 @@ export function issueCertificate(o: CertificateOptions): Identity {
 export const pemToDer = (pem: string): Uint8Array[] =>
   [...pem.matchAll(/-----BEGIN CERTIFICATE-----([^-]+)-----END CERTIFICATE-----/g)].map((m) => Uint8Array.from(Buffer.from(m[1], 'base64')));
 
+/**
+ * Reads the DER bytes of a certificate, and throws when they are anything else. `X509Certificate` also takes PEM text from the middle of
+ * its input, and would then read another certificate than the rest of this file does.
+ */
+export function readCertificate(bytes: Uint8Array): X509Certificate {
+  const cert = new X509Certificate(bytes);
+  if (!same(cert.raw, bytes)) throw new RangeError('not a valid certificate');
+  fields(bytes);
+  return cert;
+}
+
 /** The reason why a certificate is not good, or null. `trust` has authorities, or single certificates that are trusted as they are. */
 export function certificateProblem(chain: readonly Uint8Array[], o: CheckOptions): string | null {
   // The bytes come from the other end. Whatever node:crypto cannot read is a bad certificate.
@@ -118,14 +129,15 @@ export interface CheckOptions { trust: readonly string[]; nowMs: number; host?: 
 
 function check(chain: readonly Uint8Array[], o: CheckOptions): string | null {
   const trusted = o.trust.flatMap(pemToDer).map((x) => new X509Certificate(x));
-  const all = chain.map((x) => { fields(x); nodeIds(x); return new X509Certificate(x); });
+  const all = chain.map(readCertificate);
   const outside = (x: X509Certificate): string | null => (o.nowMs < Date.parse(x.validFrom) ? 'not valid yet' : o.nowMs > Date.parse(x.validTo) ? 'expired' : null);
   let at = all[0];
   const date = outside(at);
   if (date) return date;
   for (let step = 0; !trusted.some((t) => t.raw.equals(at.raw)); step++) {
     const signs = (x: X509Certificate): boolean => x.ca && at.checkIssued(x) && at.verify(x.publicKey);
-    const root = trusted.find(signs), next = root ?? all.slice(1).find((x) => x !== at && signs(x));
+    // An authority can renew its certificate with the same key, so more than one can fit. One with good dates goes first.
+    const fit = [...trusted, ...all.slice(1).filter((x) => x !== at)].filter(signs), next = fit.find((x) => !outside(x)) ?? fit[0];
     if (!next || step > 4) return 'unknown issuer';
     const problem = outside(next);
     if (problem) return `issuer ${problem}`;

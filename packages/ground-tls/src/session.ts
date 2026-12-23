@@ -1,6 +1,6 @@
 // One end of a TLS 1.3 session, RFC 8446. It has no sockets and no clock. Its state is plain data, so a saved network can hold it.
 import { createPrivateKey, sign, verify, X509Certificate } from 'node:crypto';
-import { certificateProblem, CLIENT_AUTH, nodeIds, pemToDer, SERVER_AUTH } from './certificate';
+import { certificateProblem, CLIENT_AUTH, nodeIds, pemToDer, readCertificate, SERVER_AUTH } from './certificate';
 import type { Identity } from './certificate';
 import { agree, finishedMac, handshakeSecrets, nextSecret, protect, sha256, sharePublic, trafficSecrets, unprotect } from './keys';
 import type { Direction, Pair } from './keys';
@@ -40,6 +40,9 @@ export interface TlsState {
   peer: Uint8Array | null;
   /** The other side wants new keys from this side. */
   updateDue: boolean;
+  /** Closing alerts. Each one ends one direction (section 6.1). */
+  closeSent: boolean;
+  closeRead: boolean;
 }
 
 export interface TlsPeer { /** DER bytes. */ certificate: Uint8Array; nodeIds: string[] }
@@ -52,7 +55,7 @@ export interface TlsResult {
   opened: boolean;
   /** Lines in SSLKEYLOGFILE format. Whoever has them can read the session. */
   keyLog: string[];
-  /** The session is over. `finished` is a clean end by the other side. */
+  /** The other end sends nothing more, or the session failed. `close_notify` in an open session is a clean end: answer it with `tlsClose`. */
   ended?: { by: 'here' | 'there'; alert: string; reason: string };
 }
 
@@ -77,7 +80,7 @@ function records(s: TlsState, type: number, data: Uint8Array): Uint8Array {
 
 const blank = (role: TlsState['role'], stage: TlsState['stage']): TlsState => ({
   role, stage, records: NOTHING, messages: NOTHING, transcript: NOTHING, secret: NOTHING, clientRandom: NOTHING,
-  read: null, write: null, handshake: null, traffic: null, asked: null, peer: null, updateDue: false,
+  read: null, write: null, handshake: null, traffic: null, asked: null, peer: null, updateDue: false, closeSent: false, closeRead: false,
 });
 
 /** `random` gives that many random bytes. */
@@ -102,7 +105,7 @@ export function tlsClient(o: TlsOptions, random: RandomBytes): { state: TlsState
 
 /** Protects data. The session must be open. */
 export function tlsWrite(s: TlsState, data: Uint8Array): Uint8Array {
-  if (s.stage !== 'open') throw new Error('the TLS session is not open');
+  if (s.stage !== 'open' || s.closeSent) throw new Error('the TLS session is not open');
   let first: Uint8Array = NOTHING;
   if (s.updateDue) {
     first = records(s, TYPE.handshake, message(MESSAGE.keyUpdate, Uint8Array.of(0)));
@@ -113,17 +116,23 @@ export function tlsWrite(s: TlsState, data: Uint8Array): Uint8Array {
 function finish(s: TlsState, alert: AlertName): Uint8Array {
   if (s.stage === 'closed') return NOTHING;
   // Level 1 is for the two alerts that are not errors, level 2 for the rest.
-  const out = records(s, TYPE.alert, Uint8Array.of(alert === 'close_notify' ? 1 : 2, ALERT[alert]));
+  const out = s.closeSent ? NOTHING : records(s, TYPE.alert, Uint8Array.of(alert === 'close_notify' ? 1 : 2, ALERT[alert]));
   s.stage = 'closed'; s.records = s.messages = s.transcript = s.secret = NOTHING; s.read = s.write = s.handshake = s.traffic = null;
   return out;
 }
-/** Ends the session. Send the bytes, then close the connection. */
-export const tlsClose = (s: TlsState): Uint8Array => finish(s, 'close_notify');
+/** Says that this end sends nothing more. Send the bytes, then close the connection. An open session still reads until the other end closes too. */
+export function tlsClose(s: TlsState): Uint8Array {
+  if (s.stage !== 'open' || s.closeRead) return finish(s, 'close_notify');
+  if (s.closeSent) return NOTHING;
+  const out = records(s, TYPE.alert, Uint8Array.of(1, ALERT.close_notify));
+  s.closeSent = true;
+  return out;
+}
 
 /** Takes bytes from the other end. */
 export function tlsRead(s: TlsState, bytes: Uint8Array, o: TlsOptions, now: { nowMs: number; random: RandomBytes }): TlsResult {
   const out: TlsResult = { send: NOTHING, data: [], opened: false, keyLog: [] };
-  if (s.stage === 'closed') return out;
+  if (s.stage === 'closed' || s.closeRead) return out;
   const send = (b: Uint8Array): void => { out.send = concat(out.send, b); };
   try {
     s.records = concat(s.records, bytes);
@@ -165,8 +174,10 @@ export function tlsRead(s: TlsState, bytes: Uint8Array, o: TlsOptions, now: { no
       if (data.length !== 2) throw new TlsProblem('decode_error', 'not an alert');
       if (data[1] === ALERT.user_canceled) return;
       const alert = alertName(data[1]);
-      // Answer a clean end with a clean end. After an error there is nothing to say.
-      if (alert === 'close_notify') send(finish(s, 'close_notify')); else finish(s, 'close_notify');
+      // An open session can still write, so that the program can answer what came before the end. After an error there is nothing to say.
+      if (alert !== 'close_notify') finish(s, 'close_notify');
+      else if (s.stage !== 'open' || s.closeSent) send(finish(s, 'close_notify'));
+      else s.closeRead = true;
       out.ended = { by: 'there', alert, reason: alert };
     } else if (type === TYPE.data) {
       if (s.stage !== 'open') throw new TlsProblem('unexpected_message', 'data before the handshake ended');
@@ -345,7 +356,7 @@ export function tlsRead(s: TlsState, bytes: Uint8Array, o: TlsOptions, now: { no
     while (list.left) { chain.push(list.block(3)); readExtensions(list.block(2)); }
     if (!chain.length) throw s.role === 'client' ? new TlsProblem('decode_error', 'the server sent no certificate') : new TlsProblem('certificate_required', 'the client has no certificate');
     let ids: string[], kind: string | undefined;
-    try { ids = nodeIds(chain[0]); kind = new X509Certificate(chain[0]).publicKey.asymmetricKeyType; } catch { throw new TlsProblem('bad_certificate', 'certificate: not a valid certificate'); }
+    try { kind = chain.map(readCertificate)[0].publicKey.asymmetricKeyType; ids = nodeIds(chain[0]); } catch { throw new TlsProblem('bad_certificate', 'certificate: not a valid certificate'); }
     if (kind !== 'ed25519') throw new TlsProblem('unsupported_certificate', `certificate: a key of the kind ${kind}`);
     const problem = o.trust === 'any' ? null : certificateProblem(chain, { trust: o.trust, nowMs: now.nowMs, host: s.role === 'client' ? o.serverName : undefined, purpose: o.purpose ?? (s.role === 'client' ? SERVER_AUTH : CLIENT_AUTH) });
     if (problem) throw new TlsProblem('bad_certificate', `certificate: ${problem}${ids.length ? ` (${ids[0].slice(0, 100)})` : ''}`);

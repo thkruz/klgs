@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { issueCertificate, tlsClient, tlsClose, tlsPeer, tlsRead, tlsServer, tlsWrite } from '../src/index';
+import { certificateProblem, issueCertificate, tlsClient, tlsClose, tlsPeer, tlsRead, tlsServer, tlsWrite } from '../src/index';
 import type { TlsOptions, TlsResult, TlsState } from '../src/index';
 import { nextSecret, protect } from '../src/keys';
 import { client, DAY, issue, NOW, root, server } from './identities';
@@ -43,6 +43,9 @@ describe('a session', () => {
       expect(s.got('server')).toBe('hello'); expect(s.got('client')).toHaveLength(40_000);
       s.pass('client', tlsClose(s.states.client));
       expect(s.ended('server')).toBe('there: close_notify');
+      s.pass('server', tlsWrite(s.states.server, utf8('last')));
+      s.pass('server', tlsClose(s.states.server));
+      expect(s.got('client').slice(-4)).toBe('last'); expect(s.ended('client')).toBe('there: close_notify');
       expect([s.states.client.stage, s.states.server.stage]).toEqual(['closed', 'closed']);
     }
   });
@@ -90,6 +93,23 @@ describe('a certificate that is not good', () => {
     expect(s.ended('client')).toBe(`here: certificate: ${reason}`);
     expect(s.ended('server')).toBe('there: bad_certificate');
     expect(s.opened('client')).toBe(false); expect(s.opened('server')).toBe(false);
+  });
+  it('is refused when it hides another certificate as text, also with `any`', () => {
+    // The first certificate claims a node id. The one in the text is good, and its key signs.
+    const good = issue('n99', { nodeId: 'ipn:99.0', issuer: root }), raw = Buffer.from(issue('fake', { nodeId: 'ipn:20.0' }).cert.split('\n').slice(1, -2).join(''), 'base64');
+    const hidden = Buffer.from(`\n${good.cert}`), all = Buffer.concat([raw, Buffer.from([4, 0x82, hidden.length >> 8, hidden.length & 255]), hidden]);
+    const identity = { key: good.key, cert: `-----BEGIN CERTIFICATE-----\n${all.toString('base64')}\n-----END CERTIFICATE-----\n` };
+    expect(certificateProblem([Uint8Array.from(all)], { trust: [root.cert], nowMs: NOW })).toBe('not a valid certificate');
+    for (const trust of [[root.cert], 'any'] as const) {
+      expect(run({ client: { identity }, server: { requireClient: true, trust } }).ended('server')).toBe('here: certificate: not a valid certificate');
+      expect(run({ client: { identity: { ...client, cert: client.cert + identity.cert } }, server: { requireClient: true, trust } }).ended('server')).toBe('here: certificate: not a valid certificate');
+    }
+  });
+  it('is accepted after the authority renewed its certificate, in both orders', () => {
+    const seed = new Uint8Array(32).fill(201), before = issue('CA', { authority: true, seed, ...old }), after = issue('CA', { authority: true, seed });
+    const identity = issue('server', { hosts: ['server.example'], issuer: after });
+    for (const trust of [[before.cert, after.cert], [after.cert, before.cert]]) expect(run({ client: { trust }, server: { identity } }).opened('server')).toBe(true);
+    expect(run({ client: { trust: [before.cert] }, server: { identity } }).ended('client')).toBe('here: certificate: issuer expired');
   });
   it('is refused for another purpose', () => {
     expect(run({ client: { purpose: '1.3.6.1.5.5.7.3.35' } }).ended('client')).toBe('here: certificate: for another purpose');

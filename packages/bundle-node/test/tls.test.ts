@@ -92,6 +92,23 @@ it('does not take messages that come before TLS', () => {
   expect(net.host('raw', 'app').state.closed).toBe('finished');
 });
 
+it('ends a session that does not become ready, however often a byte comes', () => {
+  const node = bundleNode({ node: 20, tls: station });
+  // A TLS record of 16,000 bytes that never gets complete.
+  const slow: App = {
+    open: (h, c) => { h.write(c, encodeTcpcl({ kind: 'contact', canTls: true })); h.after(5000, 'byte', c); h.after(1000, 'head', c); },
+    timer: (h, name, c) => { h.write(c as number, name === 'head' ? Uint8Array.of(22, 3, 1, 62, 128) : Uint8Array.of(1)); if (name === 'byte') h.after(5000, 'byte', c); },
+    close: (h) => { h.state.closedMs = h.nowMs - START; },
+  };
+  const net = new GroundNetwork({
+    sites: [{ id: 'lab', router: '192.0.2.1' }], links: [],
+    machines: [{ id: 'node', site: 'lab', ip: '192.0.2.10', apps: { app: node } }, { id: 'raw', site: 'lab', ip: '192.0.2.20', apps: { app: slow } }],
+  }, { startMs: START });
+  net.host('raw', 'app').connect('node', 4556);
+  net.advanceTo(START + 600_000);
+  expect(net.host('raw', 'app').state.closedMs).toBeLessThan(61_000);
+});
+
 const tshark = process.env.TSHARK;
 it.skipIf(!tshark)('tshark reads the bundles with the key log, and not without it', () => {
   const c = secure({ ops, station }), folder = mkdtempSync(join(tmpdir(), 'bundle-tls-'));
