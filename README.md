@@ -35,6 +35,8 @@ npm start       # ground server on port 8787, without a web page
 
 The flight simulator that connects to it is in the `klsat` repository. Set `KLSAT_DEV_TOKEN=dev` before `npm start` to accept a fixed pairing token while developing. The server listens on every network interface for the `/flight` link. All other routes answer this computer only.
 
+Set `KLSAT_NETWORK=1` to send commands through a simulated ground network: signed bundles over TCPCL with TLS to the station, then LTP to the uplink. Instructor commands, the schedule upload and the contact handshake do not use it: a schedule sent right after a command can arrive first, and a RELEASE waits until the commands before it are up. A command is lost when the craft connected again while it was on its way. `/api/network/capture?pos=CYBER` gives the traffic as a PCAPNG file for Wireshark; add `&keys=1` for a file that can be decrypted, or `&site=control` or `&site=station` for one site. The bundle logs are in `bundles.jsonl` in the session folder. After a restart the network starts empty: a command that was still on its way is lost and shows no answer.
+
 ## Import rules
 
 `npm run check:imports` enforces these:

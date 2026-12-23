@@ -16,7 +16,10 @@
     "fixtures": "tsx scripts/make-fixtures.ts"
   },
   "dependencies": {
+    "@klgs/bundle-node": "*",
     "@klgs/equipment": "*",
+    "@klgs/ground-network": "*",
+    "@klgs/ground-tls": "*",
     "@klgs/mission": "*",
     "@klgs/mission-klsat": "*",
     "@klgs/passes": "*",
