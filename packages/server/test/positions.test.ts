@@ -151,6 +151,7 @@ describe('Ground: positions on the server', () => {
     expect(g.handleMessage('operator', { type: 'command', name: 'PING' }, 'WALL')).toMatch(/read-only/);
     expect(g.handleMessage('operator', { type: 'command', name: 'SET_GPS', gpsReceiver: true, gpsReal: false }, 'FLIGHT')).toBe('instructor only');
     expect(view().commandAudit.slice(0, 3).map((a) => [a.name, a.position, a.outcome])).toEqual([['instructor command', 'FLIGHT', 'refused'], ['PING', 'WALL', 'refused'], ['PING', 'COMMS', 'refused']]);
+    expect(g.handleMessage('operator', { type: 'contact_hold', action: 'arm', durationS: 40, target: 'sim' }, 'FLIGHT')).toBeNull(); // manages the radio contact, no command
     expect(view().sys.events.map((e) => e.text)).toContain('Command hold placed by CYBER: odd carrier');
     expect(g.handleMessage('operator', { type: 'command_hold', action: 'lift' }, 'CYBER')).toBeNull();
     expect(view().commandHold).toBeNull();
