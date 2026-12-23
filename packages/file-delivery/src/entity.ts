@@ -45,6 +45,12 @@ export class Entity {
   sender(id: TransactionId): Sender | undefined { return this.senders.get(transactionKey(id)); }
   receiver(id: TransactionId): Receiver | undefined { return this.receivers.get(transactionKey(id)); }
 
+  /** Forgets that a transaction is over, for a peer that uses its number again. */
+  forget(id: TransactionId): void {
+    this.ended.delete(`r${transactionKey(id)}`);
+    this.ended.delete(`s${transactionKey(id)}`);
+  }
+
   /** Starts a transaction from this entity. */
   send(request: Omit<SendRequest, 'sourceId' | 'settings'> & { settings?: Partial<Settings> }, nowMs: number): Sender {
     if (this.open >= this.options.maxTransactions) fail('limit', 'too many open transactions');

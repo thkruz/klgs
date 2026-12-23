@@ -45,10 +45,10 @@ export class ImageCache {
   }
 
   /** Store a verified image (caller has checked length and CRC-32). */
-  put(imageId: number, data: Uint8Array, crc: number, capturedUtcMs: number | null, nowMs: number) {
+  put(imageId: number, data: Uint8Array, crc: number, capturedUtcMs: number | null, nowMs: number, missionMs?: number) {
     writeFileSync(join(this.dir, fileName(imageId, crc)), data);
     this.idx.images = this.idx.images.filter((i) => !(i.imageId === imageId && i.crc32 === crc));
-    const capturedMissionMs = this.idx.list.find((l) => l.imageId === imageId && l.crc32 === crc && l.capturedUtcMs === capturedUtcMs)?.capturedMissionMs;
+    const capturedMissionMs = missionMs ?? this.idx.list.find((l) => l.imageId === imageId && l.crc32 === crc && l.capturedUtcMs === capturedUtcMs)?.capturedMissionMs;
     this.idx.images.push({ imageId, length: data.length, crc32: crc, capturedUtcMs, ...(capturedMissionMs === undefined ? {} : { capturedMissionMs }), retrievedAtMs: nowMs });
     this.save();
   }

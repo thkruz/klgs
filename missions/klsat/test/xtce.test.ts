@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import dictionary from '../protocol/dictionary.json';
-import { decode, encode, fromHex, toHex, OPCODE_NAMES } from '../src/codec';
+import { decode, encode, encodeFilePdu, fromHex, toHex, OPCODE_NAMES } from '../src/codec';
 import type { Command, Packet } from '../src/codec';
 import { apidName, expandLayout, itemValues, TM_APIDS } from '../src/layout';
 import { klsatXtce } from '../src/xtce';
@@ -25,6 +25,13 @@ const num = (v: unknown) => (typeof v === 'boolean' ? Number(v) : v);
 describe('XTCE file', () => {
   it('is the one the dictionary gives (npm run xtce writes it)', () => {
     expect(committed.replace(/\r\n/g, '\n') === klsatXtce()).toBe(true);
+  });
+
+  it('decodes a file packet and the GET_IMAGE answer that names its transaction', () => {
+    const read = (bytes: Uint8Array) => new Map(xtce.decode(bytes).values.map((v) => [v.name, v.value]));
+    expect(read(encodeFilePdu(fromHex('2408abcd'), 7, 0)).get('FILE_PDU')).toBe('2408abcd');
+    const answer = read(encode({ kind: 'verification', seq: 1, utcMs: 1000, playback: false, commandId: 9, stage: 2, reason: 0, payload: { type: 'getImageFile', imageId: 3, transaction: 70000 } } as Packet));
+    expect([answer.get('VER_getImageFile_imageId'), answer.get('VER_getImageFile_transaction')]).toEqual([3, 70000]);
   });
 
   it('decodes every telemetry fixture by the containers alone, to the values of the codec', () => {
@@ -137,7 +144,9 @@ describe('XTCE file', () => {
       for (const entry of child(container, 'EntryList')!.kids) {
         if (entry.tag !== 'ParameterRefEntry') continue;
         const parameter = xtce.parameters.get(entry.attrs.parameterRef)!;
-        const item = items.get(child(parameter, 'AliasSet')!.kids[0].attrs.alias)!;
+        const alias = child(parameter, 'AliasSet');
+        if (!alias) continue; // the GET_IMAGE answer by file has no dictionary item
+        const item = items.get(alias.kids[0].attrs.alias)!;
         const type = xtce.types.get(parameter.attrs.parameterTypeRef)!;
         expect(unitOf(type), item.id).toBe(item.unit);
         if (item.enum) expect(labelsOf(type), item.id).toEqual(enums[item.enum]);

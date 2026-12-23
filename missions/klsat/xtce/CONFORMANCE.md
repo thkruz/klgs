@@ -28,6 +28,7 @@ get `SpaceSystem.xsd` from the address in the book and run `xmllint --noout --sc
 
 | In the dictionary or the protocol | In the XTCE file |
 |---|---|
+| APID 13, file packets | One binary parameter: the CFDP PDU is not taken apart |
 | APID 12, link security | Left out: the dictionary gives it no field layout |
 | A float NaN means "no sample" | Read as a plain IEEE 754 value |
 | A limit does not apply to a stale or unavailable channel | The alarm ranges have no such context |

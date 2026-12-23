@@ -81,6 +81,7 @@ function payloadText(p: VerificationPayload): string | null {
   switch (p.type) {
     case 'capture': return `image ${p.imageId}`;
     case 'getImage': return `image ${p.imageId}, ${p.chunkCount} chunks`;
+    case 'getImageFile': return `image ${p.imageId}, file transfer ${p.transaction}`;
     case 'list': return p.images.length ? p.images.map((e) => `#${e.imageId} (${e.length} B, CRC-32 ${e.crc32.toString(16).padStart(8, '0')}, captured ${new Date(e.capturedUtcMs).toISOString().slice(11, 19)}Z)`).join('; ') : 'no images';
     default: return null;
   }
