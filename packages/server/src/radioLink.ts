@@ -94,7 +94,7 @@ export class RadioLink {
       ...tuned, predict: (utcMs) => orbit.look(utcMs),
       target: {
         direction: { azDeg: g.azDeg, elDeg: g.elDeg }, rangeKm: g.rangeKm, dopplerFactor: g.dopplerFactor, isTransmitting: craft.transmitting,
-        downlink: { ...downlink, eirpDbm: wattsToDbw(downlink.powerW) + 30 + craftGainDb },
+        downlink: { ...downlink, bitRateBps: craft.downlinkBitRateBps ?? downlink.bitRateBps, eirpDbm: wattsToDbw(downlink.powerW) + 30 + craftGainDb },
       },
     });
     const isHeard = station.uplink !== null && Math.abs(station.uplink.frequencyHz - uplink.frequencyHz) <= UPLINK_ACQUIRE_HZ;
@@ -151,7 +151,8 @@ export class RadioLink {
     const { dish, downlink, hasSignal } = now.station;
     if (!hasSignal || !downlink) return { ...base, ...none, state: 'none', dish };
     const { carrierDbm, ebN0Db, marginDb } = downlink;
-    return { ...base, state: marginDb >= 0 ? 'locked' : 'weak', dish, carrierDbm, ebN0Db, marginDb, dopplerHz: now.link.dopplerHz };
+    // The receiver finds the rate from the signal, so without a signal the usual rate stands.
+    return { ...base, bitRateBps: now.craft.downlinkBitRateBps ?? base.bitRateBps, state: marginDb >= 0 ? 'locked' : 'weak', dish, carrierDbm, ebN0Db, marginDb, dopplerHz: now.link.dopplerHz };
   }
 
   /** What really happens, for the instructor. */

@@ -10,7 +10,7 @@ export type ConsolePosition = PositionId | 'WALL';
 /** The team a position belongs to. */
 export type TeamId = 'MISSION_CONTROL' | 'GROUND_LINK' | 'PAYLOAD' | 'CYBERSECURITY' | 'ANALYSIS';
 export type GoStatus = 'GO' | 'NO-GO' | 'none';
-/** One row of the authority table (positions.ts); allow lists command keys (PING, CAPTURE, LIST_IMAGES, GET_IMAGE, SET_GPS, SET_POINTING, NOMINAL, SAFE, POWER_SAVE). */
+/** One row of the authority table (positions.ts); allow lists command keys (PING, CAPTURE, LIST_IMAGES, GET_IMAGE, SET_GPS, SET_POINTING, NOMINAL, SAFE, POWER_SAVE, and for SET_EQUIPMENT the item: HEATER, GYRO, DOWNLINK_RATE, CAMERA_COVER). */
 export interface PositionInfo { id: ConsolePosition; label: string; /** Null for the wall display. */ team: TeamId | null; home: string; allow: 'all' | string[]; reports: boolean }
 export interface BoardEntry { position: PositionId; status: GoStatus; atMs: number | null; connected: boolean }
 export type Band = 'green' | 'yellow' | 'red' | 'none';
@@ -329,6 +329,14 @@ export interface CraftThermal {
   faces: (number | null)[]; inside: number | null; heaterOn: boolean;
 }
 
+/** What the crew switched on the craft, from the newest live Craft status packet. Null for an item this craft does not have. */
+export interface CraftEquipment {
+  heater: 'AUTO' | 'ON' | 'OFF' | 'UNKNOWN' | null;
+  gyro: 'MAIN' | 'SPARE' | 'UNKNOWN' | null;
+  downlinkRate: 'HIGH' | 'LOW' | 'UNKNOWN' | null;
+  cameraCover: 'OPEN' | 'CLOSED' | 'UNKNOWN' | null;
+}
+
 /** The receiver of the modeled radio link as the station reads it. Signal values are null while there is no signal. */
 export interface RadioView {
   /** cable: nothing is modeled, every frame arrives. none: no signal. weak: a signal, but under what the decoder needs. */
@@ -369,6 +377,8 @@ export interface View {
   thermal: CraftThermal | null;
   /** Null while the craft sends no control block (KLSAT-1 never does). */
   autonomy: Autonomy | null;
+  /** Null for a craft without the equipment command. Its age is that of `autonomy`. */
+  equipment: CraftEquipment | null;
   /** Per-sensor sources from the newest live Sensors packet; null while the craft sends none (KLSAT-1 never does). */
   sensorSources: SensorSources | null;
   /** The ages of the three readings above; null for a reading that is null. */
@@ -500,7 +510,7 @@ export interface Snapshot {
   interfaces: import('./interfaces').InterfacesView;
 }
 
-export type CommandMessage = { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean; /** Send it through a command hold, for this reason (FLIGHT or the instructor). */ holdOverride?: string };
+export type CommandMessage = { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING' | 'SET_EQUIPMENT'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; /** SET_EQUIPMENT: item and setting numbers of equipment.ts. */ item?: number; setting?: number; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean; /** Send it through a command hold, for this reason (FLIGHT or the instructor). */ holdOverride?: string };
 
 /** Messages from the console to the server. */
 export type ClientMessage =

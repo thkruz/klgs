@@ -242,6 +242,7 @@ export class ProcedureRunner {
       }
       case 'SET_GPS': return { type: 'command', name: 'SET_GPS', gpsReceiver: c.gpsReceiver, gpsReal: c.gpsReal };
       case 'SET_POINTING': return { type: 'command', name: 'SET_POINTING', pointing: c.pointing };
+      case 'SET_EQUIPMENT': return { type: 'command', name: 'SET_EQUIPMENT', item: c.item, setting: c.setting };
       default: return { type: 'command', name: c.name };
     }
   }

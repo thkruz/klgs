@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KLSAT_TELEMETRY, enumName, thermalOf } from '../src/telemetry';
+import { KLSAT_TELEMETRY, enumName, equipmentOf, thermalOf } from '../src/telemetry';
 import type { CraftStatus, Housekeeping } from '../src/codec';
 
 const soc = { physical: 1, simulated: 2, effective: 3, source: 2, policy: 1, quality: 0, sampleAgeMs: 0 };
@@ -31,6 +31,11 @@ describe('KLSAT telemetry', () => {
   });
   it('counts lost packets in a 14-bit count, and none when the count went back', () => {
     expect([[5, 6], [16383, 0], [5, 5], [5, 7], [16383, 1], [9000, 0], [100, 0], [0, 7999], [0, 8000]].map(([a, b]) => lostBetween(a, b))).toEqual([0, 0, 0, 1, 1, 7383, 0, 7998, 0]);
+  });
+  it('says how the equipment is set, and what is not fitted', () => {
+    expect(equipmentOf([1, 1, 1, 1])).toEqual({ heater: 'ON', gyro: 'SPARE', downlinkRate: 'LOW', cameraCover: 'CLOSED' });
+    expect(equipmentOf([0, 255, 9, 255])).toEqual({ heater: 'AUTO', gyro: null, downlinkRate: 'UNKNOWN', cameraCover: null });
+    expect(equipmentOf(undefined)).toBeNull();
   });
   it('splits the temperatures into faces and inside, and names unknown codes', () => {
     expect(thermalOf({ tempC: [1, 2, 3, 4, 5, 6, 7], heaterOn: true })).toEqual({ faces: [1, 2, 3, 4, 5, 6], inside: 7, heaterOn: true }); expect(thermalOf(undefined)).toBeNull();

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ClientMessage, CommandRecord } from '@klgs/mission/api';
+import { EQUIPMENT } from '@klgs/mission/equipment';
+import dictionary from '../protocol/dictionary.json';
 import { KLSAT_COMMANDS, verificationReport } from '../src/commands';
 import { OPCODE, decode } from '../src/codec';
 import type { Verification, VerificationPayload } from '../src/codec';
@@ -16,6 +18,7 @@ describe('reading a console message', () => {
       [cmd('GET_IMAGE', { imageId: 9 }), { imageId: 9 }, { opcode: OPCODE.GET_IMAGE, imageId: 9 }],
       [cmd('SET_GPS', { gpsReceiver: true, gpsReal: false }), { gpsReceiver: 1, gpsReal: 0 }, { opcode: OPCODE.SET_GPS, gpsReceiver: true, gpsReal: false }],
       [cmd('SET_POINTING', { pointing: 1 }), { pointing: 1 }, { opcode: OPCODE.SET_POINTING, pointing: 1 }],
+      [cmd('SET_EQUIPMENT', { item: 1, setting: 2 }), { item: 1, setting: 2 }, { opcode: OPCODE.SET_EQUIPMENT, item: 1, setting: 2 }],
       [read({ type: 'override', channel: 0, value: 12, durationS: 30 }), { channel: 0, value: 12, durationS: 30 }, { opcode: OPCODE.SET_OVERRIDE, channel: 0, value: 12, durationS: 30 }],
       [read({ type: 'clear_override', channel: 0 }), { channel: 0 }, { opcode: OPCODE.CLEAR_OVERRIDE, channel: 0 }],
       [read({ type: 'fault', fault: 5, active: true }), { fault: 5, active: 1 }, { opcode: OPCODE.SET_FAULT, fault: 5, active: true }],
@@ -27,6 +30,7 @@ describe('reading a console message', () => {
   });
   it('finds arguments that are missing or out of range', () => {
     const bad = [cmd('SET_MODE'), cmd('SET_MODE', { mode: 3 }), cmd('SET_MODE', { mode: 1, engineeringIntervalS: 10 }), cmd('SET_MODE', { mode: 2, engineeringIntervalS: 65536 }), cmd('GET_IMAGE'), cmd('GET_IMAGE', { imageId: 0 }), cmd('SET_GPS', { gpsReceiver: true }),
+      cmd('SET_EQUIPMENT'), cmd('SET_EQUIPMENT', { item: 1 }), cmd('SET_EQUIPMENT', { item: 5, setting: 0 }), cmd('SET_EQUIPMENT', { item: 2, setting: 2 }), cmd('SET_EQUIPMENT', { item: 3, setting: 0.5 }),
       cmd('SET_POINTING', { pointing: 3 }), read({ type: 'override', channel: 7, value: 1, durationS: 1 }), read({ type: 'override', channel: 0, value: NaN, durationS: 1 }), read({ type: 'override', channel: 0, value: 1, durationS: 601 }),
       read({ type: 'clear_override', channel: -1 }), read({ type: 'fault', fault: 99, active: true }), read({ type: 'fault', fault: 1 })];
     expect(bad.map((r) => r.badArguments)).toEqual(bad.map(() => true));
@@ -34,6 +38,12 @@ describe('reading a console message', () => {
   it('SAFE, POWER_SAVE and GPS receiver off need the confirmation', () => {
     const off = { gpsReceiver: false, gpsReal: false };
     expect([cmd('SET_MODE', { mode: 0 }), cmd('SET_MODE', { mode: 2 }), cmd('SET_GPS', off), cmd('SET_MODE', { mode: 1 }), cmd('SET_GPS', { ...off, confirmed: true })].map((r) => r.unconfirmed)).toEqual([true, true, true, false, false]);
+  });
+  it('the equipment list says the same as the protocol dictionary', () => {
+    const e = dictionary.enums as unknown as Record<string, Record<string, string>>; const groups = ['heaterSetting', 'gyroSetting', 'downlinkRateSetting', 'cameraCoverSetting'];
+    expect(Object.fromEntries(EQUIPMENT.map((x) => [x.item, x.key]))).toEqual(e.equipment);
+    // 255 is a reading (not fitted), not a setting to send
+    EQUIPMENT.forEach((x, i) => expect(Object.fromEntries(x.settings.map((s, n) => [n, s]))).toEqual(Object.fromEntries(Object.entries(e[groups[i]]).filter(([n]) => n !== '255'))));
   });
   it('is null for anything else', () => { expect(cmd('BOGUS')).toBeNull(); expect(read({ type: 'poll' })).toBeNull(); });
   it('a command hold never stops SAFE, and nothing else is exempt', () => {

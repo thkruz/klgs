@@ -7,7 +7,7 @@ import { GoBoard, POSITIONS, POSITION_IDS, authKey, authKeyOfRecord, authorityRe
 import type { AuthKey } from '../src/positions';
 import type { ClientMessage, ConsolePosition } from '@klgs/mission/api';
 
-const ALL: AuthKey[] = ['PING', 'CAPTURE', 'LIST_IMAGES', 'GET_IMAGE', 'SET_GPS', 'SET_POINTING', 'NOMINAL', 'SAFE', 'POWER_SAVE'];
+const ALL: AuthKey[] = ['PING', 'CAPTURE', 'LIST_IMAGES', 'GET_IMAGE', 'SET_GPS', 'SET_POINTING', 'NOMINAL', 'SAFE', 'POWER_SAVE', 'HEATER', 'GYRO', 'DOWNLINK_RATE', 'CAMERA_COVER'];
 const allowed = (role: 'operator' | 'instructor', pos: ConsolePosition) => ALL.filter((k) => authorityRefusal(role, pos, k) === null);
 
 describe('position authority table', () => {
@@ -17,9 +17,9 @@ describe('position authority table', () => {
     expect(authorityRefusal('operator', 'PAYLOAD', 'SET_GPS')).toMatch(/instructor/);
     for (const p of ['FLIGHT', 'EPS', 'COMMS', 'PAYLOAD'] as const) expect(authorityRefusal('instructor', p, 'SET_GPS')).toBeNull();
   });
-  it('EPS: SET_MODE NOMINAL and POWER_SAVE only', () => { expect(allowed('operator', 'EPS')).toEqual(['NOMINAL', 'POWER_SAVE']); });
-  it('COMMS: PING only (link and schedule commands are instructor functions)', () => { expect(allowed('operator', 'COMMS')).toEqual(['PING']); });
-  it('PAYLOAD: CAPTURE, LIST_IMAGES, GET_IMAGE (SET_GPS is instructor only)', () => { expect(allowed('operator', 'PAYLOAD')).toEqual(['CAPTURE', 'LIST_IMAGES', 'GET_IMAGE']); });
+  it('EPS: SET_MODE NOMINAL and POWER_SAVE, and the battery heater', () => { expect(allowed('operator', 'EPS')).toEqual(['NOMINAL', 'POWER_SAVE', 'HEATER']); });
+  it('COMMS: PING and the downlink rate (link and schedule commands are instructor functions)', () => { expect(allowed('operator', 'COMMS')).toEqual(['PING', 'DOWNLINK_RATE']); });
+  it('PAYLOAD: CAPTURE, LIST_IMAGES, GET_IMAGE and the camera cover (SET_GPS is instructor only)', () => { expect(allowed('operator', 'PAYLOAD')).toEqual(['CAPTURE', 'LIST_IMAGES', 'GET_IMAGE', 'CAMERA_COVER']); });
   it('CYBER and ANALYSIS: no command at all', () => { expect(allowed('operator', 'CYBER')).toEqual([]); expect(allowed('operator', 'ANALYSIS')).toEqual([]); });
   it('only FLIGHT may command SAFE', () => {
     for (const p of ['EPS', 'COMMS', 'PAYLOAD', 'CYBER', 'ANALYSIS'] as const) expect(authorityRefusal('operator', p, 'SAFE')).toMatch(/only the FLIGHT position/);
@@ -42,6 +42,11 @@ describe('position authority table', () => {
     expect(authKey(m({ type: 'command', name: 'SET_MODE', mode: 1 }))).toBe('NOMINAL');
     expect(authKey(m({ type: 'command', name: 'SET_MODE', mode: 2 }))).toBe('POWER_SAVE');
     expect(authKey(m({ type: 'command', name: 'CAPTURE' }))).toBe('CAPTURE');
+    const items = [1, 2, 3, 4]; const keys = ['HEATER', 'GYRO', 'DOWNLINK_RATE', 'CAMERA_COVER'];
+    expect(items.map((item) => authKey(m({ type: 'command', name: 'SET_EQUIPMENT', item, setting: 0 })))).toEqual(keys);
+    expect(items.map((item) => authKeyOfRecord('SET_EQUIPMENT', { item, setting: 0 }))).toEqual(keys);
+    expect(authorityRefusal('operator', 'EPS', authKey(m({ type: 'command', name: 'SET_EQUIPMENT', item: 9, setting: 0 }))!)).toMatch(/outside the EPS/);
+    expect(authorityRefusal('operator', 'COMMS', 'HEATER')).toBe("SET_EQUIPMENT HEATER is outside the COMMS position's authority");
     expect(authKey({ type: 'poll' })).toBeNull();
     expect(authKeyOfRecord('SET_MODE', { mode: 0 })).toBe('SAFE');
     expect(authKeyOfRecord('GET_IMAGE', { imageId: 3 })).toBe('GET_IMAGE');

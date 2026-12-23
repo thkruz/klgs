@@ -1,9 +1,11 @@
 import type { CommandRecord, TimelineRow } from '../api';
+import { equipmentKey, equipmentSettings } from '../equipment';
 
 export const NO_RESPONSE_MS = 20000;
 
 export function commandText(r: Pick<CommandRecord, 'name' | 'args'>): string {
   if (r.name === 'SET_POINTING') return `${r.name} ${['OFF', 'SUN', 'NADIR'][r.args.pointing] ?? r.args.pointing}`;
+  if (r.name === 'SET_EQUIPMENT') return `${r.name} ${equipmentKey(r.args.item) ?? r.args.item} ${equipmentSettings(r.args.item)?.[r.args.setting] ?? r.args.setting}`;
   const a = Object.entries(r.args).map(([k, v]) => `${k}=${v}`).join(' ');
   return a ? `${r.name} ${a}` : r.name;
 }

@@ -2,10 +2,10 @@
 import type { Role, ConsolePosition } from '../api';
 
 /** Command of a step, same shape as a console command message without its type and confirmation. */
-export type StepCommandName = 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING';
+export type StepCommandName = 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING' | 'SET_EQUIPMENT';
 /** An argument is a number or boolean, or a telemetry field read when the step runs (for example the newest image id). */
 export type ArgValue = number | boolean | { fromTelemetry: string };
-export interface StepCommand { name: StepCommandName; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: ArgValue; gpsReceiver?: boolean; gpsReal?: boolean; pointing?: 0 | 1 | 2 }
+export interface StepCommand { name: StepCommandName; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: ArgValue; gpsReceiver?: boolean; gpsReal?: boolean; pointing?: 0 | 1 | 2; item?: number; setting?: number }
 
 export type CompareOp = '==' | '!=' | '<' | '>' | '<=' | '>=' | 'between';
 /** A telemetry condition: ref is a field name (mode, contact, captureState, ...) or a Systems mnemonic (BATT_SOC, ...). */

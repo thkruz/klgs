@@ -24,7 +24,7 @@ import type { QueueSnapshot } from '@klgs/mission/commandQueue';
 import type { CommandingSnapshot, CommandLink, CommandOptions, LinkMode, Resend } from '@klgs/mission/commanding';
 import { INSTRUCTOR_OPS, KLSAT_COMMANDS, verificationReport } from '@klgs/mission-klsat/commands';
 import { TargetTelemetry } from '@klgs/mission/telemetry';
-import { KLSAT_TELEMETRY, autonomyOf, enumName as name, sensorSources, thermalOf } from '@klgs/mission-klsat/telemetry';
+import { KLSAT_TELEMETRY, autonomyOf, equipmentOf, enumName as name, sensorSources, thermalOf } from '@klgs/mission-klsat/telemetry';
 import type { TelemetryKind } from '@klgs/mission-klsat/telemetry';
 import { TokenStore } from './pairing';
 import { ImageCache } from '@klgs/payload/imageCache';
@@ -1357,7 +1357,7 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
-      sensorSources: sources, autonomy, thermal,
+      sensorSources: sources, autonomy, equipment: equipmentOf(craftStatus?.equipment), thermal,
       readingAges: { sensorSources: sources && s.tm.age('sensors', now), autonomy: autonomy && statusAge, thermal: thermal && statusAge },
       radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio ? { stationEquipment: s.radio.equipment() } : {}), ...(s.radio || s.radioSaved ? { contacts: s.contacts.records(CONTACTS_SHOWN) } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
