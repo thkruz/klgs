@@ -36,6 +36,9 @@ describe('servo', () => {
     expect(shortestPathAzimuth(350, 10)).toBe(370);
     expect(shortestPathAzimuth(10, 350)).toBe(-10);
     expect(shortestPathAzimuth(0, 180)).toBe(180);
+    expect(shortestPathAzimuth(730, 10)).toBe(730);
+    expect(shortestPathAzimuth(715, 10)).toBe(730);
+    expect(shortestPathAzimuth(-700, 350)).toBe(-730);
     expect(normalizeAzimuth(-10)).toBe(350);
     const r = rig({ azContinuous: true }, { state: { azimuthDeg: 350 } });
     r.pedestal.setTrackingMode('program-track');

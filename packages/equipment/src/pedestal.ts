@@ -909,9 +909,12 @@ export function normalizeAzimuth(azimuthDeg: number): number {
   return ((azimuthDeg % 360) + 360) % 360;
 }
 
-/** The azimuth, possibly outside 0 to 360, that reaches `azimuthDeg` from `currentDeg` by the shorter way. */
+/**
+ * The azimuth, possibly outside 0 to 360, that reaches `azimuthDeg` from `currentDeg` by the shorter way, whatever
+ * number of turns `currentDeg` has made.
+ */
 export function shortestPathAzimuth(currentDeg: number, azimuthDeg: number): number {
-  const diff = azimuthDeg - currentDeg;
+  const diff = (azimuthDeg - currentDeg) % 360;
   return currentDeg + (diff > 180 ? diff - 360 : diff < -180 ? diff + 360 : diff);
 }
 
