@@ -141,6 +141,20 @@ describe('the modeled radio link in a ground session', () => {
     expect(r.snap().view!.receiveChain).toMatchObject({ lnb: { powered: false }, lnaInputDbm: null, outputDbm: null, systemTemperatureK: null });
   });
 
+  it('sends no operator command while the amplifier is off, and sends again when it is on', () => {
+    const r = make(); r.state(r.pass().mid); r.hk(); const { hpa } = (r.g as any).t.sim.radio.station.frontEnd;
+    const ping = () => { r.step(1000); r.snap(); r.step(1000); r.hk(); const n = r.commands().length; r.g.command('operator', { type: 'command', name: 'PING' } as never); return r.commands().length - n; };
+    expect(ping()).toBe(1);
+    hpa.toggleOutput(); expect(ping()).toBe(0); expect(r.snap().instructor!.link!.now!.upMarginDb).toBeNull(); expect(r.snap().view!.radio!.state).toBe('locked');
+    hpa.toggleOutput(); expect(ping()).toBe(1);
+  });
+
+  it('is not heard by a craft that listens far from the frequency sent', () => {
+    const r = make(); r.state(r.pass().mid); r.att(); const { buc } = (r.g as any).t.sim.radio.station.frontEnd;
+    buc.state.loFrequency = 1001; r.step(1000); r.snap(); r.step(1000);
+    expect(r.snap().instructor!.link!.now!.upMarginDb).toBeNull();
+  });
+
   it('changes nothing for a craft without a radio', () => {
     const r = make(false); r.state(r.pass().aos - 600_000); r.att(); expect(r.received()).toBe(1); expect(r.snap().view!.radio).toBeNull(); expect(r.snap().view!.receiveChain).toBeNull(); expect(r.snap().instructor!.link).toBeNull();
   });

@@ -20,7 +20,12 @@ export const S_BAND_LEO_STATION: Readonly<GroundStationConfig> = Object.freeze({
   pedestal: { polType: 'circular' },
   // 4000 - 2245 = 1755 MHz, inside the LNB's IF passband.
   receive: { loMHz: 4000, lnbGainDb: 55, polarization: 'RHCP' },
-  transmit: { powerAtFeedW: 10 },
+  // 1025 to 1110 MHz from the modem. The amplifier gives 40.5 dBm; behind the 0.5 dB of the dish's feed that is 10 W.
+  transmit: {
+    polarization: 'RHCP', modemDbm: -20,
+    buc: { loMHz: 1000, filterHz: [2025e6, 2110e6], gainDb: 25, saturationDbm: 15 },
+    hpa: { type: 'sspa', p1dbDbm: 45.5, smallSignalGainDb: 50, backOffDb: 5 },
+  },
   // The rain height is a typical value for middle latitudes in summer.
   path: { gasLossDb, rainPathFactor: authoredRainCellFactor, rainHeightKm: 4, minElevationDeg: 1 },
 } satisfies GroundStationConfig);

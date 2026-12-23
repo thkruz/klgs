@@ -8,10 +8,10 @@ const ANTENNA_K = 42;
 
 function rig(seed = 'test') {
   let t = 0; const T0 = Date.UTC(2026, 11, 19, 6);
-  const chain = new StationFrontEnd({ clock: { runMs: () => t, nowMs: () => T0 + t }, random: randomStreams(fnv1a(seed)) }, S_BAND_LEO_STATION.receive);
+  const chain = new StationFrontEnd({ clock: { runMs: () => t, nowMs: () => T0 + t }, random: randomStreams(fnv1a(seed)) }, S_BAND_LEO_STATION.receive, S_BAND_LEO_STATION.transmit);
   const run = (ms: number, carrierDbm: number | null = -90) => {
     t += ms;
-    chain.update({ carrier: carrierDbm === null ? null : linkCarrier('downlink', 2245e6, carrierDbm, SignalOrigin.SATELLITE_RX, 'RHCP'), antennaNoiseK: ANTENNA_K });
+    chain.update({ carrier: carrierDbm === null ? null : linkCarrier('downlink', 2245e6, carrierDbm, SignalOrigin.SATELLITE_RX, 'RHCP'), antennaNoiseK: ANTENNA_K, uplinkHz: 2067e6, isPlantPowered: true });
   };
   return { chain, run };
 }

@@ -11,6 +11,8 @@ import { wattsToDbw } from 'rftk';
 
 /** The link changes slowly, so one budget serves a burst of frames. */
 const REUSE_MS = 100;
+/** The craft's receiver finds an uplink this far off its frequency. Assumed: no craft declares it. It follows Doppler itself. */
+const UPLINK_ACQUIRE_HZ = 100e3;
 
 interface Now { craft: CraftState; geometry: LinkGeometry; link: LinkState; station: GroundStationOutput; up: Direction | null }
 
@@ -77,7 +79,8 @@ export class RadioLink {
         downlink: { ...downlink, eirpDbm: wattsToDbw(downlink.powerW) + 30 + craftGainDb },
       },
     });
-    const up = station.uplink && directionBudget(station.uplink.isotropicPowerDbm - 30 + craftGainDb, uplink.systemTemperatureK, uplink);
+    const isHeard = station.uplink !== null && Math.abs(station.uplink.frequencyHz - uplink.frequencyHz) <= UPLINK_ACQUIRE_HZ;
+    const up = isHeard ? directionBudget(station.uplink!.isotropicPowerDbm - 30 + craftGainDb, uplink.systemTemperatureK, uplink) : null;
     return { craft, geometry: g, link, station, up };
   }
 

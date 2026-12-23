@@ -35,7 +35,7 @@ export class DishMount {
   }
 
   /** Follows the prediction up to now. */
-  update(predict: (utcMs: number) => Direction, servo: Pick<PedestalInput, 'beamwidthDeg' | 'patternLossDb'>): void {
+  update(predict: (utcMs: number) => Direction, servo: Pick<PedestalInput, 'hasSupply' | 'beamwidthDeg' | 'patternLossDb'>): void {
     const utcMs = this.ctx.clock.nowMs();
     const gapMs = this.atMs === null ? Infinity : utcMs - this.atMs;
     if (Math.abs(gapMs) > MAX_FOLLOW_MS) {

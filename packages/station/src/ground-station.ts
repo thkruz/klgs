@@ -1,23 +1,17 @@
-import { Antenna, SignalOrigin, beamwidthDeg, dishReferenceHz, feedLossDb } from '@klgs/equipment';
+import { Antenna, SignalOrigin, beamwidthDeg, dishReferenceHz } from '@klgs/equipment';
 import type { AntennaRfMemory, AntennaRfState, Direction, DishConfig, EquipmentContext, Pedestal, PedestalConfig, RfFrontEnd, SystemNoise } from '@klgs/equipment';
 import { PathEnvironment } from '@klgs/rf-environment';
 import type { PathEnvironmentConfig, PathEnvironmentSaved } from '@klgs/rf-environment';
-import { wattsToDbw } from 'rftk';
 import { DishMount } from './dish-mount';
 import type { DishMountSnapshot } from './dish-mount';
 import { StationFrontEnd } from './front-end';
-import type { FrontEndSnapshot, ReceiveSettings } from './front-end';
+import type { FrontEndSnapshot, ReceiveSettings, TransmitSettings } from './front-end';
 import { downlinkReading, linkCarrier } from './link';
 import type { Channel, DownlinkReading } from './link';
 import type { ReceiveChainView } from './types';
 
 /** Below this margin the receiver has no signal to report at all. */
 const DETECT_DB = -3;
-
-export interface TransmitSettings {
-  /** Power at the feed input. */
-  powerAtFeedW: number;
-}
 
 export interface GroundStationConfig {
   name: string;
@@ -51,10 +45,13 @@ export interface GroundStationInput {
   downlinkHz: number;
   /** Default 0. */
   rainRateMmH?: number;
+  /** The site's power supplies the equipment. Default true. */
+  isPlantPowered?: boolean;
 }
 
 /** The uplink as it arrives where the spacecraft is, before its antenna. */
 export interface UplinkArrival {
+  /** As the station sends it, without Doppler. */
   frequencyHz: number;
   /** Power an isotropic antenna there would receive. */
   isotropicPowerDbm: number;
@@ -96,7 +93,7 @@ export class GroundStation {
     this.antenna = new Antenna(ctx, config.dish);
     this.environment = new PathEnvironment(ctx, config.path);
     this.mount = new DishMount(ctx, config.pedestal);
-    this.front = new StationFrontEnd(ctx, config.receive);
+    this.front = new StationFrontEnd(ctx, config.receive, config.transmit);
     if (saved) this.restore(saved);
   }
 
@@ -115,9 +112,10 @@ export class GroundStation {
 
   update(input: GroundStationInput): GroundStationOutput {
     const { dish } = this.config;
-    const { target } = input;
+    const { target, isPlantPowered = true } = input;
+    this.front.start({ uplinkHz: input.uplinkHz, isPlantPowered });
     if (input.predict) {
-      this.mount.update(input.predict, { beamwidthDeg: beamwidthDeg(dish, dishReferenceHz(dish)), patternLossDb: (off) => this.antenna.pointingLossDb(off) });
+      this.mount.update(input.predict, { hasSupply: isPlantPowered, beamwidthDeg: beamwidthDeg(dish, dishReferenceHz(dish)), patternLossDb: (off) => this.antenna.pointingLossDb(off) });
     }
     const pointingErrorDeg = target && this.mount.pedestal.separationDeg(target.direction);
     this.propagate(input, pointingErrorDeg ?? 0);
@@ -127,7 +125,7 @@ export class GroundStation {
     // After the budget: the link uses the last completed step of the front end.
     this.front.update({
       carrier: hasSignal ? linkCarrier('downlink', target!.downlink.frequencyHz, downlink!.carrierDbm, SignalOrigin.SATELLITE_RX, this.config.receive.polarization) : null,
-      antennaNoiseK: this.systemNoise(input.downlinkHz, 0).antennaAtLnaK,
+      antennaNoiseK: this.systemNoise(input.downlinkHz, 0).antennaAtLnaK, uplinkHz: input.uplinkHz, isPlantPowered,
     });
     return { dish: this.mount.boresight, pointingErrorDeg, downlink, hasSignal, uplink };
   }
@@ -138,7 +136,7 @@ export class GroundStation {
   }
 
   /** Carries both directions through the path and the dish. */
-  private propagate({ target, uplinkHz, rainRateMmH = 0 }: GroundStationInput, offAxisDeg: number): void {
+  private propagate({ target, rainRateMmH = 0, isPlantPowered = true }: GroundStationInput, offAxisDeg: number): void {
     const { config } = this;
     this.environment.update({
       rainRateMmH,
@@ -147,12 +145,10 @@ export class GroundStation {
         carriers: [linkCarrier('downlink', target.downlink.frequencyHz, target.downlink.eirpDbm, SignalOrigin.SATELLITE_RX, config.receive.polarization)],
       }] : [],
     });
-    // The antenna charges the feed loss itself, so it gets the power ahead of that loss.
-    const txDbm = wattsToDbw(config.transmit.powerAtFeedW) + 30 + feedLossDb(config.dish, uplinkHz);
     this.antenna.update({
       isLive: true, isLoopback: false, polarizationDeg: 0, windDePointingDeg: this.mount.pedestal.windDePointingDeg,
       rxArrivals: this.environment.arrivals.map((a) => ({ carrier: a.carrier, offAxisDeg })),
-      txCarriers: [linkCarrier('uplink', uplinkHz, txDbm, SignalOrigin.ANTENNA_TX, config.receive.polarization)],
+      txCarriers: isPlantPowered ? this.front.transmitted : [],
     });
   }
 
@@ -172,7 +168,7 @@ export class GroundStation {
     const [sent] = this.environment.uplink(this.antenna.txOutputs, {
       ...this.path(target), pointingLossDb: (frequencyHz) => this.antenna.pointingLossDb(offAxisDeg, frequencyHz, windDeg),
     });
-    return sent ? { frequencyHz: sent.frequency, isotropicPowerDbm: sent.power } : null;
+    return sent ? { frequencyHz: this.antenna.txOutputs[0].frequency, isotropicPowerDbm: sent.power } : null;
   }
 
   snapshot(): GroundStationSnapshot {
