@@ -5,8 +5,14 @@
  * temperature, and the rest sees the sky. The horizon is flat and has no obstacles. The ground reflects nothing.
  */
 
-/** Rings in the sum. They are narrow at boresight and about 1.4 degrees wide behind the dish. */
-const RINGS = 400;
+/**
+ * Rings in the sum: those in front are narrow at boresight, those behind are 0.9 degrees wide. One edge is exactly at 90
+ * degrees, the horizon of a dish at the zenith. A ring across it would count as all ground or all sky.
+ */
+const FRONT_RINGS = 300;
+const BACK_RINGS = 100;
+const RINGS = FRONT_RINGS + BACK_RINGS;
+const edgeDeg = (i: number) => (i <= FRONT_RINGS ? 90 * (i / FRONT_RINGS) ** 3 : 90 + (90 * (i - FRONT_RINGS)) / BACK_RINGS);
 
 /** A pattern as rings around boresight. It depends on the antenna and the frequency, not on where the antenna points. */
 export interface PatternRings {
@@ -18,7 +24,6 @@ export interface PatternRings {
 
 export function patternRings(gainDbi: (offAxisDeg: number) => number): PatternRings {
   const rings = { cos: new Float64Array(RINGS), sin: new Float64Array(RINGS), share: new Float64Array(RINGS) };
-  const edgeDeg = (i: number) => 180 * (i / RINGS) ** 3;
   let total = 0;
   for (let i = 0; i < RINGS; i++) {
     const middleDeg = (edgeDeg(i) + edgeDeg(i + 1)) / 2;
