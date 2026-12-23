@@ -11,7 +11,7 @@ import { seesSecurity } from '../security';
 import { conditionText, evalCondition, hazardOf, readsSecurity, showReading, stepLabel, validateProcedures } from './define';
 import type { Reading, ValidateContext } from './define';
 import { listReportSummaries, storedReportHasSecurity, summaryOf, writeReport } from './report';
-import type { ArgValue, Procedure, ProcedureCatalogEntry, ProcedureView, Prompt, Report, ReportStep, ReportSummary, OtherRun, RunAction, RunState, RunView, Step, StepCommand, StepResult, StepView } from './types';
+import type { ArgValue, Procedure, ProcedureCatalogEntry, ProcedureView, Prompt, Report, ReportStep, ReportSummary, OtherRun, RunAction, Holder, RunState, RunView, Step, StepCommand, StepResult, StepView } from './types';
 
 export interface Telemetry { fields: Record<string, Reading>; limits: Record<string, LimitState | null> }
 
@@ -35,7 +35,7 @@ interface Run {
   seq: number; runId: string; proc: Procedure; target: string; startedBy: { role: Role; position: ConsolePosition }; startedAtMs: number; endedAtMs: number | null;
   state: RunState; index: number; steps: StepState[]; single: boolean; prompt: Prompt | null; pausedAtMs: number | null; reportId: string | null;
   /** Who stopped it from outside. Until it is let go on, its own position may only abort it. */
-  heldBy: ConsolePosition | null;
+  heldBy: Holder | null;
   /** The hold stopped it while it was running, so the end of the hold lets it run. */
   heldRunning: boolean;
   /** What it has sent commands for, see claimOf. */
@@ -56,6 +56,12 @@ const mayDirect = (a: Actor) => a.role === 'instructor' || a.position === 'FLIGH
 const DIRECT: RunAction[] = ['pause', 'resume', 'abort'];
 /** The commands of a run that the instructor started go out with the authority of the instructor, so an operator does not drive it. */
 const owns = (run: Run, a: Actor) => a.position === run.startedBy.position && (run.startedBy.role !== 'instructor' || a.role === 'instructor');
+
+/** A stop by FLIGHT, or by the instructor at any seat, binds the operator who runs the procedure. */
+const holds = (run: Run, a: Actor) => !owns(run, a) || (a.role === 'instructor' && run.startedBy.role !== 'instructor');
+/** The instructor ends every hold, FLIGHT only its own. */
+const mayRelease = (run: Run, a: Actor) => a.role === 'instructor' || (a.position === 'FLIGHT' && run.heldBy === 'FLIGHT');
+const HOLDER: Record<Holder, string> = { FLIGHT: 'FLIGHT', instructor: 'the instructor' };
 
 type Claim = 'craft' | 'equipment';
 /**
@@ -111,7 +117,7 @@ export class ProcedureRunner {
   // ---------- control ----------
   private canControl(run: Run, action: RunAction, actor: Actor): string | null {
     const from = run.startedBy, same = actor.position === from.position;
-    if (owns(run, actor)) return run.heldBy && isActive(run) && action !== 'abort' ? `${run.heldBy} holds this run: you may only abort it` : null;
+    if (owns(run, actor)) return run.heldBy && action !== 'abort' && !(action === 'resume' && mayRelease(run, actor)) ? `${HOLDER[run.heldBy]} holds this run: you may only abort it` : null;
     if (!mayDirect(actor)) return same ? 'the instructor started this run: only FLIGHT or the instructor may control it'
       : `only ${from.position === 'FLIGHT' ? '' : `${from.position}, `}FLIGHT or the instructor may control this run`;
     return DIRECT.includes(action) ? null : `${same ? 'the instructor started this run' : `the run belongs to ${from.position}`}: you may only pause, resume or abort it`;
@@ -155,15 +161,16 @@ export class ProcedureRunner {
     if (!isActive(run)) return `the run has ended (${run.state})`;
     const st = run.steps[run.index];
     const say = (kind: string) => this.host.event(kind, target, { runId: run.runId, step: run.index + 1, role: actor.role, position: actor.position });
-    if (!owns(run, actor) && action !== 'abort') {
+    if (action === 'pause' ? holds(run, actor) : action === 'resume' && (run.heldBy || !owns(run, actor))) {
       // From outside: a hold over whatever the run does, and the end of that hold. A pause of its own position stays its own.
       if (action === 'pause') {
-        if (run.heldBy) return `${run.heldBy} holds this run already`;
-        run.heldBy = actor.position;
+        if (run.heldBy === 'instructor' || (run.heldBy && actor.role !== 'instructor')) return `${HOLDER[run.heldBy]} holds this run already`;
+        run.heldBy = actor.role === 'instructor' ? 'instructor' : 'FLIGHT';
         if (run.state === 'running') { run.state = 'paused'; run.pausedAtMs = now; run.heldRunning = true; }
         say('procedure_pause'); return null;
       }
       if (!run.heldBy) return `${run.startedBy.position} paused this run or has not started its next step: only a hold from outside can be ended here`;
+      if (!mayRelease(run, actor)) return `${HOLDER[run.heldBy]} holds this run: only the instructor may let it go on`;
       run.heldBy = null; say('procedure_resume');
       if (run.heldRunning) { run.heldRunning = false; this.shiftTimers(run, now); run.state = 'running'; this.drive(run); }
       return null;
@@ -276,7 +283,7 @@ export class ProcedureRunner {
       case 'command': {
         if (sub.cmdId === null) {
           const claim = claimOf(def.command), other = claim && this.runsOn(run.target).find((r) => r !== run && isActive(r) && r.claims.has(claim));
-          if (other) return { t: 'fail', reason: `${other.startedBy.position} commands the craft with another procedure: retry when that one has ended` };
+          if (other) return { t: 'fail', reason: `${maySee(other, run.startedBy) ? other.startedBy.position : 'another position'} commands the craft with another procedure: retry when that one has ended, or ask FLIGHT to abort it` };
           const hz = hazardOf(def.command);
           if (hz && !sub.hazardOk) return { t: 'prompt', prompt: { kind: 'hazard', text: hz.text, word: hz.word } };
           const built = this.buildMessage(def.command, tel());
@@ -320,7 +327,7 @@ export class ProcedureRunner {
   private finish(run: Run, outcome: 'completed' | 'aborted') {
     if (run.endedAtMs !== null) return;
     const now = this.host.now();
-    run.endedAtMs = now; run.state = outcome; run.prompt = null;
+    run.endedAtMs = now; run.state = outcome; run.prompt = null; run.heldBy = null;
     const cur = run.steps[run.index];
     if (outcome === 'aborted' && cur && (cur.result === 'running')) { cur.result = 'failed'; cur.detail = 'aborted by the operator'; cur.endedMs = now; }
     const report = this.buildReport(run, outcome);

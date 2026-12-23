@@ -480,6 +480,30 @@ describe('runs of several positions', () => {
     act('pause'); act('resume');
     expect(view(r, eps)).toMatchObject({ state: 'paused', singleStep: true }); expect(r.h.sent).toEqual([]);
   });
+  it('lets the instructor end every hold from any seat, and FLIGHT only its own', () => {
+    const r = rig([proc([step.wait(5)])]);
+    const boss = (p: ConsolePosition) => at(p, 'instructor'), id = (p: ConsolePosition) => view(r, at(p)).runId;
+    // Held from COMMS, then the instructor changes seats.
+    r.runner.start('sim', 'p', FLIGHT); expect(r.runner.control('sim', 'pause', boss('COMMS'), undefined, id('FLIGHT'))).toBeNull();
+    expect(r.runner.control('sim', 'resume', FLIGHT)).toBe('the instructor holds this run: you may only abort it');
+    expect(r.runner.control('sim', 'resume', boss('FLIGHT'))).toBeNull(); expect(view(r, FLIGHT)).toMatchObject({ state: 'running', heldBy: null });
+    // At the seat of the run itself.
+    r.runner.start('sim', 'p', at('EPS')); expect(r.runner.control('sim', 'pause', boss('EPS'))).toBeNull();
+    expect(r.runner.control('sim', 'resume', at('EPS'))).toMatch(/instructor holds/);
+    expect(r.runner.control('sim', 'resume', FLIGHT, undefined, id('EPS'))).toBe('the instructor holds this run: only the instructor may let it go on');
+    expect(r.runner.control('sim', 'abort', at('EPS'))).toBeNull(); expect(view(r, at('EPS'))).toMatchObject({ state: 'aborted', heldBy: null });
+    // FLIGHT stops the run that the instructor started there.
+    r.runner.control('sim', 'abort', FLIGHT); r.runner.start('sim', 'p', boss('FLIGHT'));
+    expect(r.runner.control('sim', 'pause', FLIGHT)).toBeNull(); expect(r.runner.control('sim', 'resume', boss('FLIGHT'))).toBeNull();
+    expect(view(r, FLIGHT).state).toBe('running');
+  });
+  it('does not name the position of a hidden run that keeps a command back', () => {
+    const r = rig([proc([step.check('securityAlarm', '!=', true), step.command({ name: 'SET_MODE', mode: 1 })], { id: 'hidden' }), proc([step.command({ name: 'CAPTURE' })], { id: 'pic' })]);
+    r.h.tel.fields.securityAlarm = false;
+    r.runner.start('sim', 'hidden', at('EPS', 'instructor')); r.runner.start('sim', 'pic', at('COMMS', 'instructor')); r.runner.control('sim', 'abort', at('COMMS', 'instructor'));
+    r.runner.start('sim', 'pic', at('PAYLOAD'));
+    expect(view(r, at('PAYLOAD')).steps[0].detail).toMatch(/^another position commands the craft/);
+  });
   it('lets one run at a time change the craft, and never keeps SAFE or a PING back', () => {
     const PICTURE = proc([step.command({ name: 'CAPTURE' }), step.command({ name: 'LIST_IMAGES' })], { id: 'pic' });
     const r = rig([PICTURE, PING, proc([step.command({ name: 'SET_MODE', mode: 1 })], { id: 'nominal' }), proc([step.command({ name: 'SET_MODE', mode: 0 })], { id: 'safe' }),
@@ -487,7 +511,7 @@ describe('runs of several positions', () => {
     const names = () => r.h.sent.map((s) => (s.msg as { name: string }).name);
     r.runner.start('sim', 'pic', at('PAYLOAD')); r.runner.start('sim', 'pic', FLIGHT);
     expect(names()).toEqual(['CAPTURE']);
-    expect(view(r, FLIGHT).steps[0]).toMatchObject({ result: 'failed', detail: 'PAYLOAD commands the craft with another procedure: retry when that one has ended' });
+    expect(view(r, FLIGHT).steps[0]).toMatchObject({ result: 'failed', detail: 'PAYLOAD commands the craft with another procedure: retry when that one has ended, or ask FLIGHT to abort it' });
     r.runner.control('sim', 'abort', FLIGHT);
     r.runner.start('sim', 'nominal', FLIGHT); expect(names()).toEqual(['CAPTURE']);
     r.runner.start('sim', 'ping', at('COMMS')); r.runner.start('sim', 'heater', at('EPS')); expect(names()).toEqual(['CAPTURE', 'PING', 'SET_EQUIPMENT']);

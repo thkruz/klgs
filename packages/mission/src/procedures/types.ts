@@ -61,6 +61,9 @@ export interface Prompt {
   word?: string;
 }
 
+/** Who stopped a run from outside. The instructor ends every hold, FLIGHT only its own. */
+export type Holder = 'FLIGHT' | 'instructor';
+
 export interface RunView {
   runId: string;
   procedureId: string;
@@ -74,8 +77,8 @@ export interface RunView {
   /** Index (0 based) of the current step; steps.length at the end. */
   current: number;
   singleStep: boolean;
-  /** The position that holds it from outside, FLIGHT or that of the instructor. */
-  heldBy: ConsolePosition | null;
+  /** Who holds it from outside. */
+  heldBy: Holder | null;
   prompt: Prompt | null;
   steps: StepView[];
   reportId: string | null;
@@ -95,7 +98,7 @@ export interface OtherRun {
   steps: number;
   label: string;
   /** Set while FLIGHT or the instructor holds it. Only then can it be let go on from outside. */
-  heldBy: ConsolePosition | null;
+  heldBy: Holder | null;
 }
 
 /** In the view sent to a console: the run of its own position, and every other active run that it may see in the order of their starts. */
