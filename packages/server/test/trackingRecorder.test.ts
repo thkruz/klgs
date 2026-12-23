@@ -22,10 +22,10 @@ describe('the tracking recorder', () => {
     expect(segment.metadata).toMatchObject({ TIME_SYSTEM: 'UTC', PARTICIPANT_1: 'Test station', PARTICIPANT_2: 'TEST-1', MODE: 'SEQUENTIAL', PATH: '2,1', ANGLE_TYPE: 'AZEL' });
     expect(segment.comments![0]).toMatch(/simulated/i);
     // C/N0 is Eb/N0 of 20 dB at 1 Mbit/s
-    expect(segment.observations.slice(0, 5).map((o) => [o.keyword, o.value])).toEqual([
-      ['ANGLE_1', 120.5], ['ANGLE_2', 30.25], ['RECEIVE_FREQ', 2245001234.5], ['CARRIER_POWER', -120], ['PC_N0', 80],
+    expect(segment.observations.slice(0, 6).map((o) => [o.keyword, o.value])).toEqual([
+      ['TRANSMIT_FREQ_2', 2245000000], ['ANGLE_1', 120.5], ['ANGLE_2', 30.25], ['RECEIVE_FREQ', 2245001234.5], ['CARRIER_POWER', -120], ['PC_N0', 80],
     ]);
-    expect(segment.observations.map((o) => o.time)).toEqual([...Array(5).fill(T0), ...Array(5).fill(T0 + 1000)]);
+    expect(segment.observations.map((o) => o.time)).toEqual([...Array(6).fill(T0), ...Array(5).fill(T0 + 1000)]);
   });
   it('records only with a locked receiver and a known mission time', () => {
     const r = new TrackingRecorder();
@@ -52,8 +52,14 @@ describe('the tracking recorder', () => {
     r.record(at(107, { target: 'phone' }));
     expect(r.list().map((p) => [p.id, p.samples])).toEqual([['sim-1', 2], ['sim-2', 1], ['sim-3', 2], ['sim-4', 1], ['phone-1', 1]]);
     expect(readTdm(r.tdm(T0, { target: 'phone' })!).segments).toHaveLength(1);
-    expect(readTdm(r.tdm(T0, { pass: 'sim-3' })!).segments[0].observations).toHaveLength(10);
+    expect(readTdm(r.tdm(T0, { pass: 'sim-3' })!).segments[0].observations).toHaveLength(11);
     expect(r.tdm(T0, { pass: 'sim-9' })).toBeNull();
+  });
+  it('starts another pass after a long silence, also with the same contact number, and picks passes by time', () => {
+    const r = new TrackingRecorder();
+    r.record(at(0)); r.record(at(290)); r.record(at(5400)); expect(counts(r)).toEqual([2, 1]);
+    const n = (fromMs: number, toMs: number) => { const t = r.tdm(T0, { fromMs, toMs }); return t ? readTdm(t).segments.length : 0; };
+    expect([n(T0, T0 + 9e6), n(T0 + 100_000, T0 + 200_000), n(T0 + 400_000, T0 + 500_000), n(T0 + 5_400_000, T0 + 9e6)]).toEqual([2, 1, 0, 1]);
   });
   it('keeps a bounded number of passes and samples, thinned with the newest kept', () => {
     const many = new TrackingRecorder();

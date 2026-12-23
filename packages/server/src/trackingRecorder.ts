@@ -12,6 +12,8 @@ const REAL_STEP_MS = 1000;
 const MISSION_STEP_MS = 10_000;
 /** A smaller step back of mission time is a correction: the recorder waits. A larger one is a clock that was set. */
 const MAX_BACK_MS = 30_000;
+/** A longer silence in mission time is another pass, also when a restarted server counts its contacts from 1 again. */
+const MAX_GAP_MS = 5 * 60_000;
 
 /** One moment as the station measures it. */
 interface Sample { utcMs: number; azDeg: number; elDeg: number; receiveHz: number; carrierDbw: number; cn0DbHz: number }
@@ -20,6 +22,8 @@ interface Pass {
   id: string; target: TrackedTarget; station: string; craft: string;
   /** Mission clock and contact of the station. Another of either is another pass. */
   clock: string; contact: number;
+  /** Frequency the craft transmits on, without Doppler. */
+  transmitHz: number;
   samples: Sample[];
 }
 
@@ -50,8 +54,8 @@ export class TrackingRecorder {
     if (utcMs === null || radio.state !== 'locked' || !dish || carrierDbm === null || ebN0Db === null || dopplerHz === null) return;
     let pass = this.passes.findLast((p) => p.target === r.target);
     const last = pass?.samples.at(-1);
-    if (!pass || !last || pass.clock !== r.clock || pass.contact !== r.contact || utcMs < last.utcMs - MAX_BACK_MS) {
-      const head = { id: `${r.target}-${this.counts[r.target] + 1}`, target: r.target, station: r.station, craft: r.craft, clock: r.clock, contact: r.contact };
+    if (!pass || !last || pass.clock !== r.clock || pass.contact !== r.contact || utcMs < last.utcMs - MAX_BACK_MS || utcMs > last.utcMs + MAX_GAP_MS) {
+      const head = { id: `${r.target}-${this.counts[r.target] + 1}`, target: r.target, station: r.station, craft: r.craft, clock: r.clock, contact: r.contact, transmitHz: radio.frequencyHz };
       pass = this.open(head);
       this.write(JSON.stringify({ pass: head } satisfies Line));
     } else if (utcMs <= last.utcMs || (r.nowMs - (this.sampledAtMs[r.target] ?? -Infinity) < REAL_STEP_MS && utcMs - last.utcMs < MISSION_STEP_MS)) return;
@@ -99,9 +103,10 @@ export class TrackingRecorder {
     }));
   }
 
-  /** A tracking data message with one segment per pass, or null when no pass matches. */
-  tdm(createdMs: number, only: { pass?: string | null; target?: string | null } = {}): string | null {
-    const passes = this.passes.filter((p) => p.samples.length && (!only.pass || p.id === only.pass) && (!only.target || p.target === only.target));
+  /** A tracking data message with one segment per pass, or null when no pass matches. `fromMs` and `toMs` pick passes with a part in that time. */
+  tdm(createdMs: number, only: { pass?: string | null; target?: string | null; fromMs?: number; toMs?: number } = {}): string | null {
+    const passes = this.passes.filter((p) => p.samples.length && (!only.pass || p.id === only.pass) && (!only.target || p.target === only.target)
+      && p.samples.at(-1)!.utcMs >= (only.fromMs ?? -Infinity) && p.samples[0].utcMs <= (only.toMs ?? Infinity));
     return passes.length ? writeTdm({ creationDate: createdMs, originator: 'KLGS', segments: passes.map(segment) }) : null;
   }
 }
@@ -116,12 +121,13 @@ function segment(p: Pass): TdmSegment {
       TIME_SYSTEM: 'UTC', START_TIME: new Date(p.samples[0].utcMs).toISOString().slice(0, -1), STOP_TIME: new Date(p.samples.at(-1)!.utcMs).toISOString().slice(0, -1),
       PARTICIPANT_1: plain(p.station), PARTICIPANT_2: plain(p.craft), MODE: 'SEQUENTIAL', PATH: '2,1', ANGLE_TYPE: 'AZEL',
     },
-    observations: p.samples.flatMap((s): Observation[] => [
+    // The nominal frequency once, so that a reader can work out the Doppler shift (3.3.2.1.3).
+    observations: [{ time: p.samples[0].utcMs, keyword: 'TRANSMIT_FREQ_2', value: p.transmitHz } as Observation].concat(p.samples.flatMap((s): Observation[] => [
       { time: s.utcMs, keyword: 'ANGLE_1', value: s.azDeg },
       { time: s.utcMs, keyword: 'ANGLE_2', value: s.elDeg },
       { time: s.utcMs, keyword: 'RECEIVE_FREQ', value: s.receiveHz },
       { time: s.utcMs, keyword: 'CARRIER_POWER', value: s.carrierDbw },
       { time: s.utcMs, keyword: 'PC_N0', value: s.cn0DbHz },
-    ]),
+    ])),
   };
 }

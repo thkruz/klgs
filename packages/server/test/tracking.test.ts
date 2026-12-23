@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,22 +40,25 @@ function rig(dir = folder(), resumeSession?: string) {
   /** One second of the server with the craft at [utcMs] of its orbit. */
   const step = (ms: number, utcMs = ms) => { at.ms = ms; c.state(utcMs); g.radioTick(); };
   const view = () => g.snapshot('instructor', 0).view!;
-  return { g, at, dir, step, view, ...c };
+  /** A craft that runs no schedule reports its real clock. */
+  const start = (ms = PEAK) => { at.ms = ms; c.hk(ms, 0); };
+  return { g, at, dir, step, view, start, ...c };
 }
 
 describe('tracking data of a session', () => {
   it('holds what the radio view showed, and nothing of the truth of the simulation', () => {
-    const r = rig();
+    const r = rig(); r.step(PEAK - 1000); expect(r.g.tracking.list()).toEqual([]); // no housekeeping, so the mission time is unknown
+    r.start();
     const seen = [0, 1, 2].map((i) => { r.step(PEAK + i * 1000); return { radio: r.view().radio!, truth: r.g.snapshot('instructor', 0).instructor!.link!.now }; });
     expect(seen[0].radio.state).toBe('locked');
     const text = r.g.tracking.tdm(r.at.ms)!;
     const [segment] = readTdm(text).segments;
     expect(segment.metadata).toMatchObject({ PARTICIPANT_1: passMeta.station.name, PARTICIPANT_2: hello.craft.name });
-    expect(new Set(segment.observations.map((o) => o.keyword))).toEqual(new Set(['ANGLE_1', 'ANGLE_2', 'RECEIVE_FREQ', 'CARRIER_POWER', 'PC_N0']));
-    expect(segment.observations).toHaveLength(15);
+    expect(new Set(segment.observations.map((o) => o.keyword))).toEqual(new Set(['TRANSMIT_FREQ_2', 'ANGLE_1', 'ANGLE_2', 'RECEIVE_FREQ', 'CARRIER_POWER', 'PC_N0']));
+    expect(segment.observations).toHaveLength(16);
     seen.forEach(({ radio }, i) => {
-      const [az, el, hz, power, cn0] = segment.observations.slice(i * 5).map((o) => o.value as number);
-      expect(segment.observations[i * 5].time).toBe(PEAK + i * 1000);
+      const [az, el, hz, power, cn0] = segment.observations.slice(1 + i * 5).map((o) => o.value as number);
+      expect(segment.observations[1 + i * 5].time).toBe(PEAK + i * 1000);
       expect(az).toBeCloseTo(radio.dish!.azDeg, 3); expect(el).toBeCloseTo(radio.dish!.elDeg, 3);
       expect(hz).toBeCloseTo(radio.frequencyHz + radio.dopplerHz!, 2); expect(power).toBeCloseTo(radio.carrierDbm! - 30, 1);
       expect(cn0).toBeCloseTo(radio.ebN0Db! + 10 * Math.log10(radio.bitRateBps), 1);
@@ -68,7 +71,7 @@ describe('tracking data of a session', () => {
   });
 
   it('starts a new pass for another contact and for a clock that was set, and has them again after a restart', () => {
-    const r = rig();
+    const r = rig(); r.start();
     r.step(PEAK); r.step(PEAK + 1000);
     r.step(OTHER); r.step(OTHER + 1000);
     expect(r.g.tracking.list().map((p) => [p.id, p.samples])).toEqual([['sim-1', 2], ['sim-2', 2]]);
@@ -92,6 +95,39 @@ describe('tracking data of a session', () => {
     again.g.close();
   });
 
+  it('keeps one pass when the schedule is extended at 60x, with the time by which the dish is pointed', () => {
+    const r = rig(); r.start(); const start = PEAK - 12 * 3_600_000 + 30_000; let real = PEAK;
+    expect(r.g.handleMessage('instructor', { type: 'time_set', utcMs: start, rate: 60 }, 'FLIGHT')).toBeNull();
+    const ack = () => r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId }));
+    const sent = () => (r.g as unknown as { t: { sim: { scheduleSent: { schedule: { startUtcMs: number } } } } }).t.sim.scheduleSent.schedule.startUtcMs;
+    ack(); let extended = 0, from = sent();
+    // 720 s of real time are 12 h of mission time; the contact is around their end
+    for (real = PEAK + 715_000; real < PEAK + 724_000; real += 250) {
+      const utcMs = start + (real - PEAK) * 60 + 900;
+      r.at.ms = real; r.hk(real, Math.floor((utcMs - from) / 1000)); r.step(real, utcMs); r.g.timeTick();
+      if (sent() !== from) { from = sent(); extended++; ack(); }
+    }
+    expect(extended).toBe(1);
+    const list = r.g.tracking.list(); expect(list).toHaveLength(1); expect(list[0].samples).toBeGreaterThan(20);
+    expect((list[0].startUtcMs - start) % 1000).toBe(900);
+    const angles = readTdm(r.g.tracking.tdm(real)!).segments[0].observations.filter((o) => o.keyword === 'ANGLE_2').map((o) => o.time);
+    expect(angles).toEqual([...new Set(angles)].sort((a, b) => a - b));
+  });
+
+  it('loses no pass after a line that a killed server left half written', () => {
+    // only a session that sent a schedule can be resumed
+    const fly = (r: ReturnType<typeof rig>, ms: number) => {
+      r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId }));
+      r.at.ms = ms; r.hk(ms, Math.round((ms - OTHER) / 1000)); r.step(ms + 1000);
+    };
+    const r = rig(); r.start(OTHER);
+    expect(r.g.handleMessage('instructor', { type: 'time_set', utcMs: OTHER }, 'FLIGHT')).toBeNull();
+    fly(r, OTHER + 1000); r.g.close();
+    appendFileSync(join(r.dir, r.g.missionId, 'tracking.jsonl'), '{"id":"sim-1","s":[17');
+    const second = rig(r.dir, r.g.missionId); fly(second, PEAK); second.g.close();
+    const third = rig(r.dir, r.g.missionId); expect(third.g.tracking.list().map((p) => [p.id, p.samples])).toEqual([['sim-1', 1], ['sim-2', 1]]); third.g.close();
+  });
+
   const get = (port: number, path: string, headers: Record<string, string> = {}) => new Promise<{ status: number; type: string; name: string; text: string }>((ok, fail) => {
     http.get({ host: '127.0.0.1', port, path, headers }, (res) => {
       let text = ''; res.on('data', (d) => { text += d; });
@@ -104,7 +140,7 @@ describe('tracking data of a session', () => {
     const { ground, port } = srv;
     const empty = await get(port, '/api/tracking.tdm');
     expect([empty.status, empty.text]).toEqual([404, expect.stringMatching(/cable link/)]);
-    craft(ground).state(PEAK); ground.radioTick();
+    const c = craft(ground); c.hk(Date.now(), 0); c.state(PEAK); ground.radioTick();
     const list = JSON.parse((await get(port, '/api/tracking')).text) as TrackingPass[];
     expect(list).toHaveLength(1); expect(list[0]).toMatchObject({ id: 'sim-1', target: 'sim', samples: expect.any(Number) });
     const file = await get(port, '/api/tracking.tdm?pass=sim-1');

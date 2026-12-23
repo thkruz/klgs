@@ -50,6 +50,8 @@ export class RadioLink {
   private readonly runMs: () => number;
   /** UTC of the craft, which the dish follows. */
   private missionMs: number;
+  /** The station's own clock: mission time by which it points the dish. */
+  get missionTimeMs() { return this.missionMs; }
   /** Extra noise from outside the station model, in dB of lost Eb/N0. */
   private noiseDb = { down: 0, up: 0 };
   /** The craft uses coded frames, so symbols get lost and not whole packets. */
