@@ -7,6 +7,7 @@ export default defineProcedure({
   position: 'PAYLOAD',
   steps: [
     step.say('Open the Payload page. A picture marked incomplete stopped before all its parts arrived.'),
+    step.check('stale', '==', false, { label: 'Telemetry is current (not stale)' }),
     step.check('canCommand', '==', true, { label: 'The ground may send commands now' }),
     step.check('transferRunning', '==', false, { label: 'No transfer is running. A running one needs no new request' }),
     step.check('incompletePictures', '>', 0, { label: 'At least one picture is incomplete' }),

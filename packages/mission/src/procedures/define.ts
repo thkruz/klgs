@@ -4,7 +4,7 @@
  */
 import { equipmentSettings } from '../equipment';
 import { POSITION_IDS } from '../positions';
-import type { ArgValue, CompareOp, Condition, OnFail, Procedure, Step, StepCommand } from './types';
+import type { ArgValue, CompareOp, Condition, OnFail, Procedure, Report, Step, StepCommand } from './types';
 
 type Opts = { label?: string; onFail?: OnFail };
 
@@ -19,17 +19,27 @@ export type EnumTable = Record<(typeof ENUM_FIELDS)[number], Record<string, stri
  * commandHold: CYBER or the instructor stopped commands.
  * scheduleKnown: the craft has a schedule, so its mission clock is known.
  * queuedCommands: commands that wait in the queue for contact.
- * transferRunning: a picture is on its way down. incompletePictures: pictures that stopped with parts missing; incompleteImageId: the newest of them.
- * securityProblem, securityAlarm, securityBadMac, securityBadSequence, securityAssociationOk: the security of the space link, from the craft's
- * security report. No value on a link without transfer frames or before the first report.
+ * transferRunning: a picture was asked for and is on its way down. incompletePictures: pictures that were asked for and did not arrive whole, no value
+ * while the ground knows nothing about pictures; incompleteImageId: the newest of them.
+ * The security of the space link has no value on a link without transfer frames, while the craft is not connected and while telemetry is stale:
+ * securityProblem: the ground can not use its keys and numbers, or they do not fit those of the craft.
+ * securityAssociationOk: commands, SAFE and telemetry each use an association that works on both sides.
+ * securityAlarm: the craft rejected a frame since the last alarm reset. securityBadMac, securityBadSequence: about the last frame only. These three
+ * come from the craft's security report, and have no value without a recent one.
+ * unknownSenders: how many rows of the security log say that the craft accepted a command frame of somebody else, without those in a closed incident.
+ * No value without a recent report. The ground does not see each such frame: linkSecurity.ts says which ones it misses.
  */
 export const GROUND_ENUMS: Record<string, string[]> = {
   heater: ['AUTO', 'ON', 'OFF', 'UNKNOWN'],
   cameraCover: ['OPEN', 'CLOSED', 'UNKNOWN'],
   attitudeControl: ['OFF', 'DETUMBLE', 'SUN_POINTING', 'WAIT_FOR_SUN', 'NADIR_POINTING', 'DRIFT', 'UNKNOWN'],
 };
-/** Fields that only a position that sees the security log may read in a procedure. */
-export const SECURITY_FIELDS = ['securityProblem', 'securityAlarm', 'securityBadMac', 'securityBadSequence', 'securityAssociationOk'];
+/** Fields that only a position that sees the security log may read in a procedure. Runs and reports with them go to the same positions only. */
+export const SECURITY_FIELDS = ['securityProblem', 'securityAlarm', 'securityBadMac', 'securityBadSequence', 'securityAssociationOk', 'unknownSenders'];
+/** A procedure that reads the security of the link. */
+export const readsSecurity = (p: Procedure): boolean => p.steps.some((s) => (s.kind === 'check' || s.kind === 'waitFor') && SECURITY_FIELDS.includes(s.when.ref));
+/** The same for a stored report: its procedure may have changed since, or be gone. */
+export const reportsSecurity = (r: Pick<Report, 'steps'>): boolean => r.steps.some((s) => SECURITY_FIELDS.includes(s.condition?.split(' ')[0] ?? ''));
 function fieldValues(enums: EnumTable, field: string): string[] | null {
   if (Object.hasOwn(GROUND_ENUMS, field)) return GROUND_ENUMS[field];
   const f = ENUM_FIELDS.find((x) => x === field);
@@ -37,8 +47,8 @@ function fieldValues(enums: EnumTable, field: string): string[] | null {
   // the ground itself reports NO SIGNAL when no frame arrives
   return f === 'contact' ? [...Object.values(enums.contact), 'NO SIGNAL'] : Object.values(enums[f]);
 }
-export const BOOL_FIELDS = ['connected', 'stale', 'canCommand', 'signalLocked', 'commandLinkReady', 'commandHold', 'scheduleKnown', 'transferRunning', ...SECURITY_FIELDS];
-export const NUM_FIELDS = ['imageCount', 'lastImageId', 'recorderDepth', 'queuedCommands', 'incompletePictures', 'incompleteImageId'];
+export const BOOL_FIELDS = ['connected', 'stale', 'canCommand', 'signalLocked', 'commandLinkReady', 'commandHold', 'scheduleKnown', 'transferRunning', ...SECURITY_FIELDS.filter((f) => f !== 'unknownSenders')];
+export const NUM_FIELDS = ['imageCount', 'lastImageId', 'recorderDepth', 'queuedCommands', 'incompletePictures', 'incompleteImageId', 'unknownSenders'];
 export const FIELD_NAMES = [...ENUM_FIELDS, ...Object.keys(GROUND_ENUMS), ...BOOL_FIELDS, ...NUM_FIELDS];
 
 export const COMMAND_NAMES = ['PING', 'CAPTURE', 'LIST_IMAGES', 'SET_MODE', 'GET_IMAGE', 'SET_GPS', 'SET_POINTING', 'SET_EQUIPMENT'];

@@ -659,8 +659,8 @@ describe('an error that nobody expected', () => {
 describe('procedure fields on a craft with frames', () => {
   const run = (r: ReturnType<typeof rig>, procedureId: string, position: ConsolePosition) => {
     expect(r.say({ type: 'proc', action: 'start', procedureId } as ClientMessage, position)).toBeNull();
-    for (let i = 0; i < 20 && r.snap().view!.procedures.run!.prompt?.kind !== 'confirm'; i++) r.run(1000);
-    return r.snap().view!.procedures.run!;
+    for (let i = 0; i < 20 && r.g.snapshot('operator', 0, position).view!.procedures.run!.prompt?.kind !== 'confirm'; i++) r.run(1000);
+    return r.g.snapshot('operator', 0, position).view!.procedures.run!;
   };
   const fields = (r: ReturnType<typeof rig>) => (r.g as any).procTelemetry('sim').fields;
 
@@ -678,7 +678,32 @@ describe('procedure fields on a craft with frames', () => {
     const r = rig();
     r.run(3000);
     const state = run(r, 'link-security-check', 'CYBER');
-    expect(state.steps.filter((s) => s.result === 'passed').map((s) => s.n)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(state.steps.filter((s) => s.result === 'passed').map((s) => s.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // a position that does not see the link security gets nothing of the run and nothing of its report
+    const cyber = { role: 'operator', position: 'CYBER' } as const;
+    expect(r.g.snapshot('operator', 0, 'CYBER').view!.procedures.run).not.toBeNull();
+    for (const p of ['EPS', 'ANALYSIS', 'WALL', 'FLIGHT'] as const) expect(r.g.snapshot('operator', 0, p).view!.procedures.run).toBeNull();
+    expect(r.say({ type: 'proc', action: 'abort' } as ClientMessage, cyber.position)).toBeNull();
+    const path = `/api/procedure-report/${state.runId}.json`;
+    expect(r.g.procedureApi(path, 'operator', 'CYBER')).toHaveProperty('body'); expect(r.g.procedureApi(path, 'instructor', 'EPS')).toHaveProperty('body');
+    for (const p of ['EPS', 'ANALYSIS', 'WALL'] as const) { expect(r.g.procedureApi(path, 'operator', p)).toHaveProperty('refused'); expect(JSON.stringify(r.g.snapshot('operator', 0, p))).not.toContain(state.runId); }
+  });
+
+  it('gives no security value while the craft is away, the report is old or an association does not work', () => {
+    const r = rig(), names = ['securityProblem', 'securityAlarm', 'securityBadMac', 'securityBadSequence', 'securityAssociationOk', 'unknownSenders'];
+    r.run(3000);
+    expect(fields(rig({ framed: false })).incompletePictures).toBeNull();
+    const security = (r.g as any).t.sim.space.security;
+    expect(names.map((n) => fields(r)[n])).toEqual([false, false, false, false, true, 0]);
+    expect(security.currentReport(-1)).toBeNull();
+    const heard = new Map(security.downlink); security.downlink.clear();
+    expect(fields(r).securityAssociationOk).toBe(false);
+    for (const [k, x] of heard) security.downlink.set(k, x);
+    expect(fields(r).securityAssociationOk).toBe(true);
+    (r.g as any).security({ kind: 'unknown_sender', level: 'caution', target: 'sim', source: 'test', text: 'x' });
+    expect(fields(r).unknownSenders).toBe(1);
+    r.drop();
+    expect(names.map((n) => fields(r)[n])).toEqual(names.map(() => null));
   });
 
   it('has no security value on a craft without frames', () => {

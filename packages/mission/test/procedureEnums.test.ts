@@ -21,6 +21,6 @@ describe('enum values in a procedure', () => {
     expect(FIELD_NAMES).toEqual(['mode', 'linkMode', 'contact', 'sun', 'captureState', 'heater', 'cameraCover', 'attitudeControl',
       'connected', 'stale', 'canCommand', 'signalLocked', 'commandLinkReady', 'commandHold', 'scheduleKnown', 'transferRunning',
       'securityProblem', 'securityAlarm', 'securityBadMac', 'securityBadSequence', 'securityAssociationOk',
-      'imageCount', 'lastImageId', 'recorderDepth', 'queuedCommands', 'incompletePictures', 'incompleteImageId']);
+      'imageCount', 'lastImageId', 'recorderDepth', 'queuedCommands', 'incompletePictures', 'incompleteImageId', 'unknownSenders']);
   });
 });

@@ -189,7 +189,10 @@ async function start(opts: ServerOptions, linkKeys: LinkKeySets): Promise<Runnin
         res.end(text);
         return;
       }
-      const pa = ground.procedureApi(p);
+      const viewer = parsePosition(url.searchParams.get('pos'));
+      // An unknown position sees what the wall display sees.
+      const pa = ground.procedureApi(p, url.searchParams.get('role') === 'instructor' ? 'instructor' : 'operator', viewer ?? 'WALL');
+      if (pa && 'refused' in pa) { res.writeHead(403, { 'content-type': 'text/plain' }); res.end(pa.refused); return; }
       if (pa) {
         res.writeHead(200, { 'content-type': pa.type, 'cache-control': 'no-store' });
         if (typeof pa.body === 'string') res.end(pa.body); else createReadStream(pa.body.file).pipe(res);

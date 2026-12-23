@@ -1,14 +1,15 @@
 /**
- * Procedure runner: executes a written procedure step by step against one target. One active run per target. A run acts with the role and
+ * Procedure runner: executes a written procedure step by step against one target. One commanding run per target, and beside it one
+ * run for each position without commands, whose procedures send nothing. A run acts with the role and
  * position of the console that started it, and its commands go through Ground.command, so position authority and the hazardous
  * confirmation apply exactly as for a console command. Time comes from the host, so tests can drive it with a fake clock and tick().
  */
 import type { ClientMessage, CommandRecord, ConsolePosition, LimitState, Role } from '../api';
 import { onlyObserves } from '../positions';
 import { seesSecurity } from '../security';
-import { SECURITY_FIELDS, conditionText, evalCondition, hazardOf, showReading, stepLabel, validateProcedures } from './define';
+import { conditionText, evalCondition, hazardOf, readsSecurity, showReading, stepLabel, validateProcedures } from './define';
 import type { Reading, ValidateContext } from './define';
-import { listReportSummaries, summaryOf, writeReport } from './report';
+import { listReportSummaries, storedReportHasSecurity, summaryOf, writeReport } from './report';
 import type { ArgValue, Procedure, ProcedureCatalogEntry, ProcedureView, Prompt, Report, ReportStep, ReportSummary, RunAction, RunState, RunView, Step, StepCommand, StepResult, StepView } from './types';
 
 export interface Telemetry { fields: Record<string, Reading>; limits: Record<string, LimitState | null> }
@@ -37,11 +38,15 @@ type Outcome = { t: 'pass'; detail?: string; seen?: string } | { t: 'fail'; reas
 const newSub = (): Sub => ({ t0: null, cmdId: null, hazardOk: false, confirmed: false, deadlineMs: null });
 const ACTIVE: RunState[] = ['running', 'paused', 'waiting-operator', 'failed'];
 const isActive = (r: Run) => ACTIVE.includes(r.state);
+interface Actor { role: Role; position: ConsolePosition }
+/** Where the runs that an actor starts are kept. The wall display starts none. */
+const slotOf = (target: string, a: Actor) => (a.position !== 'WALL' && onlyObserves(a.role, a.position) ? `${target} ${a.position}` : target);
 
 export class ProcedureRunner {
   private procs = new Map<string, Procedure>();
+  /** By slot, see slotOf. */
   private runs = new Map<string, Run>();
-  private reports: ReportSummary[] = [];
+  private reports: { summary: ReportSummary; security: boolean }[] = [];
   private counter = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
 
@@ -51,7 +56,7 @@ export class ProcedureRunner {
     if (errors.length) throw new Error(`invalid procedures:\n  ${errors.join('\n  ')}`);
     for (const p of catalog) this.procs.set(p.id, p);
     // reports written before this process started (same session folder) stay listed
-    this.reports = listReportSummaries(host.reportDir).slice(0, 20);
+    this.reports = listReportSummaries(host.reportDir, true).slice(0, 20).map((summary) => ({ summary, security: storedReportHasSecurity(host.reportDir, summary.runId) }));
   }
 
   /** Ticks every 200 ms. Not used by tests, which call tick() themselves. */
@@ -64,11 +69,13 @@ export class ProcedureRunner {
       steps: p.steps.map((s, i) => ({ n: i + 1, kind: s.kind, label: stepLabel(s), condition: s.kind === 'waitFor' || s.kind === 'check' ? conditionText(s.when) : null })) }));
   }
 
-  /** A run is active on the target and keeps the contact open. A run of a position without commands does not. */
+  /** The commanding run goes on and keeps the contact open. A failed one, and runs of positions without commands, do not. */
   holdsContact(target: string): boolean {
     const r = this.runs.get(target);
-    return !!r && isActive(r) && !onlyObserves(r.startedBy.role, r.startedBy.position);
+    return !!r && isActive(r) && r.state !== 'failed';
   }
+  /** The run that an actor sees and controls: its own one, or the commanding run. */
+  private runFor(target: string, actor: Actor): Run | undefined { return this.runs.get(slotOf(target, actor)) ?? this.runs.get(target); }
 
   // ---------- control ----------
   private canControl(run: Run, actor: { role: Role; position: ConsolePosition }): string | null {
@@ -86,8 +93,8 @@ export class ProcedureRunner {
     const own = proc?.position === actor.position && proc.steps.every((s) => s.kind !== 'command');
     if (onlyObserves(actor.role, actor.position) && !own) return `the ${actor.position} position may not start ${proc ? 'this' : 'a'} procedure`;
     if (!proc) return `unknown procedure "${procedureId}"`;
-    if (!seesSecurity(actor.role, actor.position) && proc.steps.some((s) => (s.kind === 'check' || s.kind === 'waitFor') && SECURITY_FIELDS.includes(s.when.ref))) return `the ${actor.position} position does not see the link security that this procedure reads`;
-    const cur = this.runs.get(target);
+    if (!seesSecurity(actor.role, actor.position) && readsSecurity(proc)) return `the ${actor.position} position does not see the link security that this procedure reads`;
+    const slot = slotOf(target, actor), cur = this.runs.get(slot);
     if (cur && isActive(cur)) return `a procedure is already running on ${target}: ${cur.proc.title}`;
     const now = this.host.now();
     const d = new Date(now).toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
@@ -97,7 +104,7 @@ export class ProcedureRunner {
       state: opts.singleStep ? 'paused' : 'running', index: 0, single: !!opts.singleStep, prompt: null, pausedAtMs: opts.singleStep ? now : null, reportId: null,
       steps: proc.steps.map(() => ({ result: 'pending' as StepResult, startedMs: null, endedMs: null, attempts: 0, seen: null, detail: null, commandIds: [], sub: newSub() })),
     };
-    this.runs.set(target, run);
+    this.runs.set(slot, run);
     this.host.event('procedure_start', target, { runId, procedure: proc.id, role: actor.role, position: actor.position, singleStep: run.single });
     this.drive(run);
     return null;
@@ -105,12 +112,12 @@ export class ProcedureRunner {
 
   /** Control action from a console. text carries the typed word of a hazardous command. */
   control(target: string, action: RunAction, actor: { role: Role; position: ConsolePosition }, text?: string): string | null {
-    const run = this.runs.get(target);
+    const run = this.runFor(target, actor);
     if (!run) return 'no procedure run on this target';
     const denied = this.canControl(run, actor);
     if (denied) return denied;
     const now = this.host.now();
-    if (action === 'dismiss') { if (isActive(run)) return 'the run is still active'; this.runs.delete(target); return null; }
+    if (action === 'dismiss') { if (isActive(run)) return 'the run is still active'; this.runs.delete(slotOf(target, run.startedBy)); return null; }
     if (!isActive(run)) return `the run has ended (${run.state})`;
     const st = run.steps[run.index];
     const say = (kind: string) => this.host.event(kind, target, { runId: run.runId, step: run.index + 1, role: actor.role, position: actor.position });
@@ -268,7 +275,7 @@ export class ProcedureRunner {
     if (outcome === 'aborted' && cur && (cur.result === 'running')) { cur.result = 'failed'; cur.detail = 'aborted by the operator'; cur.endedMs = now; }
     const report = this.buildReport(run, outcome);
     try { run.reportId = writeReport(this.host.reportDir, report); } catch (e) { this.host.event('procedure_report_failed', run.target, { runId: run.runId, error: (e as Error).message }); }
-    this.reports.unshift(summaryOf(report));
+    this.reports.unshift({ summary: summaryOf(report), security: readsSecurity(run.proc) });
     if (this.reports.length > 20) this.reports.pop();
     this.host.event('procedure_end', run.target, { runId: run.runId, outcome, report: run.reportId });
   }
@@ -292,8 +299,10 @@ export class ProcedureRunner {
   }
 
   // ---------- view ----------
-  runView(target: string): RunView | null {
-    const run = this.runs.get(target); if (!run) return null;
+  /** Without an actor: the commanding run. A run that reads the link security is not there for an actor who may not see that. */
+  runView(target: string, actor?: Actor): RunView | null {
+    const run = actor ? this.runFor(target, actor) : this.runs.get(target);
+    if (!run || (actor && readsSecurity(run.proc) && !seesSecurity(actor.role, actor.position))) return null;
     const now = run.pausedAtMs ?? this.host.now();
     const steps: StepView[] = run.proc.steps.map((def, i) => {
       const st = run.steps[i];
@@ -310,5 +319,8 @@ export class ProcedureRunner {
       startedAtMs: run.startedAtMs, endedAtMs: run.endedAtMs, current: run.index, singleStep: run.single, prompt: run.prompt, steps, reportId: run.reportId,
     };
   }
-  view(target: string): ProcedureView { return { run: this.runView(target), reports: this.reports.slice(0, 10) }; }
+  view(target: string, actor: Actor): ProcedureView {
+    const security = seesSecurity(actor.role, actor.position);
+    return { run: this.runView(target, actor), reports: this.reports.filter((r) => security || !r.security).slice(0, 10).map((r) => r.summary) };
+  }
 }
