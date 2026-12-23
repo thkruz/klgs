@@ -392,7 +392,7 @@ export class Pedestal {
   update(input: PedestalInput): PedestalOutput {
     const s = this.state;
     const m = this.memory;
-    s.hasSupply = input.hasSupply ?? true;
+    this.setSupply(input.hasSupply ?? true);
     s.isAcuFaulted = input.isAcuFaulted ?? false;
     if (input.windSpeedMps !== undefined) s.windSpeedMps = Math.max(0, input.windSpeedMps);
     m.hasArrived = false;
@@ -453,14 +453,28 @@ export class Pedestal {
     return found;
   }
 
+  /** The control unit starts up again after the plant was out. The mode and the target stay as they were. */
+  private setSupply(hasSupply: boolean): void {
+    const s = this.state;
+    if (hasSupply === s.hasSupply) return;
+    s.hasSupply = hasSupply;
+    s.isOperational = false;
+    this.memory.lockDueMs = null;
+    this.memory.powerUpDueMs = hasSupply && s.isPowered ? this.ctx.clock.runMs() + PEDESTAL_POWER_UP_MS : null;
+  }
+
+  /** The power switch. The control unit is operational 3 s after power-on. */
   setPower(isPowered: boolean): void {
     const s = this.state;
     s.isPowered = isPowered;
-    this.memory.lockDueMs = isPowered ? this.memory.lockDueMs : null;
     if (isPowered) {
-      this.memory.powerUpDueMs ??= this.ctx.clock.runMs() + PEDESTAL_POWER_UP_MS;
+      // Without supply the delay starts when the plant comes back.
+      if (!s.isOperational && s.hasSupply) this.memory.powerUpDueMs ??= this.ctx.clock.runMs() + PEDESTAL_POWER_UP_MS;
       return;
     }
+    s.isOperational = false;
+    this.memory.powerUpDueMs = null;
+    this.memory.lockDueMs = null;
     s.isLocked = false;
     s.isBeaconLocked = false;
     s.isAutoTrackEnabled = false;

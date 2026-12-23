@@ -272,6 +272,32 @@ describe('power', () => {
     expect(r.pedestal.conditions()).toEqual([]);
   });
 
+  it('takes no command for 3 s after a power cycle', () => {
+    const r = rig();
+    r.pedestal.setPower(false);
+    expect(r.pedestal.state.isOperational).toBe(false);
+    r.run(10);
+    r.pedestal.setPower(true);
+    r.pedestal.setAzimuth(20);
+    expect(r.pedestal.state.targetAzimuthDeg).toBe(0);
+    expect(r.pedestal.conditions()).toContainEqual({ code: 'pedestal.not-operational' });
+    r.run(3.1);
+    r.pedestal.setAzimuth(20);
+    expect(r.run(20).azimuthDeg).toBe(20);
+  });
+
+  it('starts up again after a plant outage and goes back to its track by itself', () => {
+    const r = rig();
+    r.track();
+    r.world.more = { hasSupply: false };
+    r.run(5);
+    r.world.predicted = { azDeg: 110, elDeg: 30 };
+    r.world.more = {};
+    expect(r.run(2.9).azimuthDeg).toBeCloseTo(100, 6);
+    expect(r.pedestal.state.trackingMode).toBe('program-track');
+    expect(r.run(10).azimuthDeg).toBeCloseTo(110, 6);
+  });
+
   it('does not move without plant supply', () => {
     const r = rig();
     manualMove(r, 20, 0);
