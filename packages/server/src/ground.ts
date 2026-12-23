@@ -7,7 +7,7 @@ import {
   CodecError, OPCODE, OPCODE_NAMES, crc32, decode, fromHex, toHex,
 } from '@klgs/mission-klsat/codec';
 import type { Command, Gps, Housekeeping, ImageChunk, ImageListEntry, Packet, Verification } from '@klgs/mission-klsat/codec';
-import { buildDemoSchedule, timerFixtureSchedule, DEFAULT_STATION } from '@klgs/passes';
+import { DEFAULT_POWER, buildDemoSchedule, buildEnduranceSchedule, timerFixtureSchedule, DEFAULT_STATION } from '@klgs/passes';
 import type { Schedule, ScheduleMeta } from '@klgs/passes';
 import type {
   Band, ChannelFull, ChannelView, ClientMessage, CommandRecord, HistoryPoint, ImageInfo, ImageListStatus, InstructorView, Role,
@@ -137,6 +137,9 @@ export interface GroundOptions {
 const IMAGE_SILENCE_MS = 5000;
 /** After an upload, how long the mission clock in the packets is ignored when the craft does not acknowledge the schedule. */
 const SCHEDULE_ACK_MS = 10_000;
+/** A time the instructor sets lies at most this far from today: the modeled orbit is not meant for more. */
+const MAX_TIME_SHIFT_MS = 366 * 86_400_000;
+const MAX_RATE = 60;
 
 /** Contacts in the view, which goes to every console several times a second. The run file has more. */
 const CONTACTS_SHOWN = 10;
@@ -1332,6 +1335,27 @@ export class Ground implements ReplayHost {
     return true;
   }
 
+  /** Starts the craft's mission clock at [utcMs]: the orbit, the light and the passes are those of that moment. */
+  private setTime(utcMs: unknown, rate: unknown): string | null {
+    const target = this.selected; const s = target && this.t[target];
+    if ((target !== 'sim' && target !== 'phone') || !s || !s.link || !s.hello) return 'no connected target selected';
+    if (typeof utcMs !== 'number' || !(Math.abs(utcMs - this.now()) <= MAX_TIME_SHIFT_MS)) return 'the time must be within one year of today';
+    if (typeof rate !== 'number' || !(rate >= 1 && rate <= MAX_RATE)) return `the rate must be between 1 and ${MAX_RATE}`;
+    const mode = s.tm.linkMode(); const soc = s.tm.last('housekeeping')?.channels[0]?.simulated;
+    try {
+      const made = buildEnduranceSchedule({
+        missionId: this.missionId, startMs: utcMs, hours: 12, rate, station: this.scheduleMeta.station ?? DEFAULT_STATION,
+        power: { ...DEFAULT_POWER, ...(typeof soc === 'number' && Number.isFinite(soc) ? { initialSocPct: soc } : {}) },
+        label: 'Time set by the instructor: genuine passes, eclipses and ground track from that moment',
+      });
+      if (mode) this.linkModeConfigured = mode;
+      made.schedule.keepState = true;
+      this.pending = made;
+    } catch (e) { return `the time cannot be set: ${(e as Error).message}`; }
+    this.event('time_set', target, { utcMs, rate });
+    return this.sendSchedule(target) ? null : 'no connected target selected';
+  }
+
   // ---------- equipment of the modeled ground station ----------
   private isStationMessage(m: ClientMessage): m is StationMessage {
     return m.type === 'station_switch' || m.type === 'station_dish' || m.type === 'station_fault' || m.type === 'station_rain';
@@ -1406,6 +1430,7 @@ export class Ground implements ReplayHost {
           return null;
         } catch (e) { return `schedule generation failed: ${(e as Error).message}`; }
       }
+      case 'time_set': return this.setTime(m.utcMs, m.rate ?? 1);
       case 'schedule_load_bundled':
         this.pending = this.loadBundled();
         this.event('schedule_loaded_bundled');
