@@ -233,7 +233,10 @@ export interface ImageCatalogEntry {
   imageId: number;
   length: number;
   crc32Hex: string;
+  /** Clock of the craft's computer. */
   capturedUtcMs: number | null;
+  /** The same moment in mission time, or null when it is unknown. It differs when the mission clock was moved or runs faster. */
+  capturedMissionMs: number | null;
   /** In the craft's last image list. */
   onBoard: boolean;
   /** A verified copy is in the ground cache. */
@@ -387,6 +390,17 @@ export interface RadioView {
   carrierDbm: number | null;
   ebN0Db: number | null; marginDb: number | null;
   dopplerHz: number | null;
+}
+
+/** A pass with recorded tracking data, as `/api/tracking` lists it. Times are mission time in UTC. */
+export interface TrackingPass {
+  id: string;
+  target: 'sim' | 'phone';
+  startUtcMs: number; endUtcMs: number;
+  /** Moments recorded, each with angles, frequency, power and C/N0. */
+  samples: number;
+  /** Highest elevation of the dish while the receiver was locked. */
+  maxElevationDeg: number;
 }
 
 /** The true state of the modeled link. Instructor only: it gives away the craft's real position and attitude. */
