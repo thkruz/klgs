@@ -3,7 +3,8 @@ import { type DishConfig, S_BAND_LEO_3M7 } from './antenna-config';
 import type { EquipmentContext } from './context';
 import { dbToLinearPower, linearPowerToDb } from './db';
 import * as dish from './dish';
-import { noiseFigureToK, noiseRiseDb, noiseRiseToK, type SystemNoise, systemNoiseTemperature, thermalNoiseDbm } from './noise';
+import { groundFraction, type PatternRings, patternRings } from './ground-noise';
+import { noiseFigureToK, noiseRiseDb, noiseRiseToK, type SystemNoise, type SystemNoiseInputs, systemNoiseTemperature, T0_K, thermalNoiseDbm } from './noise';
 import { replaceState } from './restore';
 import { SignalOrigin } from './signal-origin';
 import type { dBm, RfCarrier } from './units';
@@ -52,6 +53,8 @@ export interface AntennaRfInput {
 export interface AntennaNoiseInput {
   /** Default: the middle of the receive band. */
   frequencyHz?: number;
+  /** Elevation of boresight, degrees. Without it the ground pickup is the dish's `spilloverK` at every elevation. */
+  elevationDeg?: number;
   /** Gaseous attenuation along the pointing direction, dB. */
   gasAttenuationDb: number;
   /** Rain attenuation along the pointing direction, dB. */
@@ -73,6 +76,9 @@ export type AntennaCondition =
   | { code: 'antenna.polarization-skew'; polarizationDeg: number }
   | { code: 'antenna.frequency-out-of-range'; frequencyHz: number };
 
+/** Frequencies to keep the pattern for. */
+const MAX_RING_FREQUENCIES = 16;
+
 const defaultState = (): AntennaRfState => ({ iceAccumulationDb: 0, skyNoiseRiseDb: 0 });
 const defaultMemory = (): AntennaRfMemory => ({ isLive: false, polarizationDeg: 0, outOfRangeHz: null });
 
@@ -87,6 +93,8 @@ export class Antenna {
   rxOutputs: RfCarrier[] = [];
   /** Radiated carriers: EIRP on boresight, dBm. Take `pointingLossDb` off for each direction. */
   txOutputs: RfCarrier[] = [];
+  /** The pattern in rings at the frequencies used, Hz. It follows from the configuration, so it is not saved. */
+  private readonly ringsAt = new Map<number, PatternRings>();
 
   constructor(
     _ctx: EquipmentContext,
@@ -171,7 +179,7 @@ export class Antenna {
     const { weather = true, sun = weather, ice = weather, aggregate = weather } = include;
     const frequencyHz = input.frequencyHz ?? dish.dishReferenceHz(this.config);
     const feedLossDb = dish.feedLossDb(this.config, frequencyHz) + (ice ? this.state.iceAccumulationDb : 0);
-    const inputs = {
+    const zenith = {
       frequencyHz,
       gasAttenuationDb: input.gasAttenuationDb,
       rainAttenuationDb: weather ? (input.rainAttenuationDb ?? 0) : 0,
@@ -180,6 +188,7 @@ export class Antenna {
       feedPhysicalK: this.config.feedPhysicalK ?? 290,
       receiverK: input.receiverK ?? noiseFigureToK(this.config.lnaNoiseFigureDb ?? 1),
     };
+    const inputs = { ...zenith, spilloverK: zenith.spilloverK + this.lowElevationGroundK(zenith, input.elevationDeg) };
     const aggregateK = aggregate ? (input.aggregateK ?? 0) : 0;
     const withAggregate = (noise: SystemNoise): SystemNoise =>
       aggregateK > 0 ? { ...noise, antennaAtLnaK: noise.antennaAtLnaK + aggregateK, systemK: noise.systemK + aggregateK } : noise;
@@ -189,6 +198,22 @@ export class Antenna {
     // The solar noise that causes this rise at the LNA input, put at the aperture so it passes the feed like sky noise
     const sunK = noiseRiseToK(base.systemK, riseDb) * dbToLinearPower(feedLossDb);
     return withAggregate(systemNoiseTemperature({ ...inputs, sunK }));
+  }
+
+  /**
+   * Ground noise the dish picks up at an elevation above what it picks up at the zenith, K at the aperture. The part of
+   * the pattern that sees the ground does not see the sky.
+   */
+  private lowElevationGroundK(inputs: SystemNoiseInputs, elevationDeg: number | undefined): number {
+    if (elevationDeg === undefined) return 0;
+    let rings = this.ringsAt.get(inputs.frequencyHz);
+    if (!rings) {
+      if (this.ringsAt.size >= MAX_RING_FREQUENCIES) this.ringsAt.clear();
+      rings = patternRings((offAxisDeg) => dish.patternGainDbi(this.config, offAxisDeg, inputs.frequencyHz));
+      this.ringsAt.set(inputs.frequencyHz, rings);
+    }
+    const { skyK } = systemNoiseTemperature(inputs);
+    return Math.max(0, (groundFraction(rings, elevationDeg) - groundFraction(rings, 90)) * (T0_K - skyK));
   }
 
   /** G/T at the LNA input under current conditions, dB/K. */

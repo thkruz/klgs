@@ -103,11 +103,12 @@ export class PathEnvironment {
     return this.fading?.fadeDb(sourceId, frequencyHz, elevationDeg, antenna);
   }
 
-  /** Gas and rain along boresight, for `Antenna.systemNoise`. The host adds `receiverK` and `aggregateK`. */
+  /** The elevation, and gas and rain along boresight, for `Antenna.systemNoise`. The host adds `receiverK` and `aggregateK`. */
   noiseInput(boresight: Direction, frequencyHz: number, tiltDeg?: number): AntennaNoiseInput {
     const elevationDeg = Math.max(this.config.minElevationDeg, boresight.elDeg);
     return {
       frequencyHz,
+      elevationDeg: boresight.elDeg,
       gasAttenuationDb: this.config.gasLossDb(frequencyHz, elevationDeg),
       rainAttenuationDb: rainLossDb(this.config, frequencyHz, elevationDeg, this.rainRateMmH, tiltDeg),
       carrierRainAttenuationDb: rainLossDb(this.config, frequencyHz, boresight.elDeg, this.rainRateMmH, tiltDeg),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { S_BAND_LEO_3M7 as DISH, apertureEfficiency, fnv1a, peakGainDbi, pointingLossDb, randomStreams } from '@klgs/equipment';
+import { S_BAND_LEO_3M7 as DISH, apertureEfficiency, fnv1a, groundFraction, patternGainDbi, patternRings, peakGainDbi, pointingLossDb, randomStreams } from '@klgs/equipment';
 import type { Direction } from '@klgs/equipment';
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import { DEFAULT_GROUND_RADIO, directionBudget, linkState } from '@klgs/space-link';
@@ -91,6 +91,8 @@ describe('gas, rain and noise over elevation', () => {
   /** P.676-13 Annex 1 at 2.245 and 2.067 GHz, 7.5 g/m3, sea level, computed with rftk from the published line data, dB. */
   const GAS = [[5, 0.38156, 0.37821], [10, 0.20081, 0.19908], [40, 0.05518, 0.05471], [90, 0.0355, 0.0352]] as const;
   const loss = (db: number) => 10 ** (-db / 10);
+  /** Ground noise above the 5 K of the zenith, at the LNA input, K. */
+  const LOW_GROUND_K = { 5: 9.3, 10: 4.35, 40: 0, 90: 0 };
 
   it('charges the gas loss of each elevation once in each direction', () => {
     const zenith = at(90);
@@ -109,8 +111,9 @@ describe('gas, rain and noise over elevation', () => {
       const skyK = 275 * (1 - loss(down)) + (2.725 + galacticK) * loss(down);
       const systemK = (skyK + 5) * loss(0.5) + 290 * (1 - loss(0.5)) + lnaK;
       const { noise, down: link } = at(el);
-      expect(noise.skyK).toBeCloseTo(skyK, 2); expect(noise.systemK).toBeCloseTo(systemK, 2);
-      expect(link!.carrierDbw - link!.cn0DbHz).toBeCloseTo(10 * Math.log10(1.380649e-23 * systemK), 3);
+      // The pattern picks up more ground at a low elevation than at the zenith.
+      expect(noise.skyK).toBeCloseTo(skyK, 2); expect(noise.systemK).toBeCloseTo(systemK + LOW_GROUND_K[el], 1);
+      expect(link!.carrierDbw - link!.cn0DbHz).toBeCloseTo(10 * Math.log10(1.380649e-23 * noise.systemK), 3);
       return systemK;
     });
     [103.66, 94.25, 86.37, 85.29].forEach((k, i) => expect(systems[i]).toBeCloseTo(k, 1));
@@ -122,7 +125,10 @@ describe('gas, rain and noise over elevation', () => {
       const dry = at(el); const wet = at(el, 25);
       const rainDb = dry.down!.carrierDbw - wet.down!.carrierDbw; const cn0Db = dry.down!.cn0DbHz - wet.down!.cn0DbHz;
       expect(rainDb).toBeGreaterThan(0); expect(rainDb).toBeLessThan(last); last = rainDb;
-      const drySkyK = dry.noise.skyK; const addedK = (275 - drySkyK) * (1 - loss(rainDb)) * loss(0.5);
+      // The part of the pattern that sees the ground does not see the rain.
+      const rings = patternRings((offAxisDeg) => patternGainDbi(DISH, offAxisDeg, craft.downlink.frequencyHz));
+      const seesSky = 1 - Math.max(0, groundFraction(rings, el) - groundFraction(rings, 90));
+      const drySkyK = dry.noise.skyK; const addedK = (275 - drySkyK) * (1 - loss(rainDb)) * loss(0.5) * seesSky;
       expect(wet.noise.systemK - dry.noise.systemK).toBeCloseTo(addedK, 6);
       expect(cn0Db - rainDb).toBeCloseTo(10 * Math.log10(1 + addedK / dry.noise.systemK), 6); expect(cn0Db).toBeGreaterThan(2 * rainDb);
       const up = dry.up!.carrierDbw - wet.up!.carrierDbw;

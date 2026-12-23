@@ -15,6 +15,7 @@ Path losses for a ground station, and contracts for a composable RF environment:
 
 - The host brings the gas loss (`gasLossDb`) and the share of the slant path that rain fills (`rainPathFactor`). This package ships no dataset, and there is no default rain cell model.
 - Sources give EIRP toward the site and the emitted frequency. `arrivals` are what an isotropic antenna at the site receives, ready for `Antenna` once the host adds `offAxisDeg`.
+- `noiseInput` gives the elevation of boresight, so the antenna adds its ground noise.
 - `noiseInput` and `uplink` use the same path losses. The uplink is charged rain on the path to its target.
 - A carrier with no polarization is charged rain at a tilt of 45 degrees.
 - `authoredRainCellFactor` is an authored single rain cell model, not a published method. A host may pass it as `rainPathFactor`.
