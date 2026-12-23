@@ -218,8 +218,8 @@ describe('mission flow with a scripted sim target', () => {
     expect(s.view!.playback.count).toBe(5);
     expect(s.view!.history.filter((h) => h.playback).length).toBe(5);
     expect(s.view!.stale).toBe(true); // playback frames are not fresh
-    sim.beacon();
-    s = await waitFor(async () => { const x = await state(); return x.view!.stale ? false : x; }, 'fresh frame');
+    // A frame is fresh for 400 ms only, so a slow poll could miss a single one.
+    s = await waitFor(async () => { sim.beacon(); const x = await state(); return x.view!.stale ? false : x; }, 'fresh frame');
     expect(s.view!.playback.freshAfter).toBeGreaterThanOrEqual(1);
     expect(s.view!.contact).toBe('YES');
     expect(id).toBe(1);
@@ -227,6 +227,7 @@ describe('mission flow with a scripted sim target', () => {
   it('retrieves an image only after length and CRC match', async () => {
     sim.mode = 1; sim.chunkSize = 4096;
     const c = op(); await c.opened;
+    await waitFor(async () => { sim.beacon(); return (await state()).view!.canCommand; }, 'contact');
     c.send({ type: 'command', name: 'LIST_IMAGES' });
     await waitFor(async () => cmdOf(await state(), 'LIST_IMAGES')?.stage === 'completed', 'list');
     c.send({ type: 'command', name: 'GET_IMAGE', imageId: 1 });
