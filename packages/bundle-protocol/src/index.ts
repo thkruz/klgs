@@ -13,3 +13,4 @@ export type { Block, BlockOptions, HopCount } from './blocks';
 export * from './bundle';
 export * from './bpsec';
 export * from './bib';
+export * from './tcpcl';
