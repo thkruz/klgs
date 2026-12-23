@@ -67,6 +67,13 @@ const floatEncoding = () => el('FloatDataEncoding', { encoding: 'IEEE754_1985', 
 const enumList = (values: Record<string, string>) =>
   el('EnumerationList', {}, ...Object.entries(values).map(([value, label]) => el('Enumeration', { value, label })));
 
+/** A u64 of Unix epoch milliseconds. Raw times scale gives the seconds of the time type. */
+const timeContent = () => [
+  el('Encoding', { units: 'seconds', scale: '0.001' }, intEncoding(64)),
+  el('ReferenceTime', {}, el('Epoch', {}, 'UNIX')),
+];
+const timeType = (types: Types) => types.add('unix_ms', () => el('AbsoluteTimeParameterType', { name: 'unix_ms' }, ...timeContent()));
+
 /** Yellow limits become the warning range and red limits the critical range. A value outside a range is in alarm. */
 function alarm(id: string): Node | undefined {
   const c = dict.channels.find((x) => x.id === id);
@@ -184,11 +191,11 @@ function imageList(types: Types, parameters: Node[]): { entry: Node; container: 
     ['imageId', 16, 'Id of the stored image.', undefined],
     ['length', 32, 'Length of the image.', 'bytes'],
     ['crc32', 32, 'CRC-32 of the image.', undefined],
-    ['capturedUtcMs', 64, 'Capture time, Unix epoch milliseconds.', 'ms'],
+    ['capturedUtcMs', 64, 'Capture time, sent as Unix epoch milliseconds.', 'ms'],
   ];
   const refs = fields.map(([id, bits, description, unit]) => {
     const name = `VER_list_entry_${id}`;
-    parameters.push(parameter(name, intType(types, bits, unit), description, `list.entry.${id}`));
+    parameters.push(parameter(name, id === 'capturedUtcMs' ? timeType(types) : intType(types, bits, unit), description, `list.entry.${id}`));
     return el('ParameterRefEntry', { parameterRef: name });
   });
   const container = el('SequenceContainer', { name: 'ListImagesEntry', shortDescription: 'One stored image of a LIST_IMAGES answer.' }, el('EntryList', {}, ...refs));
@@ -217,7 +224,7 @@ function telemetry(): Node {
     el('RestrictionCriteria', {}, comparisons.length === 1 ? comparisons[0] : el('ComparisonList', {}, ...comparisons)));
 
   for (const [name, bits, description] of HEADER) parameters.push(parameter(name, intType(types, bits), description));
-  parameters.push(parameter('TM_UTC_MS', intType(types, 64, 'ms'), 'Time the content was sampled, Unix epoch milliseconds.'));
+  parameters.push(parameter('TM_UTC_MS', timeType(types), 'Time the content was sampled, sent as Unix epoch milliseconds.'));
   parameters.push(parameter('TM_PLAYBACK', boolType(types, 1), 'Recorded during loss of contact and sent later.'));
 
   const containers: Node[] = [
@@ -272,13 +279,18 @@ const fixed = (name: string, value: number, bits: number) =>
 const argumentEntry = (argumentRef: string) => el('ArgumentRefEntry', { argumentRef });
 const argument = (name: string, type: string, description: string) => el('Argument', { name, argumentTypeRef: type, shortDescription: description });
 
-interface Meta { name: string; command: CommandEntry; description: string; args: Node[]; entries: Node[] }
+/** The packet data length of a command with these argument bytes: u64 time, u32 command id and u8 opcode come first. */
+const commandLength = (args: CommandArg[]) => 8 + 4 + 1 + args.reduce((sum, a) => sum + TYPE_SIZE[a.type], 0) - 1;
+
+/** length: the packet data length of a command of fixed length; without it the sender gives the argument. */
+interface Meta { name: string; command: CommandEntry; description: string; args: Node[]; entries: Node[]; length?: number }
 
 function metaCommand(m: Meta): Node {
   const { command } = m;
   return el('MetaCommand', { name: m.name, shortDescription: m.description },
     el('LongDescription', {}, `${command.rules} Sent on the ${command.channel} channel.`),
-    el('BaseMetaCommand', { metaCommandRef: 'TC_Command' }),
+    el('BaseMetaCommand', { metaCommandRef: 'TC_Command' }, m.length === undefined ? undefined
+      : el('ArgumentAssignmentList', {}, el('ArgumentAssignment', { argumentName: 'CCSDS_PKT_LEN', argumentValue: String(m.length) }))),
     group('ArgumentList', m.args),
     el('CommandContainer', { name: `${m.name}_Container` },
       el('EntryList', {}, fixed('opcode', command.opcode, 8), ...m.entries),
@@ -293,8 +305,8 @@ function commands(): Node {
   const base = el('MetaCommand', { name: 'TC_Command', abstract: true, shortDescription: 'The header of every command packet.' },
     el('ArgumentList', {},
       argument('CCSDS_SEQ_COUNT', uint('tc_u14', 14), 'Sequence count, set by the sender.'),
-      argument('CCSDS_PKT_LEN', uint('tc_u16', 16), 'Bytes of the data field minus one, set by the sender.'),
-      argument('TC_UTC_MS', uint('tc_u64_ms', 64, 'ms'), 'Time of issue, Unix epoch milliseconds.'),
+      argument('CCSDS_PKT_LEN', uint('tc_u16', 16), 'Bytes of the data field minus one. Assigned by each command of fixed length, else set by the sender.'),
+      argument('TC_UTC_MS', types.add('unix_ms', () => el('AbsoluteTimeArgumentType', { name: 'unix_ms' }, ...timeContent())), 'Time of issue, sent as Unix epoch milliseconds.'),
       argument('commandId', uint('tc_u32', 32), 'Chosen by the ground, unique per mission.')),
     el('CommandContainer', { name: 'TC_Command' },
       el('EntryList', {},
@@ -307,7 +319,7 @@ function commands(): Node {
     const required = c.args.filter((a) => !a.optional);
     const args = required.map((a) => argument(a.id, argumentType(types, c.name, a), a.desc));
     const entries = required.map((a) => argumentEntry(a.id));
-    metas.push(metaCommand({ name: c.name, command: c, description: c.description, args, entries }));
+    metas.push(metaCommand({ name: c.name, command: c, description: c.description, args, entries, length: commandLength(required) }));
 
     // XTCE cannot say that a trailing argument may be left out, so each longer form is a command of its own
     for (const a of c.args.filter((x) => x.optional)) {
@@ -317,7 +329,7 @@ function commands(): Node {
       metas.push(metaCommand({
         name: 'SET_MODE_POWER_SAVE_INTERVAL', command: c, description: 'SET_MODE to POWER_SAVE with the engineering sample interval.',
         args: [argument(a.id, argumentType(types, c.name, a), a.desc)],
-        entries: [fixed('mode', powerSave, 8), argumentEntry(a.id)],
+        entries: [fixed('mode', powerSave, 8), argumentEntry(a.id)], length: commandLength([...required, a]),
       }));
     }
     // the chunk ranges of GET_IMAGE are in PROTOCOL.md, not in the dictionary's argument list

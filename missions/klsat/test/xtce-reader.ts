@@ -47,6 +47,37 @@ class Bits {
 
 const float32 = (raw: bigint) => { const d = new DataView(new ArrayBuffer(4)); d.setUint32(0, Number(raw)); return d.getFloat32(0); };
 
+/** Throws on anything this reader would read wrongly: other encodings, a signed type and encoding that differ, other range forms. */
+function supported(n: Xml) {
+  const { encoding, rangeForm, signed } = n.attrs;
+  if (n.tag === 'IntegerDataEncoding' && !['unsigned', 'twosComplement'].includes(encoding ?? 'unsigned')) throw new Error(`integer encoding ${encoding}`);
+  if (n.tag === 'FloatDataEncoding' && ((encoding ?? 'IEEE754_1985') !== 'IEEE754_1985' || n.attrs.sizeInBits !== '32')) {
+    throw new Error(`float encoding ${encoding} of ${n.attrs.sizeInBits} bits`);
+  }
+  if (rangeForm !== undefined && rangeForm !== 'outside') throw new Error(`range form ${rangeForm}`);
+  if (n.tag === 'IntegerParameterType' || n.tag === 'IntegerArgumentType') {
+    const twos = need(n, 'IntegerDataEncoding').attrs.encoding === 'twosComplement';
+    if (twos !== (signed !== 'false')) throw new Error(`${n.attrs.name}: signed ${signed ?? 'true'} with another encoding`);
+  }
+  n.kids.forEach(supported);
+}
+
+/** The integer encoding of a type, and for a time the line from the sent number to seconds since 1970. */
+function integerOf(type: Xml) {
+  const time = type.tag.startsWith('AbsoluteTime');
+  const holder = time ? need(type, 'Encoding') : type;
+  if (time) {
+    const { units } = holder.attrs;
+    const epoch = path(type, 'ReferenceTime', 'Epoch').text;
+    if ((units ?? 'seconds') !== 'seconds' || epoch !== 'UNIX') throw new Error(`time in ${units} from ${epoch}`);
+  }
+  const { encoding, sizeInBits } = need(holder, 'IntegerDataEncoding').attrs;
+  return {
+    size: Number(sizeInBits ?? 8), twos: encoding === 'twosComplement',
+    scale: time ? Number(holder.attrs.scale ?? 1) : 1, offset: time ? Number(holder.attrs.offset ?? 0) : 0,
+  };
+}
+
 function compare(left: number, operator: string, right: number): boolean {
   if (operator === '==') return left === right;
   if (operator === '>=') return left >= right;
@@ -62,6 +93,7 @@ export interface Decoded {
 
 export function xtceReader(source: string) {
   const root = parseXml(source);
+  supported(root);
   const tm = need(root, 'TelemetryMetaData');
   const types = byName(need(tm, 'ParameterTypeSet').kids);
   const parameters = byName(need(tm, 'ParameterSet').kids);
@@ -103,9 +135,12 @@ export function xtceReader(source: string) {
         value = '';
         for (let i = 0; i < length / 8; i++) value += bits.read(8).toString(16).padStart(2, '0');
       } else {
-        const float = child(type, 'FloatDataEncoding');
-        const raw = bits.read(Number((float ?? need(type, 'IntegerDataEncoding')).attrs.sizeInBits));
-        value = float ? float32(raw) : Number(raw);
+        if (child(type, 'FloatDataEncoding')) value = float32(bits.read(32));
+        else {
+          const { size, twos, scale, offset } = integerOf(type);
+          const raw = bits.read(size);
+          value = Number(twos ? BigInt.asIntN(size, raw) : raw) * scale + offset;
+        }
         seen.set(parameter.attrs.name, value);
       }
       out.push({ name: parameter.attrs.name, alias, value });
@@ -140,6 +175,14 @@ export function xtceReader(source: string) {
     const args = byName(chain.flatMap((m) => child(m, 'ArgumentList')?.kids ?? []));
     const bytes: number[] = [];
     let at = 0;
+    const assigned = new Map(chain.flatMap((m) => {
+      const base = child(m, 'BaseMetaCommand');
+      return (base && child(base, 'ArgumentAssignmentList'))?.kids.map((a) => [a.attrs.argumentName, Number(a.attrs.argumentValue)] as const) ?? [];
+    }));
+    for (const [arg, v] of assigned) {
+      get(args, arg);
+      if (values[arg] !== undefined && values[arg] !== v) throw new Error(`${arg} is assigned ${v}, not ${values[arg]}`);
+    }
     const write = (v: bigint, size: number) => {
       for (let i = size - 1; i >= 0; i--, at++) {
         if (at % 8 === 0) bytes.push(0);
@@ -161,13 +204,16 @@ export function xtceReader(source: string) {
       }
       const list = child(type, 'EnumerationList');
       if (list && !list.kids.some((k) => Number(k.attrs.value) === value)) throw new Error(`${label} ${value} is not in the list`);
-      write(BigInt(value), Number(need(type, 'IntegerDataEncoding').attrs.sizeInBits));
+      const { size, twos, scale, offset } = integerOf(type);
+      const sent = BigInt(type.tag.startsWith('AbsoluteTime') ? Math.round((value - offset) / scale) : value);
+      if ((twos ? BigInt.asIntN(size, sent) : BigInt.asUintN(size, sent)) !== sent) throw new Error(`${label} ${value} is out of range of its encoding`);
+      write(BigInt.asUintN(size, sent), size);
     };
     for (const m of chain) {
       for (const e of path(m, 'CommandContainer', 'EntryList').kids) {
         if (e.tag === 'FixedValueEntry') { write(BigInt(`0x${e.attrs.binaryValue}`), Number(e.attrs.sizeInBits)); continue; }
         const argument = get(args, e.attrs.argumentRef);
-        const value = values[argument.attrs.name];
+        const value = assigned.get(argument.attrs.name) ?? values[argument.attrs.name];
         if (value === undefined) throw new Error(`no value for ${argument.attrs.name}`);
         if (e.tag === 'ArgumentRefEntry') { scalar(argument.attrs.argumentTypeRef, value as number, argument.attrs.name); continue; }
         // an array of aggregates: its length comes from another argument
@@ -186,5 +232,5 @@ export function xtceReader(source: string) {
     return Uint8Array.from(bytes);
   }
 
-  return { root, types, parameters, containers, metas, decode, encode };
+  return { root, types, parameters, argumentTypes, containers, metas, decode, encode };
 }

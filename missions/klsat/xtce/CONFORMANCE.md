@@ -11,8 +11,9 @@ get `SpaceSystem.xsd` from the address in the book and run `xmllint --noout --sc
 | Part | Section | Supported | Test |
 |---|---|---|---|
 | SpaceSystem and Header | 6.1, 6.1.1 | yes; one SpaceSystem, no sub-systems | `is the one the dictionary gives` |
-| Parameter types: integer, float, enumerated, boolean, binary, with units | 6.1.2.1, 6.2.3 | yes | `decodes every telemetry fixture` (units are not tested) |
+| Parameter types: integer, float, enumerated, boolean, binary, with units | 6.1.2.1, 6.2.3 | yes | `decodes every telemetry fixture` (units and labels: `gives the units and enumeration labels`) |
 | Parameters, with the dictionary id as an alias | 6.1.2.2 | yes | `decodes every telemetry fixture` |
+| Times as absolute times: seconds from the UNIX epoch, sent as u64 milliseconds (scale 0.001) | 6.1.2.1, 6.1.3.1 | yes | `decodes every telemetry fixture`, `encodes every command fixture` |
 | Yellow limits as the warning range, red limits as the critical range, on the effective channel values | 6.1.2.1 | yes | `puts the yellow and red limits` |
 | Containers by inheritance, with a restriction on the APID | 6.1.2.3, 6.1.2.3.1 | yes | `decodes every telemetry fixture` |
 | Optional trailing blocks and verification payloads, told apart by the packet data length | 6.1.2.3, 6.2.1 | yes | `decodes every telemetry fixture` |
@@ -36,7 +37,10 @@ get `SpaceSystem.xsd` from the address in the book and run `xmllint --noout --sc
 | SET_MODE is hazardous for SAFE and POWER_SAVE but not for NOMINAL | The whole command carries the warning |
 | The optional interval of SET_MODE and the chunk ranges of GET_IMAGE | Separate commands: `SET_MODE_POWER_SAVE_INTERVAL`, `GET_IMAGE_RANGES` |
 | The settings that each equipment item accepts | One range, 0 to 2, for all items |
-| Sequence count and packet data length of a command | Arguments that the sender must compute |
+| Sequence count of a command, and packet data length of `GET_IMAGE_RANGES` | Arguments that the sender must compute; commands of fixed length assign their packet data length |
+| Yellow and red limits can be overridden by craft and device profiles | The limits are those of the dictionary |
+| `GET_IMAGE_RANGES` sends no number of ranges | `rangeCount` is an XTCE helper that sizes the array; it is not in the packet |
+| SET_GPS is hazardous for switching the receiver off | The whole command carries the warning, as for SET_MODE |
 | Ground limits (`staleAfterMs`, image chunk size, override time, recorder sizes) | Left out, except the override duration as a valid range |
 | Image reassembly and its CRC-32 check, capability messages, control messages | Left out: they are not packet fields |
 | Sensor, craft and GPS channel details such as capability and "measured" or "modeled" | Left out |

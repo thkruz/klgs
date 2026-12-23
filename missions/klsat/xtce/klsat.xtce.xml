@@ -21,12 +21,14 @@
       <IntegerParameterType name="u16" signed="false" sizeInBits="16">
         <IntegerDataEncoding encoding="unsigned" sizeInBits="16"/>
       </IntegerParameterType>
-      <IntegerParameterType name="u64_ms" signed="false" sizeInBits="64">
-        <UnitSet>
-          <Unit>ms</Unit>
-        </UnitSet>
-        <IntegerDataEncoding encoding="unsigned" sizeInBits="64"/>
-      </IntegerParameterType>
+      <AbsoluteTimeParameterType name="unix_ms">
+        <Encoding units="seconds" scale="0.001">
+          <IntegerDataEncoding encoding="unsigned" sizeInBits="64"/>
+        </Encoding>
+        <ReferenceTime>
+          <Epoch>UNIX</Epoch>
+        </ReferenceTime>
+      </AbsoluteTimeParameterType>
       <BooleanParameterType name="bool_1">
         <IntegerDataEncoding encoding="unsigned" sizeInBits="1"/>
       </BooleanParameterType>
@@ -429,7 +431,7 @@
       <Parameter name="CCSDS_SEQ_FLAGS" parameterTypeRef="u2" shortDescription="3: unsegmented."/>
       <Parameter name="CCSDS_SEQ_COUNT" parameterTypeRef="u14" shortDescription="Per APID and sender, wraps 16383 to 0."/>
       <Parameter name="CCSDS_PKT_LEN" parameterTypeRef="u16" shortDescription="Bytes of the data field minus one."/>
-      <Parameter name="TM_UTC_MS" parameterTypeRef="u64_ms" shortDescription="Time the content was sampled, Unix epoch milliseconds."/>
+      <Parameter name="TM_UTC_MS" parameterTypeRef="unix_ms" shortDescription="Time the content was sampled, sent as Unix epoch milliseconds."/>
       <Parameter name="TM_PLAYBACK" parameterTypeRef="bool_1" shortDescription="Recorded during loss of contact and sent later."/>
       <Parameter name="HK_mode" parameterTypeRef="enum_mode" shortDescription="Operating mode of the craft. SAFE skips scheduled captures; POWER_SAVE sleeps between contacts. Set by SET_MODE.">
         <AliasSet>
@@ -941,7 +943,7 @@
           <Alias nameSpace="dictionary" alias="list.entry.crc32"/>
         </AliasSet>
       </Parameter>
-      <Parameter name="VER_list_entry_capturedUtcMs" parameterTypeRef="u64_ms" shortDescription="Capture time, Unix epoch milliseconds.">
+      <Parameter name="VER_list_entry_capturedUtcMs" parameterTypeRef="unix_ms" shortDescription="Capture time, sent as Unix epoch milliseconds.">
         <AliasSet>
           <Alias nameSpace="dictionary" alias="list.entry.capturedUtcMs"/>
         </AliasSet>
@@ -1679,12 +1681,14 @@
       <IntegerArgumentType name="tc_u16" signed="false" sizeInBits="16">
         <IntegerDataEncoding encoding="unsigned" sizeInBits="16"/>
       </IntegerArgumentType>
-      <IntegerArgumentType name="tc_u64_ms" signed="false" sizeInBits="64">
-        <UnitSet>
-          <Unit>ms</Unit>
-        </UnitSet>
-        <IntegerDataEncoding encoding="unsigned" sizeInBits="64"/>
-      </IntegerArgumentType>
+      <AbsoluteTimeArgumentType name="unix_ms">
+        <Encoding units="seconds" scale="0.001">
+          <IntegerDataEncoding encoding="unsigned" sizeInBits="64"/>
+        </Encoding>
+        <ReferenceTime>
+          <Epoch>UNIX</Epoch>
+        </ReferenceTime>
+      </AbsoluteTimeArgumentType>
       <IntegerArgumentType name="tc_u32" signed="false" sizeInBits="32">
         <IntegerDataEncoding encoding="unsigned" sizeInBits="32"/>
       </IntegerArgumentType>
@@ -1830,8 +1834,8 @@
       <MetaCommand name="TC_Command" abstract="true" shortDescription="The header of every command packet.">
         <ArgumentList>
           <Argument name="CCSDS_SEQ_COUNT" argumentTypeRef="tc_u14" shortDescription="Sequence count, set by the sender."/>
-          <Argument name="CCSDS_PKT_LEN" argumentTypeRef="tc_u16" shortDescription="Bytes of the data field minus one, set by the sender."/>
-          <Argument name="TC_UTC_MS" argumentTypeRef="tc_u64_ms" shortDescription="Time of issue, Unix epoch milliseconds."/>
+          <Argument name="CCSDS_PKT_LEN" argumentTypeRef="tc_u16" shortDescription="Bytes of the data field minus one. Assigned by each command of fixed length, else set by the sender."/>
+          <Argument name="TC_UTC_MS" argumentTypeRef="unix_ms" shortDescription="Time of issue, sent as Unix epoch milliseconds."/>
           <Argument name="commandId" argumentTypeRef="tc_u32" shortDescription="Chosen by the ground, unique per mission."/>
         </ArgumentList>
         <CommandContainer name="TC_Command">
@@ -1850,7 +1854,11 @@
       </MetaCommand>
       <MetaCommand name="PING" shortDescription="Asks the craft to answer. Changes nothing on board.">
         <LongDescription>Always allowed by the flight program; in MISSION link mode without contact it is rejected (reason NO_CONTACT) and the ground refuses to send it. Sent on the operator channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="12"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <CommandContainer name="PING_Container">
           <EntryList>
             <FixedValueEntry name="opcode" binaryValue="01" sizeInBits="8"/>
@@ -1860,7 +1868,11 @@
       </MetaCommand>
       <MetaCommand name="SET_MODE" shortDescription="Sets the operating mode of the craft.">
         <LongDescription>Mode 0, 1 or 2. The interval form is valid for mode 2 only. The mode 2 flag and the interval are kept across restarts. A craft with a battery rule refuses NOMINAL with LOW_BATTERY until the battery has recovered. Sent on the operator channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="13"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <ArgumentList>
           <Argument name="mode" argumentTypeRef="enum_mode" shortDescription="New mode: 0 SAFE, 1 NOMINAL, 2 POWER_SAVE."/>
         </ArgumentList>
@@ -1875,7 +1887,11 @@
       </MetaCommand>
       <MetaCommand name="SET_MODE_POWER_SAVE_INTERVAL" shortDescription="SET_MODE to POWER_SAVE with the engineering sample interval.">
         <LongDescription>Mode 0, 1 or 2. The interval form is valid for mode 2 only. The mode 2 flag and the interval are kept across restarts. A craft with a battery rule refuses NOMINAL with LOW_BATTERY until the battery has recovered. Sent on the operator channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="15"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <ArgumentList>
           <Argument name="engineeringIntervalS" argumentTypeRef="SET_MODE_engineeringIntervalS" shortDescription="POWER_SAVE only: seconds between engineering samples recorded while asleep. 0 means none. Default 600 when omitted."/>
         </ArgumentList>
@@ -1891,7 +1907,11 @@
       </MetaCommand>
       <MetaCommand name="CAPTURE" shortDescription="Takes one picture now and stores it on board.">
         <LongDescription>Requires NOMINAL (rejected WRONG_MODE in SAFE and POWER_SAVE). Asynchronous: accepted at once, completed with the image id or rejected HARDWARE_FAILURE (also after a 10 s timeout). A second CAPTURE while one runs is rejected BUSY. Sent on the operator channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="12"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <CommandContainer name="CAPTURE_Container">
           <EntryList>
             <FixedValueEntry name="opcode" binaryValue="03" sizeInBits="8"/>
@@ -1901,7 +1921,11 @@
       </MetaCommand>
       <MetaCommand name="LIST_IMAGES" shortDescription="Asks the craft for the list of stored images. Changes nothing on board.">
         <LongDescription>Completes with the last 255 images (id, length, CRC-32, capture time). Sent on the operator channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="12"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <CommandContainer name="LIST_IMAGES_Container">
           <EntryList>
             <FixedValueEntry name="opcode" binaryValue="04" sizeInBits="8"/>
@@ -1911,7 +1935,11 @@
       </MetaCommand>
       <MetaCommand name="GET_IMAGE" shortDescription="Downloads one stored image, or only some of its chunks, as image chunk packets (APID 8).">
         <LongDescription>The ground reassembles the chunks and checks length and CRC-32. It may reissue GET_IMAGE with a new commandId after an interruption; a craft with the imageRanges capability then takes up to 32 ranges (u16 firstChunk, u16 chunks) after the image id and sends only those chunks. An unknown id is rejected NOT_FOUND. A craft with a radio sends the chunks at its downlink rate; it rejects a fifth picture BUSY, and one that contact cuts off NO_CONTACT. Sent on the operator channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="14"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <ArgumentList>
           <Argument name="imageId" argumentTypeRef="GET_IMAGE_imageId" shortDescription="Id of the stored image."/>
         </ArgumentList>
@@ -1942,7 +1970,11 @@
       </MetaCommand>
       <MetaCommand name="SET_OVERRIDE" shortDescription="Injects a value into a housekeeping channel for a limited time (a simulated failure or condition). The channel reports the injected value with source simulated until it expires, then the previous policy returns.">
         <LongDescription>Instructor channel only; ignores contact. Duration 1 to 600 s. Sent on the instructor channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="19"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <ArgumentList>
           <Argument name="channel" argumentTypeRef="SET_OVERRIDE_channel" shortDescription="Housekeeping channel index (see the telemetry channels in the handbook: 0 BATT_SOC to 6 SUN_ILLUM)."/>
           <Argument name="value" argumentTypeRef="SET_OVERRIDE_value" shortDescription="Value to inject, in the unit of the channel."/>
@@ -1960,7 +1992,11 @@
       </MetaCommand>
       <MetaCommand name="CLEAR_OVERRIDE" shortDescription="Ends an override on a channel at once.">
         <LongDescription>Instructor channel only; ignores contact. Sent on the instructor channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="13"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <ArgumentList>
           <Argument name="channel" argumentTypeRef="CLEAR_OVERRIDE_channel" shortDescription="Housekeeping channel index."/>
         </ArgumentList>
@@ -1974,7 +2010,11 @@
       </MetaCommand>
       <MetaCommand name="SET_GPS" shortDescription="Switches the phone GPS receiver (and the network position provider) on or off, and chooses whether real coordinates are sent.">
         <LongDescription>Both values persist across restart. Defaults: receiver 1, real coordinates 0. Real coordinates are the location of the phone owner and are kept in the session packet log when the switch is on. Sent on the instructor channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="14"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <ArgumentList>
           <Argument name="receiver" argumentTypeRef="enum_receiver" shortDescription="Receiver switch."/>
           <Argument name="realCoordinates" argumentTypeRef="enum_realCoordinates" shortDescription="Whether real coordinates are put into the GPS packet."/>
@@ -1991,7 +2031,11 @@
       </MetaCommand>
       <MetaCommand name="SET_FAULT" shortDescription="Breaks or repairs one part of the simulated hardware. The craft does not report the fault; it shows only through its effects.">
         <LongDescription>Instructor channel only; ignores contact. Only a craft that models its hardware knows it; others reject it as unknown. A fault stays until it is switched off or the flight program restarts. Sent on the instructor channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="14"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <ArgumentList>
           <Argument name="fault" argumentTypeRef="enum_fault" shortDescription="Which failure."/>
           <Argument name="active" argumentTypeRef="enum_active" shortDescription="Whether it is switched on."/>
@@ -2007,7 +2051,11 @@
       </MetaCommand>
       <MetaCommand name="SET_POINTING" shortDescription="Chooses what the craft points at: the Sun, the Earth below it, or nothing.">
         <LongDescription>Only a craft with the pointing capability knows it. It completes when the target is set; the turn itself takes minutes and shows in SUN_ANGLE and NADIR_ANGLE. After a low battery put the craft into SAFE, off and nadir are rejected LOW_BATTERY until the battery has recovered. A restarted craft points at the Sun. Sent on the operator channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="13"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <ArgumentList>
           <Argument name="target" argumentTypeRef="enum_target" shortDescription="What to point at."/>
         </ArgumentList>
@@ -2021,7 +2069,11 @@
       </MetaCommand>
       <MetaCommand name="SET_EQUIPMENT" shortDescription="Sets one piece of equipment: the battery heater, which gyro is used, the downlink rate or the camera cover.">
         <LongDescription>The equipment capability lists the items a craft has; another item or setting is rejected BAD_ARGUMENTS. It completes when the setting is made; whether the equipment follows shows in the telemetry. After a low battery put the craft into SAFE the heater is back at AUTO, and ON is rejected LOW_BATTERY until the battery has recovered. A restarted craft has setting 0 everywhere. Sent on the operator channel.</LongDescription>
-        <BaseMetaCommand metaCommandRef="TC_Command"/>
+        <BaseMetaCommand metaCommandRef="TC_Command">
+          <ArgumentAssignmentList>
+            <ArgumentAssignment argumentName="CCSDS_PKT_LEN" argumentValue="14"/>
+          </ArgumentAssignmentList>
+        </BaseMetaCommand>
         <ArgumentList>
           <Argument name="item" argumentTypeRef="enum_item" shortDescription="Which equipment."/>
           <Argument name="setting" argumentTypeRef="SET_EQUIPMENT_setting" shortDescription="HEATER: 0 automatic, 1 on, 2 off. GYRO: 0 main, 1 spare. DOWNLINK_RATE: 0 high, 1 low. CAMERA_COVER: 0 open, 1 closed."/>

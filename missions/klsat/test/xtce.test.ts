@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import dictionary from '../protocol/dictionary.json';
 import { decode, encode, fromHex, toHex, OPCODE_NAMES } from '../src/codec';
 import type { Command, Packet } from '../src/codec';
-import { itemValues } from '../src/layout';
+import { apidName, expandLayout, itemValues, TM_APIDS } from '../src/layout';
 import { klsatXtce } from '../src/xtce';
 import { child, xtceReader } from './xtce-reader';
 
@@ -36,7 +36,7 @@ describe('XTCE file', () => {
       const read = xtce.decode(bytes);
       const byName = new Map(read.values.map((v) => [v.name, v.value]));
       expect([byName.get('CCSDS_APID'), byName.get('CCSDS_SEQ_COUNT'), byName.get('TM_UTC_MS'), byName.get('TM_PLAYBACK')], name)
-        .toEqual([apid, packet.seq, packet.utcMs, Number(packet.playback)]);
+        .toEqual([apid, packet.seq, packet.utcMs * 0.001, Number(packet.playback)]);
       expect(byName.get('CCSDS_PKT_LEN'), name).toBe(bytes.length - 7);
 
       const own = read.values.filter((v) => v.alias !== undefined && !v.alias.startsWith('list.entry.'));
@@ -55,13 +55,13 @@ describe('XTCE file', () => {
 
       const listed = read.values.filter((v) => v.alias?.startsWith('list.entry.'));
       const images = packet.kind === 'verification' && packet.payload.type === 'list' ? packet.payload.images : [];
-      expect(listed.map((v) => v.value), name).toEqual(images.flatMap((i) => [i.imageId, i.length, i.crc32, i.capturedUtcMs]));
+      expect(listed.map((v) => v.value), name).toEqual(images.flatMap((i) => [i.imageId, i.length, i.crc32, i.capturedUtcMs * 0.001]));
     }
   });
 
   /** The command of the file and its argument values for a command packet of the codec. */
   function call(c: Command, length: number): { name: string; values: Record<string, number | number[][]> } {
-    const values: Record<string, number | number[][]> = { CCSDS_SEQ_COUNT: c.seq, CCSDS_PKT_LEN: length - 7, TC_UTC_MS: c.utcMs, commandId: c.commandId };
+    const values: Record<string, number | number[][]> = { CCSDS_SEQ_COUNT: c.seq, TC_UTC_MS: c.utcMs * 0.001, commandId: c.commandId };
     const fields: Record<string, unknown> = {
       mode: c.mode, engineeringIntervalS: c.engineeringIntervalS, imageId: c.imageId, channel: c.channel, value: c.value, durationS: c.durationS,
       receiver: c.gpsReceiver, realCoordinates: c.gpsReal, fault: c.fault, active: c.active, target: c.pointing, item: c.item, setting: c.setting,
@@ -69,7 +69,8 @@ describe('XTCE file', () => {
     for (const [k, v] of Object.entries(fields)) if (v !== undefined) values[k] = Number(v);
     let name: string = OPCODE_NAMES[c.opcode];
     if (c.engineeringIntervalS !== undefined) name = 'SET_MODE_POWER_SAVE_INTERVAL';
-    if (c.imageRanges) { name = 'GET_IMAGE_RANGES'; values.rangeCount = c.imageRanges.length; values.imageRanges = c.imageRanges; }
+    // the one command of variable length; the others assign their packet data length themselves
+    if (c.imageRanges) { name = 'GET_IMAGE_RANGES'; Object.assign(values, { CCSDS_PKT_LEN: length - 7, rangeCount: c.imageRanges.length, imageRanges: c.imageRanges }); }
     return { name, values };
   }
 
@@ -101,11 +102,11 @@ describe('XTCE file', () => {
   });
 
   it('gives the valid ranges of the arguments', () => {
-    const base = { CCSDS_SEQ_COUNT: 0, CCSDS_PKT_LEN: 0, TC_UTC_MS: 0, commandId: 1 };
+    const base = { CCSDS_SEQ_COUNT: 0, TC_UTC_MS: 0, commandId: 1 };
     const bad: [string, Record<string, number | number[][]>][] = [
       ['SET_MODE', { mode: 3 }], ['GET_IMAGE', { imageId: 0 }], ['SET_OVERRIDE', { channel: 7, value: 0, durationS: 1 }],
       ['SET_OVERRIDE', { channel: 0, value: 0, durationS: 601 }], ['SET_FAULT', { fault: 12, active: 1 }], ['SET_EQUIPMENT', { item: 1, setting: 3 }],
-      ['GET_IMAGE_RANGES', { imageId: 1, rangeCount: 33, imageRanges: [] }],
+      ['GET_IMAGE_RANGES', { CCSDS_PKT_LEN: 0, imageId: 1, rangeCount: 33, imageRanges: [] }],
     ];
     for (const [name, values] of bad) expect(() => xtce.encode(name, { ...base, ...values }), name).toThrow(/range|list/);
   });
@@ -120,6 +121,48 @@ describe('XTCE file', () => {
       };
       expect(read('WarningRange'), c.id).toEqual([c.yellowLow, c.yellowHigh]);
       expect(read('CriticalRange'), c.id).toEqual([c.redLow, c.redHigh]);
+    }
+  });
+
+  const unitOf = (type: ReturnType<typeof xtceReader>['root']) => child(type, 'UnitSet')?.kids[0].text;
+  const labelsOf = (type: ReturnType<typeof xtceReader>['root']) =>
+    Object.fromEntries(child(type, 'EnumerationList')!.kids.map((k) => [k.attrs.value, k.attrs.label]));
+  const enums = dictionary.enums as unknown as Record<string, Record<string, string>>;
+
+  it('gives the units and enumeration labels of the telemetry items', () => {
+    for (const apid of TM_APIDS) {
+      const items = new Map(expandLayout(apid).map((i) => [i.id, i]));
+      const container = xtce.containers.get(apidName(apid).replace(/[^A-Za-z0-9_-]/g, '_'))!;
+      let seen = 0;
+      for (const entry of child(container, 'EntryList')!.kids) {
+        if (entry.tag !== 'ParameterRefEntry') continue;
+        const parameter = xtce.parameters.get(entry.attrs.parameterRef)!;
+        const item = items.get(child(parameter, 'AliasSet')!.kids[0].attrs.alias)!;
+        const type = xtce.types.get(parameter.attrs.parameterTypeRef)!;
+        expect(unitOf(type), item.id).toBe(item.unit);
+        if (item.enum) expect(labelsOf(type), item.id).toEqual(enums[item.enum]);
+        seen++;
+      }
+      expect(seen).toBe(items.size);
+    }
+    for (const c of dictionary.channels) {
+      const type = xtce.types.get(xtce.parameters.get(c.id.includes('_') ? c.id : `HK_${c.id}`)!.attrs.parameterTypeRef)!;
+      expect(unitOf(type) ?? '', c.id).toBe(c.unit.replace('degC', '\u00b0C'));
+    }
+  });
+
+  it('gives the units and enumeration labels of the arguments', () => {
+    // the arguments whose labels are an enum of the dictionary; the others list their values themselves
+    const enumOf: Record<string, string> = { mode: 'mode', fault: 'fault', target: 'pointing', item: 'equipment' };
+    for (const command of dictionary.commands) {
+      for (const a of command.args as { id: string; unit?: string; optional?: boolean; values?: Record<string, string> }[]) {
+        const meta = xtce.metas.get(a.optional ? 'SET_MODE_POWER_SAVE_INTERVAL' : command.name)!;
+        const argument = child(meta, 'ArgumentList')!.kids.find((k) => k.attrs.name === a.id)!;
+        const type = xtce.argumentTypes.get(argument.attrs.argumentTypeRef)!;
+        const at = `${command.name} ${a.id}`;
+        expect(unitOf(type), at).toBe(a.unit);
+        if (a.values) expect(labelsOf(type), at).toEqual(enumOf[a.id] ? enums[enumOf[a.id]] : a.values);
+      }
     }
   });
 
