@@ -98,7 +98,7 @@ export interface Resend { record: CommandRecord; refused: string | null }
 export const COMMAND_LOG_SIZE = 200;
 /** Longest reason kept for a hold or an override. */
 export const REASON_LENGTH = 200;
-const reasonText = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, REASON_LENGTH) : '');
+export const reasonText = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, REASON_LENGTH) : '');
 
 /**
  * Command ids. They stay unique across restarts, because the spacecraft remembers the last ones it saw: the first id follows from the

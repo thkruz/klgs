@@ -110,6 +110,21 @@ The CYBER position or the instructor can stop commands to a spacecraft with a ho
 - FLIGHT or the instructor can send a single command through the hold and must give a reason. The hold stays in force.
 - Every try to send a command is logged with its console, position and result.
 
+## Command queue
+
+An operator can queue commands for a spacecraft before contact. The ground sends them in order once contact starts. The console message is `command_queue`, and the view shows the queue in `commandQueue`.
+
+- A queued command passes the same checks as a direct one: position, arguments, confirmation, hold and target. The checks run when it is queued and again when it is sent. A hazardous command needs its typed confirmation when it is queued.
+- The queue sends only while commands are permitted, and only after a fresh housekeeping packet of the present connection.
+- One command goes out at a time. The next one follows when the spacecraft reports the last one completed.
+- A rejection, a refusal, or 20 seconds without an answer pauses the queue, and the view says why. An operator then resumes, skips the command or clears the queue. Nothing is sent again without that decision.
+- Resuming after a missing answer sends the same command number, so a spacecraft that did receive it does not act twice.
+- A command hold stops the whole queue. The queue goes on when the hold is lifted. SAFE can still be sent directly.
+- A command can have an expiry of up to 7 days. One that is not sent by then is dropped, and the log says so.
+- A queue holds at most 30 commands. The instructor's simulator commands cannot be queued, and a replay has no queue.
+- To change the queue, a position needs the authority to send the commands it changes. Every action is logged with its console and position.
+- A restarted server keeps the queue. If a command was waiting for its answer, the queue is paused.
+
 ## Security log
 
 The CYBER and FLIGHT positions and the instructor get a log of refused connections and requests, spacecraft connections, tries without authority, command holds and overrides, unreadable packets, and answers to commands this ground did not send. The same event within a minute raises the count of its row. The log holds network addresses but never a pairing token.
