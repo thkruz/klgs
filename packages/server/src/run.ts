@@ -30,7 +30,7 @@ export async function run(opts: RunOptions = {}) {
     // KLSAT_NEW_SESSION=1 never resumes; KLSAT_RESUME_SESSION=<id> adopts a session that predates current-run.json
     // (also needs KLSAT_SCHEDULE_FILE when its mission.json lacks the schedule)
     newSession: env.KLSAT_NEW_SESSION === '1', listenS: env.KLSAT_LISTEN_S ? Number(env.KLSAT_LISTEN_S) : undefined,
-    resumeSession: env.KLSAT_RESUME_SESSION || undefined,
+    resumeSession: env.KLSAT_RESUME_SESSION || undefined, network: env.KLSAT_NETWORK === '1',
   });
   const g = srv.ground;
   console.log(`KLSAT-1 ground station, mission ${g.missionId}${g.resumed ? ' (resumed)' : ''}`);

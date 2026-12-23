@@ -27,6 +27,7 @@ import { TargetTelemetry } from '@klgs/mission/telemetry';
 import { KLSAT_TELEMETRY, autonomyOf, equipmentOf, enumName as name, sensorSources, thermalOf } from '@klgs/mission-klsat/telemetry';
 import type { TelemetryKind } from '@klgs/mission-klsat/telemetry';
 import { TokenStore } from './pairing';
+import { CommandNetwork } from './commandNetwork';
 import { ImageCache } from '@klgs/payload/imageCache';
 import { AttitudeResolver } from './attitudeResolver';
 import { HistoryStore, channelCatalog, ingestFile } from './history';
@@ -96,6 +97,8 @@ export interface GroundOptions {
   newSession?: boolean;
   /** adopt a session that predates current-run.json (KLSAT_RESUME_SESSION=<id>) */
   resumeSession?: string;
+  /** send commands through a simulated ground network, see commandNetwork.ts (default false; KLSAT_NETWORK=1) */
+  network?: boolean;
 }
 
 /** An image transfer without a new chunk for this long is over. */
@@ -263,6 +266,13 @@ export class Ground implements ReplayHost {
       this.schedule = s.schedule; this.scheduleMeta = s.meta; this.scheduleSource = s.source;
     }
     this.writeMissionConfig();
+    if (opts.network) this.network = new CommandNetwork({
+      startMs: this.now(), onUplink: (id, bytes) => this.uplink(id, bytes),
+      onRecord: (machine, r) => {
+        this.append('bundles.jsonl', JSON.stringify({ machine, ...r }));
+        if (r.action === 'dropped') this.event('bundle_dropped', undefined, { machine, reason: r.reason, source: r.bundle?.source, destination: r.bundle?.destination, sequence: r.bundle?.sequence });
+      },
+    });
     this.proc = this.makeProcedureRunner();
     this.replay = new Replay(this, opts.sessionsDir, this.missionId, this.now);
     if (this.resumePlan) {
@@ -560,6 +570,10 @@ export class Ground implements ReplayHost {
   }
   /** Called by the server's broadcast timer: send the next waiting command when it may go. */
   queueTick() { this.queues.sim.tick(); this.queues.phone.tick(); }
+  /** The simulated network between mission control and the uplink. Null when commands go straight to the uplink. */
+  readonly network: CommandNetwork | null = null;
+  /** Called by the server's broadcast timer: commands that came through the network go up. */
+  networkTick() { this.network?.tick(this.now()); }
   private handleHold(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'contact_hold' }>): string | null {
     if (role !== 'instructor' && position !== 'FLIGHT') return 'the hold setting belongs to FLIGHT or the instructor';
     const id = m.target ?? this.selected;
@@ -756,9 +770,9 @@ export class Ground implements ReplayHost {
       send: (bytes, cmd) => {
         const s = this.t[id];
         if (!INSTRUCTOR_OPS.has(cmd.opcode) && !this.commanding[id].find(cmd.commandId)?.auto) s.contacts.commandSent(cmd.commandId);
-        if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link!.send(bytes);
-        this.ifaces.tx(id, bytes.length, true);
-        this.logPacket('tx', id, bytes, summarize(cmd));
+        // The instructor's commands are not part of the simulated ground segment.
+        if (this.network && (id === 'sim' || id === 'phone') && !INSTRUCTOR_OPS.has(cmd.opcode)) this.network.send(id, bytes, this.now());
+        else this.uplink(id, bytes);
       },
       // saved at once: after a crash a sent command could not be resent or matched to its verification, and a hold must stay in force
       event: (kind, detail) => {
@@ -773,6 +787,20 @@ export class Ground implements ReplayHost {
         this.saveRun();
       },
     }, saved);
+  }
+  /** A command reaches the transmitter. The craft can be gone since the command left mission control. */
+  private uplink(id: TargetId, bytes: Uint8Array) {
+    const s = this.t[id];
+    let cmd: Command;
+    try { cmd = decode(bytes) as Command; } catch (e) {
+      if (!(e instanceof CodecError)) throw e;
+      this.event('uplink_lost', id, { reason: `not a command: ${e.message}` });
+      return;
+    }
+    if (!s.link) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'no connection to the craft' }); return; }
+    if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link.send(bytes);
+    this.ifaces.tx(id, bytes.length, true);
+    this.logPacket('tx', id, bytes, summarize(cmd));
   }
   /**
    * When the last sign of life of a GET_IMAGE arrived: a picture takes longer than the answer to other commands. The craft sends
@@ -1408,7 +1436,7 @@ export class Ground implements ReplayHost {
       ...(this.opts.station && !viewing ? { station: { ...this.opts.station.view(), canOpen: this.stationControl(role, position, viewing) } } : {}),
       replay: this.replay.current(),
     };
-    if (seesSecurity(role, position)) { snap.security = this.securityLog.view(); snap.incidents = this.incidents.view(); }
+    if (seesSecurity(role, position)) { snap.security = this.securityLog.view(); snap.incidents = this.incidents.view(); if (this.network) snap.network = this.network.view(); }
     if (role === 'instructor') {
       const id = sel;
       const s = id ? this.t[id] : null;

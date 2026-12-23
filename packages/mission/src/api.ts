@@ -456,6 +456,18 @@ export interface View {
   procedures: ProcedureView;
 }
 
+/** The simulated ground network between mission control and the uplink. */
+export interface NetworkView {
+  machines: { id: string; site: string; ip: string; name: string | null; /** Bundle node number. */ node: number | null }[];
+  /** Frames that a capture export would hold now. */
+  frames: number;
+  /** Last lines of the bundle logs of all machines, oldest first. The mission folder has all of them in bundles.jsonl. */
+  bundles: {
+    atMs: number; machine: string; action: 'created' | 'received' | 'forwarded' | 'delivered' | 'retry' | 'dropped'; reason: string | null;
+    over: 'tcpcl' | 'ltp' | null; source: string | null; destination: string | null; sequence: string | null; integrity: string | null; bytes: number;
+  }[];
+}
+
 export interface InstructorView {
   channels: ChannelFull[];
   history: HistoryFull[];
@@ -503,6 +515,8 @@ export interface Snapshot {
   security?: SecurityEvent[];
   /** Security incidents, newest first. Sent to the consoles that get the security log. */
   incidents?: Incident[];
+  /** The simulated network that carries the commands. Sent to the consoles that get the security log, and absent when it is off. */
+  network?: NetworkView;
   /** True when this console views the replay target (it opened the replay or chose it); other consoles keep their live target. */
   replayViewing: boolean;
   instructor?: InstructorView;

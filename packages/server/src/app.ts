@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { ClientMessage, ConsolePosition, Role, TargetId } from '@klgs/mission/api';
 import { parsePosition } from './positions';
+import { seesSecurity } from '@klgs/mission/security';
 import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
 import { Ground } from './ground';
 import type { FlightLink } from './ground';
@@ -35,6 +36,8 @@ export interface ServerOptions {
   newSession?: boolean;
   /** adopt a session that predates current-run.json */
   resumeSession?: string;
+  /** send commands through a simulated ground network (default false) */
+  network?: boolean;
 }
 
 export interface RunningServer {
@@ -79,7 +82,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     schedulesDir: opts.schedulesDir ?? join(groundRoot, 'schedules'),
     devToken: opts.devToken ?? process.env.KLSAT_DEV_TOKEN ?? undefined,
     port: opts.port ?? 8787, hosts: opts.hosts ?? ['localhost', ...hostAddresses()],
-    frameStaleMs: opts.frameStaleMs, autoListMinMs: opts.autoListMinMs,  liveSchedule: opts.liveSchedule, ootkVersion, newSession: opts.newSession, listenS: opts.listenS, resumeSession: opts.resumeSession,
+    frameStaleMs: opts.frameStaleMs, autoListMinMs: opts.autoListMinMs,  liveSchedule: opts.liveSchedule, ootkVersion, newSession: opts.newSession, listenS: opts.listenS, resumeSession: opts.resumeSession, network: opts.network,
   });
 
   await ground.restoreHistory();
@@ -145,6 +148,17 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
         const a = url.searchParams.get('apid'); const apid = a !== null && /^\d+$/.test(a) ? Number(a) : null;
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end(JSON.stringify(ground.packetStore.reply(target, apid, ground.now(), dictionary.limits.staleAfterMs)));
+        return;
+      }
+      if (p === '/api/network/capture' && ground.network) {
+        const position = parsePosition(url.searchParams.get('pos')), site = url.searchParams.get('site') ?? undefined;
+        const refuse = (code: number, text: string) => { res.writeHead(code, { 'content-type': 'text/plain' }); res.end(text); };
+        if (!position) { refuse(400, 'unknown position'); return; }
+        if (!seesSecurity(url.searchParams.get('role') === 'instructor' ? 'instructor' : 'operator', position)) { refuse(403, 'this position does not see the security log'); return; }
+        if (site !== undefined && !ground.network.sites.includes(site)) { refuse(400, 'unknown site'); return; }
+        const file = ground.network.capture({ site, withKeys: url.searchParams.get('keys') === '1', comment: `Simulated ground network, mission ${ground.missionId}` });
+        res.writeHead(200, { 'content-type': 'application/x-pcapng', 'content-disposition': `attachment; filename="${ground.missionId}-${site ?? 'network'}.pcapng"`, 'cache-control': 'no-store' });
+        res.end(file);
         return;
       }
       if (p === '/flight') { res.writeHead(426); res.end('WebSocket only'); return; }
@@ -247,7 +261,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     ws.send(JSON.stringify(ground.snapshot(me.role, boundPort, me.position, ws)));
     for (const n of ground.takeNotices()) ws.send(JSON.stringify({ type: 'notice', level: 'info', text: n }));
   }
-  const timer = setInterval(() => { ground.holdTick(); ground.radioTick(); ground.queueTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
+  const timer = setInterval(() => { ground.holdTick(); ground.radioTick(); ground.queueTick(); ground.networkTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
 
   await new Promise<void>((ok, fail) => {
     server.once('error', fail);
