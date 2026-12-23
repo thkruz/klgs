@@ -7,6 +7,8 @@ const { ACK, FIN, PSH, RST, SYN } = TCP_FLAG;
 const WINDOW = 64240;
 const FIRST_RETRY_MS = 1000;
 const MAX_RETRIES = 5;
+/** How long a side that closed waits for the other side to close. */
+const CLOSE_WAIT_MS = 60_000;
 
 const add = (seq: number, n: number): number => (seq + n) >>> 0;
 /** Signed distance from b to a, across the wrap at 2^32. */
@@ -61,6 +63,7 @@ function push(h: TcpHost, c: Connection, flags: number, data: Uint8Array): void 
 function setTimer(h: TcpHost, c: Connection): void {
   c.timer++;
   if (c.sent.length) h.retryAfter(c, FIRST_RETRY_MS * 2 ** c.retries);
+  else if (c.finSent && !c.peerDone) h.retryAfter(c, CLOSE_WAIT_MS);
 }
 
 const acknowledge = (h: TcpHost, c: Connection): void => h.transmit(c, { seq: c.next, ack: c.expected, flags: ACK, data: NOTHING });
@@ -91,10 +94,9 @@ function finish(h: TcpHost, c: Connection, reason: CloseReason): void {
   if (!c.told && c.state !== 'syn-received') { c.told = true; h.closed(c, reason); }
 }
 
-/** The retry timer ran out: sends everything without an answer again, or gives up. */
+/** The timer ran out: sends everything without an answer again, or gives up. */
 export function retry(h: TcpHost, c: Connection): void {
-  if (!c.sent.length) return;
-  if (c.retries >= MAX_RETRIES) { finish(h, c, 'timeout'); return; }
+  if (!c.sent.length || c.retries >= MAX_RETRIES) { finish(h, c, 'timeout'); return; }
   c.retries++;
   for (const s of c.sent) h.transmit(c, { ...s, ack: s.flags & ACK ? c.expected : 0 });
   setTimer(h, c);
@@ -109,7 +111,12 @@ export function refuse(h: TcpHost, p: TcpPacket): void {
 }
 
 export function receive(h: TcpHost, c: Connection, p: TcpPacket): void {
-  if (p.flags & RST) { finish(h, c, c.state === 'syn-sent' ? 'refused' : 'reset'); return; }
+  if (p.flags & RST) {
+    // A reset with other numbers is old or forged.
+    if (c.state === 'syn-sent') { if (p.flags & ACK && p.ack === c.next) finish(h, c, 'refused'); }
+    else if (p.seq === c.expected) finish(h, c, 'reset');
+    return;
+  }
   if (c.state === 'syn-sent') {
     if ((p.flags & (SYN | ACK)) !== (SYN | ACK) || p.ack !== c.next) return;
     c.expected = add(p.seq, 1); c.sent = []; c.retries = 0; c.state = 'open';

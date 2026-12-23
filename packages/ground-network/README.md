@@ -47,11 +47,12 @@ A program is an object with the methods of `App`. It gets a `Host` to send, conn
 
 ## Choices to know about
 
-- **Save between calls.** Call `save` after `advanceTo`, not from inside a program. A packet on its way is saved and arrives once. A packet that arrived is not delivered again.
+- **Save between calls.** `save`, `advanceTo` and `setPower` throw an error when a program or `onFrame` calls them, because an event can be half done at that moment. A packet on its way is saved and arrives once. A packet that arrived is not delivered again.
 - **Power.** A machine that is switched off loses its connections, timers and extra ports without telling the other end. It keeps `host.state`.
 - **Capture point.** `onFrame` gives the frames on the local network of a site, as a mirror port of its switch would. A packet between two sites appears once at each site.
 - **Order.** Packets on one path never overtake each other.
-- **Close.** When the other end closes, this end can send nothing more. Data after the first gap is dropped and sent again by the other end.
+- **Close.** When the other end closes, this end can send nothing more. A side that closed waits 60 s for the other side and then reports `timeout`. The side that closes first does not keep the connection afterwards (no TIME_WAIT), so a lost last acknowledgment shows as a reset in the capture. Data after the first gap is dropped and sent again by the other end.
+- **Silent connections.** As in real TCP without keep-alive messages, a connection with nothing to send does not notice that the other end is gone. A program that waits for an answer needs its own time limit.
 - **Names.** The name server does not answer for a name that is not in its table.
 
 ## What is not supported

@@ -30,6 +30,6 @@ export function checkSpec(spec: NetworkSpec): void {
   for (const l of spec.links ?? []) {
     for (const id of l.between) if (!sites.has(id)) fail(`link to an unknown site: ${id}`);
     if (l.between[0] === l.between[1]) fail(`link from ${l.between[0]} to itself`);
-    if (!(l.latencyMs >= 0) || !((l.jitterMs ?? 0) >= 0) || !((l.loss ?? 0) >= 0 && (l.loss ?? 0) <= 1)) fail(`bad delay or loss on link ${l.between.join(' - ')}`);
+    if (![l.latencyMs, l.jitterMs ?? 0].every((x) => Number.isFinite(x) && x >= 0) || !((l.loss ?? 0) >= 0 && (l.loss ?? 0) <= 1)) fail(`bad delay or loss on link ${l.between.join(' - ')}`);
   }
 }

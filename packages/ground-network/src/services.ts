@@ -86,38 +86,64 @@ export function nameClient(o: { server: string; names: string[]; everyMs: number
   };
 }
 
-/** Accepts one line of JSON on each connection and keeps the latest per machine in `state.latest`. */
+/** Accepts lines of JSON, answers each one, and keeps the latest per machine in `state.latest`. */
 export function statusCollector(o: { port: number }): App {
   const MAX_LINE = 4096;
+  /** The start of a line per connection, one character per byte, so a split UTF-8 character stays whole. */
+  const partial = (h: Host): Record<string, string> => (h.state.partial ??= {}) as Record<string, string>;
+  const accept = (h: Host, line: string): string => {
+    let status: Json;
+    try { status = JSON.parse(text(Uint8Array.from(line, (c) => c.charCodeAt(0)))) as Json; } catch { return 'error\n'; }
+    if (typeof status === 'object' && status && !Array.isArray(status) && typeof status.machine === 'string') {
+      // A list, because a machine name from the network must not become an object key.
+      const { machine } = status, others = ((h.state.latest ?? []) as { machine: string }[]).filter((x) => x.machine !== machine);
+      h.state.latest = [...others, { machine, atMs: h.nowMs, status }].slice(-100);
+    }
+    return 'ok\n';
+  };
   return {
     tcp: [o.port],
+    start: (h) => { h.state.partial = {}; },
     data: (h, c, data) => {
-      const partial = (h.state.partial ??= {}) as Record<string, string>, line = (partial[c] ?? '') + text(data);
-      if (line.length > MAX_LINE) { delete partial[c]; h.end(c); return; }
-      if (!line.endsWith('\n')) { partial[c] = line; return; }
-      delete partial[c];
-      let status: Json;
-      try { status = JSON.parse(line) as Json; } catch { h.write(c, new TextEncoder().encode('error\n')); return; }
-      if (typeof status === 'object' && status && !Array.isArray(status) && typeof status.machine === 'string') {
-        // A list, because a machine name from the network must not become an object key.
-        const others = ((h.state.latest ?? []) as { machine: string }[]).filter((x) => x.machine !== status.machine);
-        h.state.latest = [...others, { machine: status.machine, atMs: h.nowMs, status }].slice(-100);
-      }
-      h.write(c, new TextEncoder().encode('ok\n'));
+      const lines = ((partial(h)[c] ?? '') + Array.from(data, (b) => String.fromCharCode(b)).join('')).split('\n');
+      const rest = lines.pop()!;
+      for (const line of lines) h.write(c, new TextEncoder().encode(accept(h, line)));
+      if (rest.length > MAX_LINE) h.end(c);
+      if (rest && rest.length <= MAX_LINE) partial(h)[c] = rest; else delete partial(h)[c];
     },
-    close: (h, c) => { delete (h.state.partial as Record<string, string> | undefined)?.[c]; },
+    close: (h, c) => { delete partial(h)[c]; },
   };
 }
 
-/** Reports to a collector: connects, sends one line, waits for the answer and closes. */
-export function statusReporter(o: { collector: string; port: number; everyMs: number }): App {
+/**
+ * Reports to a collector: connects, sends one line, waits for the answer and closes.
+ * A report without an answer after `answerMs` (default 30 s) counts once in `state.failed`.
+ */
+export function statusReporter(o: { collector: string; port: number; everyMs: number; answerMs?: number }): App {
+  /** Takes a connection off the list of reports without an answer. False if it was not on it. */
+  const settle = (h: Host, c: number): boolean => {
+    const waiting = (h.state.waiting ?? []) as number[];
+    h.state.waiting = waiting.filter((x) => x !== c);
+    return waiting.includes(c);
+  };
+  const fail = (h: Host, reason: string): void => { count(h, 'failed'); h.state.lastFailure = reason; };
+  const routine = every(o.everyMs, (h) => {
+    const c = h.connect(o.collector, o.port);
+    h.state.waiting = [...(h.state.waiting as number[]), c];
+    h.after(o.answerMs ?? 30_000, 'give up', c);
+  });
   return {
-    ...every(o.everyMs, (h) => { h.connect(o.collector, o.port); }),
+    start: (h) => { h.state.waiting = []; routine.start?.(h); },
+    timer: (h, name, value) => {
+      if (name === 'work') routine.timer?.(h, name, value);
+      else if (settle(h, value as number)) { fail(h, 'no answer'); h.end(value as number); }
+    },
     open: (h, c) => {
+      if (!(h.state.waiting as number[]).includes(c)) return;
       count(h, 'sent');
       h.write(c, new TextEncoder().encode(`${JSON.stringify({ machine: h.machine.id, status: 'ok', sequence: h.state.sent })}\n`));
     },
-    data: (h, c) => { count(h, 'answered'); h.end(c); },
-    close: (h, _c, reason) => { if (reason !== 'finished') { count(h, 'failed'); h.state.lastFailure = reason; } },
+    data: (h, c) => { if (settle(h, c)) { count(h, 'answered'); h.end(c); } },
+    close: (h, c, reason) => { if (settle(h, c)) fail(h, reason); },
   };
 }

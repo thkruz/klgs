@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { GroundNetwork } from '../src/index';
+import { TCP_FLAG } from '@klgs/packet-capture';
+import { GroundNetwork, statusCollector, statusReporter } from '../src/index';
+import { receive } from '../src/tcp';
+import type { Connection, TcpHost } from '../src/tcp';
 import type { App, NetworkSpec, SiteFrame } from '../src/index';
 import { asText, quiet, START, twoSites } from './spec';
 
@@ -136,6 +139,78 @@ describe('TCP', () => {
   });
 });
 
+describe('TCP that goes wrong', () => {
+  it('never leaves a closed connection behind on a bad link', () => {
+    // The FIN of the other end can be lost for good after ours was acknowledged.
+    let opened = 0, closed = 0;
+    const server = recorder({ tcp: [4556] }).app;
+    const client: App = {
+      open: (h, c) => { h.end(c); },
+      close: () => { closed++; },
+      start: (h) => h.after(0, 'next'),
+      timer: (h) => { opened++; h.connect('modem', 4556); if (opened < 3000) h.after(1000, 'next'); },
+    };
+    const net = new GroundNetwork(quiet(twoSites({ ops: { test: client }, modem: { test: server }, loss: 0.4 })), { startMs: START, seed: 3 });
+    net.advanceTo(START + 4_000_000);
+    expect([opened, closed]).toEqual([3000, 3000]);
+  }, 30_000);
+
+  it('ignores a reset with wrong numbers', () => {
+    const closed: string[] = [];
+    const host = { closed: (_c, reason) => { closed.push(reason); }, remove: () => undefined } as Partial<TcpHost> as TcpHost;
+    const c = (state: Connection['state']): Connection => ({
+      id: 1, app: 'test', port: 1, peer: { ip: '192.0.2.10', port: 2 }, incoming: false, state, next: 100, expected: 500,
+      waiting: [], sent: [], ending: false, finSent: false, peerDone: false, told: false, retries: 0, timer: 0,
+    });
+    const reset = (seq: number, ack: number, flags: number) => ({ kind: 'tcp' as const, from: '192.0.2.10', to: '192.0.2.11', fromPort: 2, toPort: 1, id: 0, ttl: 64, seq, ack, flags, data: new Uint8Array(0) });
+    receive(host, c('open'), reset(501, 0, TCP_FLAG.RST));
+    receive(host, c('syn-sent'), reset(0, 99, TCP_FLAG.RST | TCP_FLAG.ACK));
+    receive(host, c('syn-sent'), reset(0, 100, TCP_FLAG.RST));
+    expect(closed).toEqual([]);
+    receive(host, c('open'), reset(500, 0, TCP_FLAG.RST));
+    receive(host, c('syn-sent'), reset(0, 100, TCP_FLAG.RST | TCP_FLAG.ACK));
+    expect(closed).toEqual(['reset', 'refused']);
+  });
+});
+
+describe('status reports', () => {
+  it('counts a report without an answer once, and leaves no connection behind', () => {
+    const slow: App = { tcp: [9000], data: () => undefined };
+    const spec = quiet(twoSites({ ops: { test: statusReporter({ collector: 'modem', port: 9000, everyMs: 20_000, answerMs: 5000 }) }, modem: { test: slow } }));
+    const net = new GroundNetwork(spec, { startMs: START });
+    for (let t = 0; t < 10; t++) { net.advanceTo(START + t * 20_000 + 19_000); net.setPower('modem', false); net.setPower('modem', true); }
+    net.advanceTo(START + 199_900);
+    const { sent, failed, answered, waiting } = net.host('ops', 'test').state;
+    expect(sent).toBe(10);
+    expect(Number(failed) + (waiting as number[]).length).toBe(10);
+    expect(answered).toBeUndefined();
+    net.setPower('modem', false);
+    net.advanceTo(START + 1_000_000);
+    const saved = JSON.parse(net.save()) as { machines: { ops: { connections: unknown[] } } };
+    expect(saved.machines.ops.connections.length).toBeLessThanOrEqual(5);
+  });
+
+  it('reads lines that are split inside a character or share a segment', () => {
+    const { app, log } = recorder();
+    const net = new GroundNetwork(quiet(twoSites({ ops: { test: app }, modem: { test: statusCollector({ port: 9000 }) } })), { startMs: START });
+    const h = net.host('ops', 'test'), c = h.connect('modem', 9000), line = new TextEncoder().encode('{"machine":"é"}\n{"machine":"b"}\n');
+    h.write(c, line.slice(0, 13)); h.write(c, line.slice(13));
+    net.advanceTo(START + 1000);
+    expect((net.host('modem', 'test').state.latest as { machine: string }[]).map((x) => x.machine)).toEqual(['é', 'b']);
+    expect(log.slice(1)).toEqual(['data 3', 'data 3']);
+  });
+
+  it('forgets a half line at a power cut', () => {
+    const net = new GroundNetwork(quiet(twoSites({ ops: { test: {} }, modem: { test: statusCollector({ port: 9000 }) } })), { startMs: START });
+    const h = net.host('ops', 'test');
+    h.write(h.connect('modem', 9000), new TextEncoder().encode('{"mach'));
+    net.advanceTo(START + 1000);
+    expect(Object.keys(net.host('modem', 'test').state.partial as object)).toHaveLength(1);
+    net.setPower('modem', false); net.setPower('modem', true);
+    expect(net.host('modem', 'test').state.partial).toEqual({});
+  });
+});
+
 describe('power', () => {
   it('keeps the state, drops the timers and starts the programs again', () => {
     let starts = 0;
@@ -176,6 +251,32 @@ describe('save and restore', () => {
     expect(b.log).toEqual(['datagram one']);
   });
 
+  it('keeps a status that looks like saved bytes', () => {
+    const { app } = recorder(), spec = twoSites({ ops: { test: app } });
+    const net = new GroundNetwork(spec, { startMs: START }), h = net.host('ops', 'test');
+    const lines = ['{"machine":"a","$bytes":"%%%"}', '{"machine":"b","$bytes":"aGk="}', '{"machine":"c","$$bytes":{"$bytes":1}}'];
+    h.write(h.connect('services', 8080), new TextEncoder().encode(`${lines.join('\n')}\n`));
+    net.advanceTo(START + 1000);
+    const again = GroundNetwork.restore(spec, net.save());
+    const latest = again.host('services', 'status').state.latest as { machine: string; status: object }[];
+    expect(latest.filter((x) => x.machine !== 'modem').map((x) => JSON.stringify(x.status))).toEqual(lines);
+    expect(again.save()).toBe(net.save());
+  });
+
+  it('refuses to save, move the time or switch power while an event is half done', () => {
+    const errors: string[] = [];
+    const attempt = (work: () => void): void => { try { work(); } catch (e) { errors.push((e as Error).message.split(' ')[0]); } };
+    const all = (): void => { attempt(() => net.save()); attempt(() => net.advanceTo(START + 9000)); attempt(() => net.setPower('modem', false)); };
+    let left = 1;
+    const once = (): void => { if (left-- > 0) all(); };
+    const spec = quiet(twoSites({ ops: { test: { udp: [1113] } }, modem: { test: { udp: [1113], datagram: all } } }));
+    const net: GroundNetwork = new GroundNetwork(spec, { startMs: START, onFrame: once });
+    net.host('ops', 'test').sendTo('modem', 1113, bytes(1), 1113);
+    net.advanceTo(START + 1000);
+    expect(errors).toEqual(['save', 'advanceTo', 'setPower', 'save', 'advanceTo', 'setPower']);
+    expect(() => net.save()).not.toThrow();
+  });
+
   it('refuses other machines', () => {
     const { net, spec } = pair();
     expect(() => GroundNetwork.restore({ ...spec, machines: spec.machines.slice(1) }, net.save())).toThrow('other machines: ops');
@@ -197,6 +298,8 @@ describe('wrong input', () => {
     const { net } = pair();
     const h = net.host('ops', 'test');
     expect(() => net.advanceTo(START - 1)).toThrow('back');
+    expect(() => net.advanceTo(NaN)).toThrow('not a time');
+    expect(() => h.after(Infinity, 'x')).toThrow('not a waiting time');
     expect(() => h.sendTo('modem', 1113, bytes(1), 53)).toThrow('does not own');
     expect(() => h.sendTo('modem', 1113, bytes(1473), 1113)).toThrow('1472');
   });

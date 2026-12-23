@@ -62,9 +62,12 @@ export class GroundNetwork {
   private readonly byIp: Map<string, Machine>;
   private readonly links: Map<string, Link>;
   private readonly onFrame?: NetworkOptions['onFrame'];
+  /** A program or `onFrame` is at work, and an event can be half done. */
+  private running = false;
 
   constructor(spec: NetworkSpec, options: NetworkOptions) {
     checkSpec(spec);
+    if (!Number.isFinite(options.startMs)) throw new RangeError(`not a time: ${options.startMs}`);
     this.sites = new Map(spec.sites.map((x) => [x.id, x]));
     this.machines = new Map(spec.machines.map((m) => [m.id, m]));
     this.byIp = new Map(spec.machines.map((m) => [m.ip, m]));
@@ -87,19 +90,24 @@ export class GroundNetwork {
     return n;
   }
 
-  save(): string { return toText(this.s); }
+  /** Everything that changes, as text for `restore`. Not from inside a program or `onFrame`. */
+  save(): string { this.checkIdle('save'); return toText(this.s); }
 
   get nowMs(): number { return this.s.nowUs / 1000; }
 
-  /** Runs everything up to and including this time. */
+  /** Runs everything up to and including this time. Not from inside a program or `onFrame`. */
   advanceTo(ms: number): void {
     const untilUs = Math.round(ms * 1000);
+    if (!Number.isFinite(untilUs)) throw new RangeError(`not a time: ${ms}`);
     if (untilUs < this.s.nowUs) throw new RangeError('time cannot go back');
-    while (this.s.queue.length && this.s.queue[0].atUs <= untilUs) {
-      const q = this.s.queue.shift()!;
-      this.s.nowUs = q.atUs;
-      this.run(q.event);
-    }
+    this.checkIdle('advanceTo');
+    this.whileRunning(() => {
+      while (this.s.queue.length && this.s.queue[0].atUs <= untilUs) {
+        const q = this.s.queue.shift()!;
+        this.s.nowUs = q.atUs;
+        this.run(q.event);
+      }
+    });
     this.s.nowUs = untilUs;
   }
 
@@ -111,12 +119,13 @@ export class GroundNetwork {
     if (!up) this.s.cut.push(key);
   }
 
-  /** Switches a machine off or on. It loses its connections and timers, and keeps the state of its programs. */
+  /** Switches a machine off or on. It loses its connections and timers, and keeps the state of its programs. Not from inside a program or `onFrame`. */
   setPower(machine: string, on: boolean): void {
+    this.checkIdle('setPower');
     const m = this.machine(machine), r = this.s.machines[machine];
     if (r.on === on) return;
     Object.assign(r, { on, boot: r.boot + 1, bound: {}, connections: [] });
-    if (on) this.startApps(m);
+    if (on) this.whileRunning(() => this.startApps(m));
   }
 
   isOn(machine: string): boolean { this.machine(machine); return this.s.machines[machine].on; }
@@ -159,10 +168,19 @@ export class GroundNetwork {
       end: (id) => { const c = connection(id); if (c && !c.ending) { c.ending = true; pump(tcp, c); } },
       after: (ms, name, value = null) => {
         live();
-        if (!(ms >= 0)) throw new RangeError(`not a waiting time: ${ms}`);
+        if (!Number.isFinite(ms) || ms < 0) throw new RangeError(`not a waiting time: ${ms}`);
         this.queue(this.s.nowUs + Math.round(ms * 1000), { kind: 'timer', machine, boot, app, name, value });
       },
     };
+  }
+
+  private checkIdle(method: string): void {
+    if (this.running) throw new Error(`${method} cannot be called from inside a program or onFrame`);
+  }
+
+  private whileRunning(work: () => void): void {
+    this.running = true;
+    try { work(); } finally { this.running = false; }
   }
 
   private machine(id: string): Machine {
