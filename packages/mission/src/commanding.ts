@@ -56,6 +56,8 @@ export interface CommandHost<C extends CommandHeader> {
   link(): CommandLink;
   /** Last change to an accepted command before its first sending, for what depends on data the host holds. May also change rec.args. */
   prepare?(cmd: C, rec: CommandRecord): void;
+  /** Why the plan of the pass stops this command, or null. Asked before the first sending only. */
+  planRefusal?(rec: CommandRecord): string | null;
   /** Compares a command that just went out for the first time with the plan. The answer goes in the log. */
   planned?(rec: CommandRecord): AttemptPlan | null;
   /** Puts the bytes on the link. Returning says nothing about whether the spacecraft got them. */
@@ -192,7 +194,7 @@ export class Commanding<C extends CommandHeader> {
 
   /**
    * Log a console message as a command and send it unless a rule refuses it. The first reason counts: authority, arguments,
-   * confirmation, the command hold, then the target. A refused command is logged with its reason. Null when the message is not a command.
+   * confirmation, the command hold, the target, then the plan of the pass. A refused command is logged with its reason. Null when the message is not a command.
    */
   issue(role: Role, m: ClientMessage, o: CommandOptions = {}): CommandRecord | null {
     const req = this.set.read(m);
@@ -210,7 +212,8 @@ export class Commanding<C extends CommandHeader> {
       ['authority', o.auto ? null : req.authority(role, position)],
       ['arguments', req.badArguments ? 'bad arguments' : null],
       ['confirmation', req.unconfirmed && !o.auto ? 'hazardous command needs the typed confirmation' : null],
-      ['hold', hold.refused], this.targetRule(opcode, role)]);
+      ['hold', hold.refused], this.targetRule(opcode, role),
+      ['plan', o.auto || this.set.instructorOps.has(opcode) || this.set.neverHeld(opcode, args) ? null : this.host.planRefusal?.(rec)]]);
     this.append(rec);
     const attempt = { role, position, resend: false, holdOverride: hold.override };
     if (refuse) {

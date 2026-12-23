@@ -65,7 +65,7 @@ export function bundleNode(o: NodeOptions): BundleNode {
       if (b.primary.fragment) { drop('fragment'); return; }
       if (s.check === 'require' && integrity !== 'valid') { drop('integrity'); return; }
       for (const [k, until] of Object.entries(s.seen)) if (until < h.nowMs) delete s.seen[k];
-      if (Object.hasOwn(s.seen, key)) { drop('duplicate'); return; }
+      if (!s.takeCopies && Object.hasOwn(s.seen, key)) { drop('duplicate'); return; }
       const known = Object.keys(s.seen);
       for (const k of known.slice(0, Math.max(0, known.length + 1 - MAX_SEEN))) delete s.seen[k];
       s.seen[key] = expiryOf(h, b);
@@ -189,8 +189,8 @@ export function bundleNode(o: NodeOptions): BundleNode {
       };
       // After a power cut the stored bundles, the log and the plan are still there. Outgoing transfers start again.
       // LTP receivers stay, because their reports told the sender what it does not need to send again.
-      const { sequence, store, seen, log, contacts, check, ltpReceive } = { ...fresh, ...(h.state as Partial<NodeState>) };
-      Object.assign(h.state, fresh, { sequence, store, seen, log, contacts, check, ltpReceive });
+      const { sequence, store, seen, log, contacts, check, tlsMode, takeCopies, ltpReceive } = { ...fresh, ...(h.state as Partial<NodeState>) };
+      Object.assign(h.state, fresh, { sequence, store, seen, log, contacts, check, ltpReceive }, tlsMode && { tlsMode }, takeCopies && { takeCopies });
       ltp.start(h);
       for (const x of store) later(h, x.expiresMs - h.nowMs + 1, 'expire', 0);
       pumpAll(h);
@@ -232,6 +232,13 @@ export function bundleNode(o: NodeOptions): BundleNode {
       pumpAll(h);
     },
     setCheck: (h, check) => { stateOf(h).check = check; },
+    setTls: (h, mode) => {
+      if (!o.tls) throw new RangeError(`node ${o.node} has no certificate`);
+      stateOf(h).tlsMode = mode;
+      // A machine that is off has no sessions to end. It forgets the old ones when it starts.
+      if (h.on) tcpcl.endAll(h, 'the TLS rule changed');
+    },
+    setDropCopies: (h, drop) => { stateOf(h).takeCopies = !drop; },
     log: (h) => stateOf(h).log,
     stored: (h) => stateOf(h).store.length,
   };

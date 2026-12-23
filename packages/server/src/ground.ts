@@ -28,6 +28,7 @@ import { KLSAT_TELEMETRY, autonomyOf, equipmentOf, enumName as name, sensorSourc
 import type { TelemetryKind } from '@klgs/mission-klsat/telemetry';
 import { TokenStore } from './pairing';
 import { CommandNetwork } from './commandNetwork';
+import type { NetworkExtras } from './commandNetwork';
 import { PassPlans, scheduleWindows } from './passPlans';
 import type { Pass, PassPlansSnapshot } from './passPlans';
 import { ImageCache } from '@klgs/payload/imageCache';
@@ -70,6 +71,8 @@ import { FIELD_NAMES } from '@klgs/mission/procedures/define';
 import { PROCEDURE_ENUMS } from '@klgs/mission-klsat/procedures';
 
 const dict = dictionary as any;
+/** What a plan has of a command. `chunks` says how much of a picture was still missing, and nobody planned that. */
+const plannedPart = ({ name, args: { chunks: _, ...args } }: CommandRecord) => ({ name, args });
 const hex32 = (v: number) => v.toString(16).padStart(8, '0');
 const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
 /** The messages that act on the modeled ground station. */
@@ -102,6 +105,8 @@ export interface GroundOptions {
   resumeSession?: string;
   /** send commands through a simulated ground network, see commandNetwork.ts (default false; KLSAT_NETWORK=1) */
   network?: boolean;
+  /** programs and a listener that the host program adds to that network */
+  networkExtras?: NetworkExtras;
 }
 
 /** An image transfer without a new chunk for this long is over. */
@@ -292,6 +297,7 @@ export class Ground implements ReplayHost {
     }
     this.writeMissionConfig();
     if (opts.network) this.network = new CommandNetwork({
+      ...opts.networkExtras,
       startMs: this.now(), onUplink: (id, bytes, link) => this.uplink(id, bytes, link),
       onRecord: (machine, r) => {
         this.append('bundles.jsonl', JSON.stringify({ machine, ...r }));
@@ -816,15 +822,15 @@ export class Ground implements ReplayHost {
         const s = this.t[id];
         if (!INSTRUCTOR_OPS.has(cmd.opcode) && !this.commanding[id].find(cmd.commandId)?.auto) s.contacts.commandSent(cmd.commandId);
         // The instructor's commands are not part of the simulated ground segment.
-        if (this.network && (id === 'sim' || id === 'phone') && !INSTRUCTOR_OPS.has(cmd.opcode)) this.network.send(id, bytes, this.now(), s.link);
-        else this.uplink(id, bytes, s.link);
+        if (this.network && (id === 'sim' || id === 'phone') && !INSTRUCTOR_OPS.has(cmd.opcode)) {
+          if (!this.network.send(id, bytes, this.now(), s.link)) this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'the operations machine is off' });
+        } else this.uplink(id, bytes, s.link);
       },
+      planRefusal: (rec) => (id === 'sim' || id === 'phone' ? this.plans[id].refusal(plannedPart(rec)) : null),
       planned: (rec) => {
         // Nobody plans what the ground asks for by itself or what the instructor does to the simulator.
         if ((id !== 'sim' && id !== 'phone') || rec.auto || rec.channel === 'instructor') return null;
-        // `chunks` says how much of a picture was still missing. It is not part of what somebody planned.
-        const { chunks: _, ...args } = rec.args;
-        return this.plans[id].sent({ name: rec.name, args });
+        return this.plans[id].sent(plannedPart(rec));
       },
       // saved at once: after a crash a sent command could not be resent or matched to its verification, and a hold must stay in force
       event: (kind, detail) => {
@@ -851,6 +857,13 @@ export class Ground implements ReplayHost {
       if (!(e instanceof CodecError)) throw e;
       this.event('uplink_lost', id, { reason: `not a command: ${e.message}` });
       return;
+    }
+    // The transmitter sends whatever the network delivers, also a second copy of an old command when the machines do not drop copies.
+    // Commands to the simulator are not part of the simulated ground.
+    if (link === undefined) {
+      if (INSTRUCTOR_OPS.has(cmd.opcode)) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'not a command for the spacecraft' }); return; }
+      if (s.link && !s.hello) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'the craft has not said hello' }); return; }
+      link = s.link;
     }
     if (!s.link || s.link !== link) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: s.link ? 'the connection changed' : 'no connection to the craft' }); return; }
     if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link.send(bytes);
@@ -901,6 +914,13 @@ export class Ground implements ReplayHost {
     this.event('command_plan', id, { passId: m.passId, ...r.change });
     this.saveRun();
     return null;
+  }
+  /** Whether only commands of the approved plan may go out in a pass. Commands that make the spacecraft safe always may. */
+  setPlanEnforced(id: SentTarget, on: boolean) {
+    if (this.plans[id].enforced === on) return;
+    this.plans[id].enforced = on;
+    this.event('plan_enforced', id, { on });
+    this.saveRun();
   }
   /** The plan of one pass with every change, for a console that shows it. */
   commandPlan(id: SentTarget, passId: string) { return this.plans[id].plan(passId); }

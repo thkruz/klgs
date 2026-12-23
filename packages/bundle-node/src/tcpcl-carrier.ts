@@ -9,7 +9,7 @@ import type { TlsOptions } from '@klgs/ground-tls';
 import { nodeOf } from './integrity';
 import { later, MAX_BUNDLE, stateOf } from './state';
 import type { Carrier, TcpclSession } from './state';
-import type { NodeTls } from './types';
+import type { NodeTls, TlsMode } from './types';
 
 const SEGMENT = 16_384;
 /** Most sessions that one address can open. */
@@ -27,12 +27,17 @@ const join = (parts: readonly Uint8Array[]): Uint8Array => {
 };
 
 export class TcpclCarrier {
-  private readonly contact: Uint8Array;
   private readonly options: TlsOptions | null;
 
   constructor(private readonly node: number, private readonly idleMs: number, private readonly up: Carrier, private readonly tls?: NodeTls) {
-    this.contact = tls ? CONTACT_TLS : CONTACT;
     this.options = tls ? { identity: tls.identity, trust: tls.trust, requireClient: true, purpose: BUNDLE_SECURITY_PURPOSE } : null;
+  }
+
+  private mode(h: Host): TlsMode { return this.tls ? stateOf(h).tlsMode ?? (this.tls.required === false ? 'optional' : 'required') : 'off'; }
+  private contact(h: Host): Uint8Array { return this.mode(h) === 'off' ? CONTACT : CONTACT_TLS; }
+
+  endAll(h: Host, reason: string): void {
+    for (const c of Object.keys(stateOf(h).tcpcl)) if (stateOf(h).tcpcl[Number(c)]) this.drop(h, Number(c), reason);
   }
 
   send(h: Host, next: number, machine: string, key: string, bytes: Uint8Array): void {
@@ -49,7 +54,7 @@ export class TcpclCarrier {
     const s = stateOf(h).tcpcl[c];
     if (!s) return;
     s.stage = 'contact';
-    this.write(h, c, this.contact);
+    this.write(h, c, this.contact(h));
   }
 
   data(h: Host, c: number, data: Uint8Array): void {
@@ -88,7 +93,7 @@ export class TcpclCarrier {
     const bytes = join([s.rest, data]);
     const messages = decoder.push(bytes);
     s.rest = bytes.slice(bytes.length - decoder.pending);
-    if (messages[0]?.kind === 'contact' && messages[0].canTls && this.tls && bytes.length > CONTACT.length) {
+    if (messages[0]?.kind === 'contact' && messages[0].canTls && this.mode(h) !== 'off' && bytes.length > CONTACT.length) {
       // Both sides wait here. Somebody on the way can have added this, and it must not count as protected.
       this.drop(h, c, 'data before TLS');
       return;
@@ -98,7 +103,7 @@ export class TcpclCarrier {
     const { problem } = decoder;
     if (problem.reason === 'version' && !s.outgoing) {
       // Section 4.3: the side that accepted says its own version first. The side that opened only closes.
-      this.write(h, c, this.contact);
+      this.write(h, c, this.contact(h));
       this.write(h, c, encodeTcpcl({ kind: 'sess-term', reply: false, reason: TermReason.versionMismatch }));
     }
     if (problem.reason === 'unknown-type') this.write(h, c, encodeTcpcl({ kind: 'reject', reason: RejectReason.typeUnknown, rejectedType: problem.type }));
@@ -166,13 +171,13 @@ export class TcpclCarrier {
     const unexpected = (type: number): void => this.write(h, c, encodeTcpcl({ kind: 'reject', reason: RejectReason.unexpected, rejectedType: type }));
     switch (m.kind) {
       case 'contact':
-        if (!s.outgoing) this.write(h, c, this.contact);
-        if (this.tls && !m.canTls && this.tls.required !== false) {
+        if (!s.outgoing) this.write(h, c, this.contact(h));
+        if (!m.canTls && this.mode(h) === 'required') {
           noteTls(h, s.peer, [], 'the other node does not offer TLS');
           this.fail(h, c, 'the other node does not offer TLS');
           return;
         }
-        if (this.tls && m.canTls) {
+        if (m.canTls && this.mode(h) !== 'off') {
           // Section 4.4.3: the side that opened the connection is the client.
           s.stage = 'tls';
           if (!s.outgoing) { s.tls = tlsServer(); return; }

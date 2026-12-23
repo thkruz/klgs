@@ -141,6 +141,7 @@ export class GroundNetwork {
     const connection = (id: number): Connection | undefined => { live(); return r.connections.find((c) => c.id === id && c.app === app); };
     return {
       machine: m,
+      get on() { return r.on && r.boot === boot; },
       get nowMs() { return now(); },
       state: r.states[app] ??= {},
       random: () => this.random(),

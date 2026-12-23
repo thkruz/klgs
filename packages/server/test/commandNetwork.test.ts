@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import type { CommandMessage, ConsolePosition, Role } from '@klgs/mission/api';
 import { Ground } from '../src/ground';
 import { startServer } from '../src/app';
 import { CommandNetwork } from '../src/commandNetwork';
+import type { NetworkExtras } from '../src/commandNetwork';
 
 const hello = JSON.parse(JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')).find((f: { name: string }) => f.name === 'hello-sim-klsat-2').text);
 delete hello.craft.radio; // no modeled radio link: every frame arrives
@@ -17,9 +18,9 @@ afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true 
 const schedulesDir = join(__dirname, '..', 'schedules'), START = Date.UTC(2026, 11, 19, 6);
 const PING: CommandMessage = { type: 'command', name: 'PING' }, SAFE: CommandMessage = { type: 'command', name: 'SET_MODE', mode: 0, confirmed: true };
 
-function rig(network: boolean, mode = 1) {
+function rig(network: boolean, mode = 1, networkExtras?: NetworkExtras) {
   const dir = folder(); let t = START;
-  const g = new Ground({ sessionsDir: dir, schedulesDir, port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t, network });
+  const g = new Ground({ sessionsDir: dir, schedulesDir, port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t, network, networkExtras });
   const sent: Command[] = [], seq = new SequenceCounter();
   const texts: string[] = [];
   const newLink = () => ({ send: (d: unknown) => { if (typeof d === 'string') texts.push(d); else { const c = decode(d as Uint8Array) as Command; sent.push(c); texts.push(OPCODE_NAMES[c.opcode]!); } }, close: () => undefined });
@@ -119,5 +120,65 @@ describe('commands through the simulated ground network', () => {
       expect((await get('pos=PAYLOAD')).status).toBe(403); expect((await get('pos=CYBER&site=moon')).status).toBe(400); expect((await get('pos=NOBODY')).status).toBe(400);
       expect((await get('pos=CYBER', off.port)).status).toBe(404);
     } finally { await srv.close(); await off.close(); }
+  });
+});
+
+describe('controls for the program that runs the server', () => {
+  const forged = (opcode: number, commandId: number) => encode({ kind: 'command', seq: 1, utcMs: START, playback: false, opcode, commandId } as never);
+  it('runs its programs on the machines and shows it every frame', () => {
+    const got: string[] = []; let frames = 0;
+    const r = rig(true, 1, { onFrame: () => { frames++; }, apps: { uplink: { ear: { udp: [5000], datagram: (h, d) => { got.push(`${d.from.ip} ${Buffer.from(d.data).toString()}`); } } }, services: { mouth: {} } } });
+    r.run(1000); const n = r.g.network!, h = n.host('services', 'mouth'); h.sendTo('uplink', 5000, new TextEncoder().encode('hello'), h.bind()); r.run(1000);
+    expect(got).toEqual(['192.0.2.53 hello']); expect(frames).toBe(n.view().frames);
+  });
+  it('sends what the network delivers, but never a command to the simulator', () => {
+    const r = rig(true), n = r.g.network!; r.run(1000);
+    n.sendBundle('sim', { payload: forged(OPCODE.PING, 77), lifetimeMs: 20_000 }, START + 1000); n.sendBundle('sim', { payload: encode({ kind: 'command', seq: 1, utcMs: START, playback: false, opcode: OPCODE.SET_FAULT, commandId: 78, fault: 1, active: 1 } as never), lifetimeMs: 20_000 }, START + 1000);
+    r.run(2000); expect(r.sent.filter((c) => c.commandId === 77 || c.commandId === 78).map((c) => c.commandId)).toEqual([77]);
+    expect(r.events().find((e) => e.kind === 'uplink_lost')?.detail).toEqual({ commandId: 78, reason: 'not a command for the spacecraft' });
+  });
+  it('switches each protection, and carries commands all the time', () => {
+    const r = rig(true), n = r.g.network!, wire = () => Buffer.from(n.capture({ site: 'control' })), pings = () => r.ops().length;
+    expect(n.protection).toEqual({ integrity: 'require', tls: 'required', dropCopies: true });
+    r.run(1000); r.say(PING); r.run(3000); expect(pings()).toBe(1);
+    n.setProtection({ tls: 'off' }); r.say(PING); r.run(5000); expect(pings()).toBe(2);
+    expect(wire().includes(Buffer.from(encode(r.sent.at(-1)! as never)))).toBe(true); // the command is readable now
+    const copy = { payload: forged(OPCODE.PING, 90), lifetimeMs: 20_000, createdMs: START, sequence: 500 }, again = () => { n.sendBundle('sim', { ...copy, createdMs: START + 9000 }, START + 9000); r.run(2000); };
+    again(); again(); expect(r.sent.filter((c) => c.commandId === 90)).toHaveLength(1);
+    n.setProtection({ dropCopies: false }); expect(n.protection).toEqual({ integrity: 'require', tls: 'off', dropCopies: false });
+    again(); expect(r.sent.filter((c) => c.commandId === 90)).toHaveLength(2);
+    n.setProtection({ integrity: 'off', tls: 'required' }); r.say(SAFE); r.run(5000); expect(r.ops().at(-1)).toBe(OPCODE.SET_MODE); expect(r.bundles().filter((b) => b.action === 'delivered').at(-1).bundle.integrity).toBe('not checked');
+  });
+  it('loses a command while the operations machine is off, and has it in the audit', () => {
+    const r = rig(true), n = r.g.network!; r.run(1000); n.setPower('ops', false); expect(r.say(PING)).toBeNull();
+    expect(n.sendBundle('sim', { payload: forged(OPCODE.PING, 77), lifetimeMs: 20_000 }, START + 1000)).toBe(false);
+    expect(r.g.snapshot('operator', 0, 'CYBER').view!.commandAudit.filter((a) => a.name === 'PING')).toHaveLength(1);
+    expect(r.events().find((e) => e.kind === 'uplink_lost')?.detail.reason).toBe('the operations machine is off');
+    r.run(2000); n.setPower('ops', true); r.run(10_000); expect(r.ops()).toEqual([]); r.say(SAFE); r.run(5000); expect(r.ops()).toEqual([OPCODE.SET_MODE]);
+  });
+  it.each(['ops', 'gateway', 'uplink'])('changes the protections while %s is off, and carries commands afterwards', (machine) => {
+    const r = rig(true), n = r.g.network!; r.say(PING); r.run(2000); n.setPower(machine, false);
+    n.setProtection({ tls: 'off', integrity: 'off', dropCopies: false }); expect(n.protection).toEqual({ tls: 'off', integrity: 'off', dropCopies: false });
+    r.run(1000); n.setPower(machine, true); r.say(PING); r.run(9000); expect(r.ops()).toEqual([OPCODE.PING, OPCODE.PING]);
+    n.setPower(machine, false); n.setProtection({ tls: 'required', integrity: 'require' }); n.setPower(machine, true); r.say(SAFE); r.run(9000);
+    expect(r.ops()).toEqual([OPCODE.PING, OPCODE.PING, OPCODE.SET_MODE]); expect(r.bundles().filter((b) => b.action === 'delivered').at(-1).bundle.integrity).toBe('valid');
+  });
+  it('goes on after an error of the listener or of a program', () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined), fail = () => { throw new Error('host program'); };
+    try {
+      const r = rig(true, 1, { onFrame: fail, apps: { uplink: { bad: { udp: [5000], start: fail, datagram: fail, timer: fail } }, services: { mouth: {} } } });
+      const n = r.g.network!, h = n.host('services', 'mouth'); h.sendTo('uplink', 5000, Uint8Array.of(1), h.bind()); n.host('uplink', 'bad').after(10, 'x');
+      r.say(PING); r.run(2000); expect(r.ops()).toEqual([OPCODE.PING]);
+      expect(new Set(said.mock.calls.map((c) => c[0]))).toEqual(new Set(['frame listener:', 'program bad on uplink:']));
+    } finally { said.mockRestore(); }
+  });
+  it('sends nothing to a craft that has not said hello', () => {
+    const r = rig(true), n = r.g.network!; r.run(1000); r.g.flightConnected('sim', r.newLink());
+    n.sendBundle('sim', { payload: forged(OPCODE.PING, 77), lifetimeMs: 20_000 }, START + 1000); r.run(2000);
+    expect(r.ops()).toEqual([]); expect(r.events().find((e) => e.kind === 'uplink_lost')?.detail).toEqual({ commandId: 77, reason: 'the craft has not said hello' });
+  });
+  it('switches a machine off and on', () => {
+    const r = rig(true), n = r.g.network!; r.run(1000); n.setPower('gateway', false); expect(n.isOn('gateway')).toBe(false); r.say(PING); r.run(5000); expect(r.ops()).toEqual([]);
+    n.setPower('gateway', true); r.run(14_000); expect(r.ops()).toEqual([OPCODE.PING]); expect(n.line).toBe(true); n.setLine(false); expect(n.line).toBe(false);
   });
 });

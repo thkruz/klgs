@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { bundleNode } from '@klgs/bundle-node';
-import type { BundleRecord } from '@klgs/bundle-node';
+import type { BundleRecord, IntegrityCheck, SendOptions, TlsMode } from '@klgs/bundle-node';
 import { GroundNetwork, NetworkCapture, nameClient, nameServer, statusCollector, statusReporter, timeClient, timeServer } from '@klgs/ground-network';
-import type { NetworkSpec } from '@klgs/ground-network';
+import type { App, Host, NetworkSpec, SiteFrame } from '@klgs/ground-network';
 import { issueCertificate, tlsKeyLog } from '@klgs/ground-tls';
 import type { NetworkView } from '@klgs/mission/api';
 import { NO_RESPONSE_MS } from '@klgs/mission/systems/timeline';
@@ -16,11 +16,45 @@ export type NetworkTarget = keyof typeof SERVICE;
 const RECENT = 20;
 const DAY_MS = 86_400_000;
 
-export interface CommandNetworkOptions {
+/** What the machines check. At the start everything is on. */
+export interface NetworkProtection {
+  /** Signatures of the bundles, at the gateway and the uplink. */
+  integrity: IntegrityCheck;
+  /** TLS between mission control and the gateway. */
+  tls: TlsMode;
+  /** The gateway and the uplink drop a bundle that they already had. */
+  dropCopies: boolean;
+}
+
+/** An error of the host program must not stop the ground server. */
+function guarded<A extends unknown[]>(what: string, f: (...a: A) => void): (...a: A) => void {
+  return (...a) => { try { f(...a); } catch (e) { console.error(`${what}:`, e); } };
+}
+/** The same program, but its errors stay here. The port lists are the ones of the program, so it can still change them. */
+function guardedApp(name: string, app: App): App {
+  const g: App = { udp: app.udp, tcp: app.tcp };
+  if (app.start) g.start = guarded(name, (h) => app.start!(h));
+  if (app.datagram) g.datagram = guarded(name, (h, d) => app.datagram!(h, d));
+  if (app.open) g.open = guarded(name, (h, c, peer, incoming) => app.open!(h, c, peer, incoming));
+  if (app.data) g.data = guarded(name, (h, c, d) => app.data!(h, c, d));
+  if (app.close) g.close = guarded(name, (h, c, reason) => app.close!(h, c, reason));
+  if (app.timer) g.timer = guarded(name, (h, n, v) => app.timer!(h, n, v));
+  return g;
+}
+
+/** What a program that runs the server adds to the network. */
+export interface NetworkExtras {
+  /** More programs for the machines, by machine and then by name. */
+  apps?: Record<string, Record<string, App>>;
+  /** Gets every frame. It runs inside a step of the network and must not call it. An error in it, or in a program, is logged and the network goes on. */
+  onFrame?(frame: SiteFrame): void;
+}
+
+export interface CommandNetworkOptions extends NetworkExtras {
   startMs: number;
   /**
-   * A command came out of the network at the uplink. `connection` is the one it was sent for. Called between two steps of the network,
-   * never from inside one.
+   * A command came out of the network at the uplink. `connection` is the one it was sent for, and undefined for a command that did not
+   * come from `send`, or came a second time. Called between two steps of the network, never from inside one.
    */
   onUplink(target: NetworkTarget, bytes: Uint8Array, connection: unknown): void;
   onRecord?(machine: string, record: BundleRecord): void;
@@ -36,6 +70,10 @@ export class CommandNetwork {
   private readonly net: GroundNetwork;
   private readonly recorder: NetworkCapture;
   private readonly ops;
+  private readonly gateway;
+  private readonly uplink;
+  private protect: NetworkProtection = { integrity: 'require', tls: 'required', dropCopies: true };
+  private lineUp = true;
   /** When the network started, in computer time. There is no traffic from before. */
   readonly startMs: number;
   /** Time of the network, and the time of the computer when it was set. */
@@ -61,34 +99,46 @@ export class CommandNetwork {
       node: NODE.ops, neighbors: { [NODE.gateway]: { machine: 'gateway', over: 'tcpcl' } }, routes: { [NODE.uplink]: NODE.gateway }, sign: { key },
       tls: tls('ops', NODE.ops), retryMs: 2000, onRecord: onRecord('ops'),
     });
-    const gateway = bundleNode({ node: NODE.gateway, neighbors: { [NODE.uplink]: { machine: 'uplink', over: 'ltp' } }, keys, tls: tls('gateway', NODE.gateway), retryMs: 2000, onRecord: onRecord('gateway') });
-    const uplink = bundleNode({ node: NODE.uplink, keys, services: { [SERVICE.sim]: arrive('sim'), [SERVICE.phone]: arrive('phone') }, onRecord: onRecord('uplink') });
+    this.gateway = bundleNode({ node: NODE.gateway, neighbors: { [NODE.uplink]: { machine: 'uplink', over: 'ltp' } }, keys, tls: tls('gateway', NODE.gateway), retryMs: 2000, onRecord: onRecord('gateway') });
+    this.uplink = bundleNode({ node: NODE.uplink, keys, services: { [SERVICE.sim]: arrive('sim'), [SERVICE.phone]: arrive('phone') }, onRecord: onRecord('uplink') });
     const ip = { ops: '192.0.2.10', services: '192.0.2.53', gateway: '198.51.100.20', uplink: '198.51.100.30' };
     const names = { ops: 'ops.control.test', services: 'services.control.test', gateway: 'gateway.station.test', uplink: 'uplink.station.test' };
     const routine = (name: string, everyMs: number) => ({
       time: timeClient({ server: 'services', everyMs: 64_000 }), names: nameClient({ server: 'services', names: [names.services], everyMs: 120_000 }),
       ...(name === 'services' ? {} : { status: statusReporter({ collector: 'services', port: 8443, everyMs }) }),
     });
+    const more = (machine: string) => Object.fromEntries(Object.entries(o.apps?.[machine] ?? {}).map(([name, app]) => [name, guardedApp(`program ${name} on ${machine}`, app)]));
+    const onFrame = o.onFrame && guarded('frame listener', (f: SiteFrame) => o.onFrame!(f));
     this.spec = {
       sites: [{ id: 'control', router: '192.0.2.1' }, { id: 'station', router: '198.51.100.1' }],
       links: [{ between: ['control', 'station'], latencyMs: 20, jitterMs: 3 }],
       machines: [
-        { id: 'ops', site: 'control', ip: ip.ops, name: names.ops, node: NODE.ops, apps: { bundles: this.ops, ...routine('ops', 30_000) } },
-        { id: 'services', site: 'control', ip: ip.services, name: names.services, apps: { time: timeServer({ referenceIp: '192.0.2.1' }), names: nameServer({ addresses: Object.fromEntries(Object.entries(names).map(([id, n]) => [n, ip[id as keyof typeof ip]])) }), status: statusCollector({ port: 8443 }) } },
-        { id: 'gateway', site: 'station', ip: ip.gateway, name: names.gateway, node: NODE.gateway, apps: { bundles: gateway, ...routine('gateway', 30_000) } },
-        { id: 'uplink', site: 'station', ip: ip.uplink, name: names.uplink, node: NODE.uplink, apps: { bundles: uplink, ...routine('uplink', 45_000) } },
+        { id: 'ops', site: 'control', ip: ip.ops, name: names.ops, node: NODE.ops, apps: { ...more('ops'), bundles: this.ops, ...routine('ops', 30_000) } },
+        { id: 'services', site: 'control', ip: ip.services, name: names.services, apps: { ...more('services'), time: timeServer({ referenceIp: '192.0.2.1' }), names: nameServer({ addresses: Object.fromEntries(Object.entries(names).map(([id, n]) => [n, ip[id as keyof typeof ip]])) }), status: statusCollector({ port: 8443 }) } },
+        { id: 'gateway', site: 'station', ip: ip.gateway, name: names.gateway, node: NODE.gateway, apps: { ...more('gateway'), bundles: this.gateway, ...routine('gateway', 30_000) } },
+        { id: 'uplink', site: 'station', ip: ip.uplink, name: names.uplink, node: NODE.uplink, apps: { ...more('uplink'), bundles: this.uplink, ...routine('uplink', 45_000) } },
       ],
     };
     this.recorder = new NetworkCapture(this.spec);
-    this.net = new GroundNetwork(this.spec, { startMs: o.startMs, seed: randomBytes(4).readUInt32LE(), onFrame: this.recorder.record });
+    this.net = new GroundNetwork(this.spec, { startMs: o.startMs, seed: randomBytes(4).readUInt32LE(), onFrame: (f) => { this.recorder.record(f); onFrame?.(f); } });
     this.startMs = this.atMs = this.clockMs = o.startMs;
   }
 
-  /** Puts a command on its way. It expires when the console reports that no answer came, so it cannot run later than that. */
-  send(target: NetworkTarget, bytes: Uint8Array, nowMs: number, connection: unknown) {
+  /** Puts a command on its way. It expires when the console reports that no answer came, so it cannot run later than that. False: the operations machine is off, and the command is lost. */
+  send(target: NetworkTarget, bytes: Uint8Array, nowMs: number, connection: unknown): boolean {
     this.tick(nowMs);
+    if (!this.isOn('ops')) return false;
     this.underway.push({ target, bytes, connection, untilMs: this.atMs + NO_RESPONSE_MS });
     this.ops.send(this.net.host('ops', 'bundles'), { destination: `ipn:${NODE.uplink}.${SERVICE[target]}`, payload: bytes, lifetimeMs: NO_RESPONSE_MS });
+    return true;
+  }
+
+  /** Puts a bundle on its way from the operations machine that is not a command of this ground: signed as all others, with the fields of the caller. False when that machine is off. */
+  sendBundle(target: NetworkTarget, bundle: Omit<SendOptions, 'destination'>, nowMs: number): boolean {
+    this.tick(nowMs);
+    if (!this.isOn('ops')) return false;
+    this.ops.send(this.net.host('ops', 'bundles'), { ...bundle, destination: `ipn:${NODE.uplink}.${SERVICE[target]}` });
+    return true;
   }
 
   /** Runs the network up to the time now. When the clock of the computer was set back, the network goes on from its own time: commands must not stop. */
@@ -108,7 +158,24 @@ export class CommandNetwork {
   busy(target: NetworkTarget, connection: unknown): boolean { return this.underway.some((u) => u.target === target && u.connection === connection); }
 
   /** Cuts or repairs the line between mission control and the station. */
-  setLine(up: boolean) { this.net.setLink('control', 'station', up); }
+  setLine(up: boolean) { this.net.setLink('control', 'station', up); this.lineUp = up; }
+  get line(): boolean { return this.lineUp; }
+
+  /** Switches a machine off or on. */
+  setPower(machine: string, on: boolean) { this.net.setPower(machine, on); }
+  isOn(machine: string): boolean { return this.net.isOn(machine); }
+  /** Lets the caller act as one of its programs in `apps`. Get it again after a power cut. */
+  host(machine: string, app: string): Host { return this.net.host(machine, app); }
+
+  get protection(): NetworkProtection { return { ...this.protect }; }
+  /** Works for a machine that is off too: it has the new rules when it starts. */
+  setProtection(p: Partial<NetworkProtection>) {
+    const was = this.protect, now = { ...was, ...p }, host = (m: string) => this.net.host(m, 'bundles');
+    for (const [m, node] of [['gateway', this.gateway], ['uplink', this.uplink]] as const) { node.setCheck(host(m), now.integrity); node.setDropCopies(host(m), now.dropCopies); }
+    // This ends the open sessions, so only when it is a change.
+    if (now.tls !== was.tls) for (const [m, node] of [['ops', this.ops], ['gateway', this.gateway]] as const) node.setTls(host(m), now.tls);
+    this.protect = now;
+  }
 
   view(): NetworkView {
     return {

@@ -127,3 +127,30 @@ it.skipIf(!tshark)('tshark reads the bundles with the key log, and not without i
     expect(read(true, '-Y', '_ws.malformed || _ws.expert.severity >= 0x800000')).toEqual([]);
   } finally { rmSync(folder, { recursive: true }); }
 }, 60_000);
+
+describe('switches', () => {
+  it('turns TLS off and on for the next sessions, also through a power cut', () => {
+    const c = secure({ ops, station }), set = (mode: 'off' | 'optional' | 'required', ...ids: ('ops' | 'station')[]) => { for (const id of ids) c.nodes[id].setTls(c.host(id), mode); };
+    const clear = () => c.frames.some((f) => f.site === 'center' && Buffer.from(f.data).includes('clear text')), text = (s: string) => new TextEncoder().encode(s);
+    c.command(text('clear text 1')); c.to(2000); expect([c.got.length, clear()]).toEqual([1, false]);
+    set('off', 'ops', 'station'); c.command(text('clear text 2')); c.to(4000); expect([c.got.length, clear()]).toEqual([2, true]);
+    c.net.setPower('station', false); c.net.setPower('station', true); c.command(text('clear text 3')); c.to(60_000); expect(c.got).toHaveLength(3);
+    set('required', 'station'); c.command(text('clear text 4')); c.to(80_000); expect(c.got).toHaveLength(3); // the station refuses a session without TLS
+    set('optional', 'station'); c.to(100_000); expect(c.got).toHaveLength(4);
+    c.frames.length = 0; set('required', 'ops', 'station'); c.command(text('clear text 5')); c.to(120_000);
+    expect(c.got).toHaveLength(5); expect(clear()).toBe(false);
+  });
+  it('sends a bundle again when the rule changes on its way, and delivers it once', () => {
+    const c = secure({ ops, station }); c.command(bytes(200_000)); c.to(100); c.nodes.ops.setTls(c.host('ops'), 'optional'); c.to(60_000);
+    expect(c.actions('ops')).toContain('retry: the TLS rule changed'); expect(c.got).toHaveLength(1);
+  });
+  it('needs a certificate for TLS', () => { const c = chain(); expect(() => c.nodes.ops.setTls(c.host('ops'), 'required')).toThrow(/no certificate/); });
+  it('takes a copy as a new bundle only when it is told to', () => {
+    const c = chain(); c.plan([0, 3_000_000]); const send = () => c.nodes.ops.send(c.host('ops'), { destination: 'ipn:30.1', payload: bytes(9), lifetimeMs: 600_000, createdMs: START, sequence: 7 });
+    send(); c.to(5000); send(); c.to(10_000); expect(c.got).toHaveLength(1); expect(c.actions('station')).toContain('dropped: duplicate');
+    for (const id of ['station', 'uplink'] as const) c.nodes[id].setDropCopies(c.host(id), false);
+    c.reload(); send(); c.to(15_000); expect(c.got).toHaveLength(2);
+    for (const id of ['station', 'uplink'] as const) c.nodes[id].setDropCopies(c.host(id), true);
+    send(); c.to(20_000); expect(c.got).toHaveLength(2);
+  });
+});

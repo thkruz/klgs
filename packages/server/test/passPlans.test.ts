@@ -119,6 +119,18 @@ describe('command plans in a ground session', () => {
     // The same schedule again: the pass is flown again from its start.
     r.step(5000); r.upload(); expect(r.g.commandPlan('sim', pass.id)!.sent).toEqual([]);
   });
+  it('lets only planned commands out when the plan is enforced, and always the safe mode', () => {
+    const r = session(); r.upload(); r.g.setPlanEnforced('sim', true); expect(r.view().commandPlans!.enforced).toBe(true);
+    const plan = r.view().commandPlans!, pass = plan.passes.find((p) => p.startMs <= plan.nowMs && plan.nowMs <= p.endMs)!;
+    expect(r.say(PING)).toBe('PING refused: only planned commands may go out, and this pass has no approved plan'); expect(r.say(SAFE)).toBeNull();
+    r.say({ type: 'command_plan', action: 'create', passId: pass.id, command: PING, startMs: plan.nowMs, endMs: pass.endMs }); r.say({ type: 'command_plan', action: 'approve', passId: pass.id, draftNumber: 1 });
+    expect(r.say(PING)).toBeNull(); expect(r.say(PING)).toBe('PING refused: only planned commands may go out: already sent'); expect(r.say(PICTURE)).toBe('GET_IMAGE refused: only planned commands may go out: not in the plan');
+    expect(r.view().commandAudit[0]).toMatchObject({ name: 'GET_IMAGE', outcome: 'refused', rule: 'plan' });
+    expect(r.view().commandPlans!.passes.find((p) => p.id === pass.id)!.plan!.sent).toEqual([1]);
+    expect(r.say({ type: 'command', name: 'SET_FAULT', fault: 1, active: true } as never, 'FLIGHT', 'instructor')).toBeNull();
+    const again = session(r.dir); expect(again.view().commandPlans!.enforced).toBe(true);
+    r.g.setPlanEnforced('sim', false); expect(r.say(PING)).toBeNull();
+  });
   it('does not take the mission clock of the old schedule after an upload', () => {
     const r = session(); r.upload(); r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId }));
     const zero = r.view().commandPlans!.nowMs, now = () => r.view().commandPlans!.nowMs - zero;
