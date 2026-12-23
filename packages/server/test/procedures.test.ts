@@ -20,7 +20,7 @@ function rig(procs: Procedure[]) {
   const dir = mkdtempSync(join(tmpdir(), 'klsat-proc-')); dirs.push(dir);
   const h = {
     t: 1_000_000, tel: { fields: { connected: true, stale: false, mode: 'NOMINAL', canCommand: true, captureState: 'IDLE', BATT_SOC: 80, lastImageId: 3 }, limits: { BATT_SOC: 'nominal', BATT_V: 'nominal' } } as Telemetry,
-    sent: [] as { msg: ClientMessage; role: string; position: string; proc: any }[], stages: new Map<number, { stage: string; reason: string | null }>(), nextId: 100, events: [] as string[],
+    sent: [] as { msg: ClientMessage; role: string; position: string; proc: any }[], stages: new Map<number, { stage: string; reason: string | null; progressAtMs?: number }>(), nextId: 100, events: [] as string[],
   };
   const host: ProcHost = {
     now: () => h.t,
@@ -35,7 +35,7 @@ function rig(procs: Procedure[]) {
       h.stages.set(rec.commandId, { stage: rec.stage, reason: refuse });
       return rec;
     },
-    commandRecord: (_t, id) => { const s = h.stages.get(id); return s ? { stage: s.stage, reason: s.reason, text: `cmd ${id}`, payloadText: null } : null; },
+    commandRecord: (_t, id) => { const s = h.stages.get(id); return s ? { stage: s.stage, reason: s.reason, text: `cmd ${id}`, payloadText: null, progressAtMs: s.progressAtMs ?? null } : null; },
     telemetry: () => h.tel,
     event: (k) => { h.events.push(k); },
     reportDir: join(dir, 'procedures'),
@@ -138,6 +138,17 @@ describe('step kinds', () => {
     expect(view(rj)).toMatchObject({ state: 'failed' }); expect(view(rj).steps[0].detail).toMatch(/CAPTURE rejected \(WRONG_MODE\)/);
     const to = rig([proc([step.command({ name: 'CAPTURE' }, { timeoutS: 5 })])]); to.runner.start('sim', 'p', FLIGHT); to.advance(5200);
     expect(view(to).steps[0].detail).toMatch(/not completed within 5 s \(stage sent\)/);
+  });
+  it('waits longer while a picture arrives, unless the step sets its own limit', () => {
+    const start = (timeoutS?: number) => {
+      const r = rig([proc([step.command({ name: 'GET_IMAGE', imageId: 3 }, timeoutS === undefined ? {} : { timeoutS })])]); r.runner.start('sim', 'p', FLIGHT);
+      const piece = () => r.h.stages.set(100, { stage: 'accepted', reason: null, progressAtMs: r.h.t });
+      r.advance(15_000); piece(); r.advance(15_000); return { r, piece };
+    };
+    const { r, piece } = start(); expect(view(r).state).toBe('running');
+    piece(); r.advance(19_000); expect(view(r).state).toBe('running'); r.advance(1500);
+    expect(view(r).steps[0].detail).toMatch(/not completed within 20 s \(stage accepted\)/);
+    expect(view(start(20).r).state).toBe('failed');
   });
   it('a command argument can come from telemetry, and a missing value fails the step', () => {
     const r = rig([proc([step.command({ name: 'GET_IMAGE', imageId: { fromTelemetry: 'lastImageId' } })])]);

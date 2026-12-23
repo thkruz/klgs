@@ -774,11 +774,19 @@ export class Ground implements ReplayHost {
       },
     }, saved);
   }
+  /**
+   * When the last sign of life of a GET_IMAGE arrived: a picture takes longer than the answer to other commands. The craft sends
+   * accepted pictures one after the other, so pieces of any picture count for one that waits for its turn.
+   */
+  private pictureProgressAt(s: TargetState, rec: CommandRecord): number | null {
+    if (rec.opcode !== OPCODE.GET_IMAGE) return null;
+    const at = rec.stage === 'accepted' ? [...s.assemblies.values()].map((a) => a.lastChunkAt) : [s.assemblies.get(rec.args.imageId)?.lastChunkAt ?? 0];
+    return Math.max(0, ...at) || null;
+  }
   private queueFor(id: SentTarget, saved?: QueueSnapshot): CommandQueue<Command> {
     return new CommandQueue(KLSAT_COMMANDS, this.commanding[id], {
       now: () => this.now(), link: () => this.commandLink(id), fresh: () => this.t[id].tm.contact().fresh,
-      // a picture takes longer than the answer to other commands, so its pieces count as a sign of life
-      progressAt: (rec) => (rec.opcode === OPCODE.GET_IMAGE ? this.t[id].assemblies.get(rec.args.imageId)?.lastChunkAt ?? null : null),
+      progressAt: (rec) => this.pictureProgressAt(this.t[id], rec),
       event: (detail) => {
         this.event('command_queue', id, detail);
         const r = queueReport(detail, id); if (r) this.security(r);
@@ -1439,7 +1447,7 @@ export class Ground implements ReplayHost {
     const r = new ProcedureRunner({
       now: () => this.now(),
       sendCommand: (role, position, target, msg, procedure) => this.command(role, msg, { position, target: target as TargetId, procedure }),
-      commandRecord: (target, id) => { const c = this.commanding[target as TargetId].find(id); return c ? { stage: c.stage, reason: c.reason, text: commandText(c), payloadText: c.payloadText } : null; },
+      commandRecord: (target, id) => { const c = this.commanding[target as TargetId].find(id); return c ? { stage: c.stage, reason: c.reason, text: commandText(c), payloadText: c.payloadText, progressAtMs: this.pictureProgressAt(this.t[target as TargetId], c) } : null; },
       telemetry: (target) => this.procTelemetry(target as TargetId),
       event: (kind, target, detail) => this.event(kind, target as TargetId, detail),
       reportDir: join(this.missionDir, 'procedures'),
