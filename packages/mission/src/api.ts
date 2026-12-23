@@ -392,6 +392,17 @@ export interface RadioView {
   dopplerHz: number | null;
 }
 
+/** A pass with recorded tracking data, as `/api/tracking` lists it. Times are mission time in UTC. */
+export interface TrackingPass {
+  id: string;
+  target: 'sim' | 'phone';
+  startUtcMs: number; endUtcMs: number;
+  /** Moments recorded, each with angles, frequency, power and C/N0. */
+  samples: number;
+  /** Highest elevation of the dish while the receiver was locked. */
+  maxElevationDeg: number;
+}
+
 /** The true state of the modeled link. Instructor only: it gives away the craft's real position and attitude. */
 export interface LinkTruthView {
   counts: { down: { arrived: number; lost: number }; up: { arrived: number; lost: number } };
