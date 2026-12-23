@@ -230,8 +230,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
           target = hello.target as TargetId;
           ground.flightConnected(target, link, remoteAddr);
         }
-        ground.flightText(target, text);
-      } else if (target !== null) {
+        if (ground.isCurrentLink(target, link)) ground.flightText(target, text);
+      } else if (target !== null && ground.isCurrentLink(target, link)) {
         const buf = data as Buffer;
         ground.flightBinary(target, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
       }
@@ -247,7 +247,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     ws.send(JSON.stringify(ground.snapshot(me.role, boundPort, me.position, ws)));
     for (const n of ground.takeNotices()) ws.send(JSON.stringify({ type: 'notice', level: 'info', text: n }));
   }
-  const timer = setInterval(() => { ground.holdTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
+  const timer = setInterval(() => { ground.holdTick(); ground.radioTick(); ground.queueTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
 
   await new Promise<void>((ok, fail) => {
     server.once('error', fail);

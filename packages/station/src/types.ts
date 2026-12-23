@@ -46,3 +46,100 @@ export interface TelemetryView {
   apid: number | null;
   seq: number | null;
 }
+
+/** The station's receive equipment, read only. Levels are null without a carrier. */
+export interface ReceiveChainView {
+  lnb: { powered: boolean; referenceLocked: boolean; gainDb: number; noiseTemperatureK: number };
+  gpsdo: { locked: boolean; warmingUp: boolean };
+  ifBandwidthHz: number;
+  agcGainDb: number;
+  /** Carrier level at the LNA input and at the end of the chain. */
+  lnaInputDbm: number | null; outputDbm: number | null;
+  /** Null while nothing can receive. */
+  systemTemperatureK: number | null;
+  /** Condition codes of the receive devices, such as `lnb.powered-off`. */
+  conditions: string[];
+}
+
+/** The parts of the station an instructor can break and repair. */
+export const STATION_FAULTS = ['mains', 'generator', 'buc', 'hpa', 'lnb', 'pedestal'] as const;
+export type StationFault = (typeof STATION_FAULTS)[number];
+/** The switches of the transmit chain. `mute` is on when the converter sends nothing. */
+export const STATION_SWITCHES = ['buc', 'hpa', 'mute'] as const;
+export type StationSwitch = (typeof STATION_SWITCHES)[number];
+
+/** What the panels of the station show, apart from the receive chain. A dead device shows no reason. */
+export interface StationEquipmentView {
+  transmit: {
+    /** The frequency converter in front of the amplifier. `switchedOn` without `powered`: it has no supply or is broken. */
+    converter: { switchedOn: boolean; powered: boolean; referenceLocked: boolean; muted: boolean };
+    /** `outputDbm` is null while nothing is sent. */
+    amplifier: { switchedOn: boolean; powered: boolean; outputEnabled: boolean; outputDbm: number | null };
+    /** Condition codes of the two devices, such as `hpa.overdrive`. */
+    conditions: string[];
+  };
+  power: {
+    source: 'mains' | 'generator' | 'battery' | 'none';
+    mainsAvailable: boolean;
+    generator: 'stopped' | 'starting' | 'running';
+    batteryPercent: number;
+    equipmentPowered: boolean;
+  };
+  /** Where the encoders say the dish points. `other`: a mode that no operator message sets. */
+  dish: { mode: 'track' | 'stow' | 'other'; azDeg: number; elDeg: number; moving: boolean; conditions: string[] };
+  /** What the rain gauge reports. It follows the real rain late. */
+  rain: { rateMmH: number; totalMm: number };
+}
+
+/** The truth about the station's equipment and weather, for the instructor only. */
+export interface StationTruthView {
+  faults: StationFault[];
+  rainRateMmH: number;
+  /** A shower is over the station or on its way. */
+  rainPending: boolean;
+}
+
+/** One pass as the station's ephemeris and mask give it. */
+export interface PredictedPass {
+  aosMs: number;
+  losMs: number;
+  maxElevationDeg: number;
+}
+
+/** What the station's own receiver and dish encoders read. Null values: no signal was received. */
+export interface MeasuredPass {
+  /** First and last moment with a signal. `losMs` is null while the contact is open. */
+  aosMs: number | null;
+  losMs: number | null;
+  /** Highest elevation of the dish while it received the signal. */
+  maxElevationDeg: number | null;
+  peakCarrierDbm: number | null;
+  /** Margin over the Eb/N0 the downlink needs. */
+  peakMarginDb: number | null;
+  /** Lowest margin while there was a signal. */
+  minMarginDb: number | null;
+}
+
+/** One contact, from the predicted AOS or an earlier signal to the predicted LOS or a later signal. Times are UTC. */
+export interface ContactRecord {
+  id: number;
+  open: boolean;
+  /** The station did not run during a part of the contact, so the measured values and the counts miss that part. */
+  interrupted: boolean;
+  /** Null for a signal that no pass predicts. */
+  predicted: PredictedPass | null;
+  measured: MeasuredPass;
+  /** Time with a margin of 0 dB or more, with a signal below that, and without a signal, s. */
+  lockedS: number;
+  weakS: number;
+  noSignalS: number;
+  /** `lost`: missing in the sequence counts between two received frames of this contact. */
+  downlinkFrames: { received: number; lost: number };
+  /** The station cannot know which of its frames arrived. */
+  uplinkFrames: { sent: number };
+  /**
+   * Commands of the operators. `acknowledged`: the spacecraft answered. `rejected`: those of them that it did not carry
+   * out. A command sent again counts once.
+   */
+  commands: { sent: number; acknowledged: number; rejected: number };
+}

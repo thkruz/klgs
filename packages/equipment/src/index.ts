@@ -9,6 +9,7 @@ export * from './coupler';
 export * from './dish';
 export * from './filter-response';
 export * from './gpsdo';
+export * from './ground-noise';
 export * from './hpa';
 export * from './if-filter';
 export * from './lnb';

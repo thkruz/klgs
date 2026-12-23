@@ -155,6 +155,7 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
       case 'sys_event': out.push({ ...(d as SysEvent), t: e.t }); break;
       case 'command_sent': if (d.auto) break; out.push({ t: e.t, kind: 'CMD', tag: 'sent', level: d.holdOverride ? 'caution' : 'info', text: `${d.name} sent${d.sends > 1 ? ` (send ${d.sends})` : ''}${d.holdOverride ? ` through the command hold by ${d.position}: ${d.holdOverride}` : ''}` }); break;
       case 'command_hold': out.push({ t: e.t, kind: 'CMD', tag: 'hold', level: d.action === 'place' ? 'caution' : 'info', text: `Command hold ${d.action === 'place' ? 'placed' : 'lifted'} by ${d.position}${d.reason ? `: ${d.reason}` : ''}` }); break;
+      case 'command_queue': { const text = queueText(d); if (text) out.push({ t: e.t, kind: 'CMD', tag: 'queue', level: d.refused || d.action === 'expire' || (d.action === 'pause' && d.auto) ? 'caution' : 'info', text }); break; }
       case 'command_refused': out.push({ t: e.t, kind: 'CMD', tag: 'refused', level: 'caution', text: `${d.name} refused: ${d.reason}` }); break;
       case 'verification': {
         const known = cmdName(d.commandId); if (known === null) break;
@@ -175,4 +176,21 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
     }
   }
   return out.map((e, i) => ({ e, i })).sort((a, b) => b.e.t - a.e.t || b.i - a.i).slice(0, max).map(({ e }) => ({ ...e, text: cap(e.text) }));
+}
+
+/** One line for a queue action, or null when another line already says it: a command that goes out and its answer have their own. */
+function queueText(d: any): string | null {
+  const name = d.name ?? 'command';
+  if (d.refused) return `Queue: ${d.action}${d.name ? ` ${d.name}` : ''} refused: ${d.refused}`;
+  switch (d.action) {
+    case 'add': return `${name} queued by ${d.position}`;
+    case 'remove': return `${name} removed from the queue by ${d.position}`;
+    case 'move': return `${name} moved in the queue by ${d.position}`;
+    case 'skip': return `${name} skipped by ${d.position}`;
+    case 'expire': return `${name} expired in the queue`;
+    case 'pause': return d.auto ? `Queue paused: ${d.reason}` : `Queue paused by ${d.position}${d.reason ? `: ${d.reason}` : ''}`;
+    case 'resume': return `Queue resumed by ${d.position}`;
+    case 'clear': return `Queue cleared by ${d.position}`;
+    default: return null;
+  }
 }

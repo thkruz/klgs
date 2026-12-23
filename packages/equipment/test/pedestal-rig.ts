@@ -34,8 +34,7 @@ export function rig(config: PedestalConfig = {}, saved: PedestalSaved = {}) {
   const track = () => {
     pedestal.setTrackingMode('program-track');
     pedestal.setTarget(1);
-    pedestal.setAzimuth(100);
-    pedestal.setElevation(30);
+    pedestal.placeAt({ azDeg: 100, elDeg: 30 });
     run(1);
   };
   return { pedestal, world, offset, ctx, step, run, track };

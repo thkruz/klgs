@@ -8,7 +8,8 @@ import type { Command } from '@klgs/mission-klsat/codec';
 /**
  * current-run.json in the sessions directory: what a restarted ground server needs to carry on in the same session.
  * It is rewritten (whole file, via a temporary file and a rename) at mission start, on every schedule send, on the
- * schedule ack, when the link mode or a contact hold changes, when a command goes out and when the server stops. See ground/README.md "Resuming a run".
+ * schedule ack, when the link mode or a contact hold changes, when a command goes out, when a command queue or a security incident changes, every minute while a
+ * radio link is modeled and when the server stops. See ground/README.md "Resuming a run".
  */
 export const RUN_FILE = 'current-run.json';
 
@@ -34,8 +35,16 @@ export interface RunFile {
   hold?: Partial<Record<SentTarget, import('./hold').HoldState>>;
   /** the command log of each target and where the command ids go on; absent in older run files */
   commands?: { nextId: number; targets: Partial<Record<TargetId, CommandingSnapshot<Command>>> };
+  /** the commands that wait for contact; absent in older run files */
+  queues?: Partial<Record<SentTarget, import('@klgs/mission/commandQueue').QueueSnapshot>>;
   /** the security log; absent in older run files */
   security?: import('@klgs/mission/security').SecuritySnapshot;
+  /** the security incidents; absent in older run files */
+  incidents?: import('@klgs/mission/incidents').IncidentsSnapshot;
+  /** the ground station of each modeled radio link; absent in older run files */
+  stations?: Partial<Record<SentTarget, import('./radioLink').RadioSaved>>;
+  /** the contacts of each modeled radio link; absent in older run files */
+  contacts?: Partial<Record<SentTarget, import('@klgs/station').ContactRecorderSnapshot>>;
   /** set when the run was rebuilt from an events.jsonl instead of a run file */
   adoptedFrom?: string;
 }

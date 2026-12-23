@@ -1,4 +1,6 @@
 /** Types shared between the server and the console (browser). JSON only. */
+import type { ContactRecord, ReceiveChainView, StationEquipmentView, StationFault, StationSwitch, StationTruthView, StationView } from '@klgs/station/types';
+export type { ContactRecord, ReceiveChainView, StationEquipmentView, StationFault, StationSwitch, StationTruthView } from '@klgs/station/types';
 import type { ProcedureView, RunAction } from './procedures/types';
 export type TargetId = 'sim' | 'phone' | 'bench' | 'hackrf' | 'replay';
 export type Role = 'operator' | 'instructor';
@@ -17,6 +19,37 @@ export type ImageListStatus = 'current' | 'refreshing' | 'waiting for contact' |
 
 /** A stop on commands to one target, placed by CYBER or the instructor. SAFE and the instructor's simulator commands still go out. */
 export interface CommandHold { placedAtMs: number; role: Role; position: ConsolePosition; reason: string }
+
+/** A command that waits in the queue of a target. */
+export interface QueuedCommand {
+  id: number;
+  name: string;
+  args: Record<string, number>;
+  /** The console that queued it. The command goes out in its name. */
+  role: Role;
+  position: ConsolePosition;
+  queuedAtMs: number;
+  /** Dropped unsent from this time on; null when it does not expire. */
+  expiresAtMs: number | null;
+  /** Only the first entry can have another state than queued. sent: waits for its answer. The last three stopped the queue. */
+  state: 'queued' | 'sent' | 'unanswered' | 'rejected' | 'refused';
+  /** Its number in the command log once it went out. */
+  commandId: number | null;
+  sentAtMs: number | null;
+  /** Why it stopped the queue. */
+  reason: string | null;
+}
+/** Role and position are null when the queue stopped by itself. */
+export interface CommandQueuePause { atMs: number; reason: string; role: Role | null; position: ConsolePosition | null }
+export interface CommandQueueView {
+  /** In the order they go out. */
+  entries: QueuedCommand[];
+  /** The most entries it takes. */
+  max: number;
+  paused: CommandQueuePause | null;
+  /** Why the first command does not go out now; null when it can, when the queue is empty and when it is paused. */
+  waitingFor: string | null;
+}
 
 export type SecurityKind =
   /** A connection with a wrong or expired pairing token, or one that is no spacecraft we know. */
@@ -43,6 +76,31 @@ export interface SecurityEvent {
   /** The console, or the network address, it came from. */
   source: string;
   text: string;
+}
+
+/** Limits of the shared security incidents. At a limit the server refuses; it drops nothing. */
+export const MAX_INCIDENTS = 30;
+export const MAX_INCIDENT_NOTES = 50;
+export const MAX_INCIDENT_EVENTS = 50;
+/** Longest title, note and finding, in characters, after trimming. */
+export const MAX_INCIDENT_TITLE = 80;
+export const MAX_INCIDENT_NOTE = 500;
+export const MAX_INCIDENT_FINDING = 500;
+
+export interface IncidentNote { atMs: number; role: Role; position: ConsolePosition; text: string }
+/** A shared record of one security matter: what was seen, what the team noted and what it found. */
+export interface Incident {
+  id: number;
+  openedAtMs: number;
+  openedBy: { role: Role; position: ConsolePosition };
+  title: string;
+  /** The target of the linked events when they all have the same one, otherwise null; without events, the target selected at opening. */
+  target: TargetId | null;
+  /** Copies of the linked security events as they were when linked, because the log is bounded. */
+  events: SecurityEvent[];
+  notes: IncidentNote[];
+  /** A closed incident takes no change. */
+  closed: { atMs: number; role: Role; position: ConsolePosition; finding: string } | null;
 }
 
 /** One try to send a command: sent or refused, first send or resend. */
@@ -284,20 +342,6 @@ export interface RadioView {
   dopplerHz: number | null;
 }
 
-/** The station's receive equipment, read only. Levels are null without a carrier. */
-export interface ReceiveChainView {
-  lnb: { powered: boolean; referenceLocked: boolean; gainDb: number; noiseTemperatureK: number };
-  gpsdo: { locked: boolean; warmingUp: boolean };
-  ifBandwidthHz: number;
-  agcGainDb: number;
-  /** Carrier level at the LNA input and at the end of the chain. */
-  lnaInputDbm: number | null; outputDbm: number | null;
-  /** Null while nothing can receive. */
-  systemTemperatureK: number | null;
-  /** Condition codes of the receive devices, such as `lnb.powered-off`. */
-  conditions: string[];
-}
-
 /** The true state of the modeled link. Instructor only: it gives away the craft's real position and attitude. */
 export interface LinkTruthView {
   counts: { down: { arrived: number; lost: number }; up: { arrived: number; lost: number } };
@@ -309,17 +353,26 @@ export interface LinkTruthView {
   } | null;
 }
 
+/** How long ago the ground received a reading, and whether that is too long ago to take it for the present state. */
+export interface ReadingAge { ageMs: number; stale: boolean }
+
 export interface View {
   /** Null while the craft declares no radio (KLSAT-1 and phones never do). */
   radio: RadioView | null;
   /** Null while the craft declares no radio. */
   receiveChain: ReceiveChainView | null;
+  /** Transmit chain, site power, dish and rain gauge. Absent while no radio is modeled. */
+  stationEquipment?: StationEquipmentView;
+  /** The last 50 contacts, newest first. Absent while no radio is modeled. */
+  contacts?: ContactRecord[];
   /** Null while the craft sends no thermal block (KLSAT-1 never does). */
   thermal: CraftThermal | null;
   /** Null while the craft sends no control block (KLSAT-1 never does). */
   autonomy: Autonomy | null;
   /** Per-sensor sources from the newest live Sensors packet; null while the craft sends none (KLSAT-1 never does). */
   sensorSources: SensorSources | null;
+  /** The ages of the three readings above; null for a reading that is null. */
+  readingAges?: { sensorSources: ReadingAge | null; autonomy: ReadingAge | null; thermal: ReadingAge | null };
   target: TargetId;
   sourceLabel: 'SIM' | 'PHONE' | 'REPLAY' | 'SIM RX' | 'HACKRF';
   connected: boolean;
@@ -364,6 +417,8 @@ export interface View {
   timeline: TimelineRow[];
   /** Set while commands to this target are on hold. */
   commandHold: CommandHold | null;
+  /** Commands that wait for contact. Absent for a target that never takes a command, such as a replay. */
+  commandQueue?: CommandQueueView;
   /** Every try to send a command, newest first. What the instructor did to the simulator is left out, see operatorAudit. */
   commandAudit: CommandAttempt[];
   images: ImageInfo[];
@@ -401,6 +456,8 @@ export interface InstructorView {
   faults: number[];
   /** Null while the craft declares no radio. */
   link: LinkTruthView | null;
+  /** What is broken at the ground station, and the real rain. Absent while no radio is modeled. */
+  stationTruth?: StationTruthView;
   schedule: ScheduleInfo;
   lastExport: string | null;
   capabilities: unknown;
@@ -417,7 +474,7 @@ export interface ScheduleInfo {
 }
 
 export interface Snapshot {
-  station?: import('@klgs/station/types').StationView;
+  station?: StationView;
   type: 'state';
   role: Role;
   /** Position of the console this snapshot goes to. */
@@ -434,6 +491,8 @@ export interface Snapshot {
   replay: ReplayStatus | null;
   /** The security log, newest first. Only for CYBER, FLIGHT and the instructor. */
   security?: SecurityEvent[];
+  /** Security incidents, newest first. Sent to the consoles that get the security log. */
+  incidents?: Incident[];
   /** True when this console views the replay target (it opened the replay or chose it); other consoles keep their live target. */
   replayViewing: boolean;
   instructor?: InstructorView;
@@ -441,15 +500,30 @@ export interface Snapshot {
   interfaces: import('./interfaces').InterfacesView;
 }
 
+export type CommandMessage = { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean; /** Send it through a command hold, for this reason (FLIGHT or the instructor). */ holdOverride?: string };
+
 /** Messages from the console to the server. */
 export type ClientMessage =
   | { type: 'station_open' }
   | { type: 'station_mode'; mode: 'bench' | 'hackrf' | 'off' }
   | { type: 'select'; target: TargetId | null }
-  | { type: 'command'; name: 'PING' | 'CAPTURE' | 'LIST_IMAGES' | 'SET_MODE' | 'GET_IMAGE' | 'SET_GPS' | 'SET_POINTING'; /** SET_POINTING: 0 off, 1 Sun, 2 nadir. */ pointing?: 0 | 1 | 2; gpsReceiver?: boolean; gpsReal?: boolean; mode?: 0 | 1 | 2; engineeringIntervalS?: number; imageId?: number; confirmed?: boolean; /** Send it through a command hold, for this reason (FLIGHT or the instructor). */ holdOverride?: string }
+  | CommandMessage
   | { type: 'resend'; commandId: number; holdOverride?: string }
   /** Stop commands to the selected target, or allow them again (CYBER or the instructor). Placing needs a reason. */
   | { type: 'command_hold'; action: 'place' | 'lift'; reason?: string }
+  /** Queue a command for the selected target until contact. A hazardous one needs its confirmation now. */
+  | { type: 'command_queue'; action: 'add'; command: CommandMessage; /** Drop it when it did not go out in this time. */ expiresInS?: number }
+  | { type: 'command_queue'; action: 'remove'; id: number }
+  /** `to` is the new place in the queue, from 0. */
+  | { type: 'command_queue'; action: 'move'; id: number; to: number }
+  | { type: 'command_queue'; action: 'pause'; reason?: string }
+  /** resume sends a command that failed again, skip drops it and goes on, clear drops every command that is not out. */
+  | { type: 'command_queue'; action: 'resume' | 'skip' | 'clear' }
+  /** Shared security incidents. CYBER and the instructor open, link and close; FLIGHT adds notes too. Event ids are those of the security log. */
+  | { type: 'incident'; action: 'open'; title: string; eventIds?: number[] }
+  | { type: 'incident'; action: 'note'; id: number; text: string }
+  | { type: 'incident'; action: 'link'; id: number; eventIds: number[] }
+  | { type: 'incident'; action: 'close'; id: number; finding: string }
   | { type: 'proc'; action: RunAction; procedureId?: string; singleStep?: boolean; text?: string }
   | { type: 'new_token' }
   | { type: 'ack_caution' }
@@ -464,6 +538,12 @@ export type ClientMessage =
   | { type: 'fault'; fault: number; active: boolean }
   | { type: 'link_mode'; mode: 'MISSION' | 'ENGINEERING' }
   | { type: 'schedule_generate'; options?: { rate?: number; fromIso?: string; linkMode?: 'MISSION' | 'ENGINEERING'; fixture?: 'timer'; latDeg?: number; lonDeg?: number; altM?: number; maskDeg?: number } }
+  /** The ground station's equipment (FLIGHT, COMMS or the instructor). `mute` is on when the converter sends nothing. */
+  | { type: 'station_switch'; device: StationSwitch; on: boolean; target?: 'sim' | 'phone' }
+  | { type: 'station_dish'; mode: 'stow' | 'track'; target?: 'sim' | 'phone' }
+  /** Break or repair a part of the ground station, and start or stop a shower over it (instructor). */
+  | { type: 'station_fault'; fault: StationFault; active: boolean; target?: 'sim' | 'phone' }
+  | { type: 'station_rain'; action: 'start' | 'stop'; peakMmH?: number; durationS?: number; target?: 'sim' | 'phone' }
   | { type: 'schedule_load_bundled' }
   | { type: 'schedule_send' }
   | { type: 'export_evidence' }

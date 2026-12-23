@@ -92,11 +92,46 @@ function loop(azOffsetDeg = 0) {
     for (let n = Math.round(seconds * 60); n > 0; n--) {
       sim.step();
       const beaconCnDb = beam.peakCnDb === null ? null : beam.peakCnDb - lossDb();
-      track.update({ azDeg: 161.8, elDeg, targetAzDeg: 161.8, targetElDeg: elDeg, isSlewing: false, beamwidthDeg, beaconCnDb });
+      track.update({ azDeg: 161.8, elDeg, targetAzDeg: 161.8, targetElDeg: elDeg, beamwidthDeg, beaconCnDb });
     }
   };
   return { track, beam, lossDb, run, elStepDeg: track.stepDeg('el', beamwidthDeg, elDeg) };
 }
+
+describe('clearing the offsets of a running loop', () => {
+  it('climbs again from zero, not from the offsets it held', () => {
+    const l = loop();
+    l.track.start();
+    l.run(60);
+    expect(l.track.isConverged).toBe(true);
+    expect(Math.abs(l.track.snapshot().memory.held.az)).toBeGreaterThan(l.elStepDeg);
+    l.track.clearOffsets();
+    expect(l.track.state).toMatchObject({ isEnabled: true, azOffsetDeg: 0, elOffsetDeg: 0 });
+    l.run(1);
+    expect(l.track.state).toMatchObject({ azOffsetDeg: 0, elOffsetDeg: 0 });
+    l.run(60);
+    expect(l.lossDb()).toBeLessThan(0.5);
+  });
+});
+
+describe('step-track arrival', () => {
+  it('does not start to read before a slow dish is there', () => {
+    const sim = new SimulationClock();
+    const track = new StepTrack({ clock: sim, random: randomStreams(1) });
+    const target = { azDeg: 100, elDeg: 30 };
+    let dishAzDeg = 90;
+    const update = () => {
+      sim.step();
+      return track.update({ azDeg: dishAzDeg, elDeg: 30, targetAzDeg: target.azDeg, targetElDeg: target.elDeg, beamwidthDeg: 1, beaconCnDb: 20 });
+    };
+    track.start();
+    for (let n = 0; n < 600; n++) expect(update()).toBeNull();
+    expect(track.snapshot().memory.arrivedAtMs).toBeNull();
+    dishAzDeg = 100;
+    update();
+    expect(track.snapshot().memory.arrivedAtMs).toBe(sim.runMs());
+  });
+});
 
 describe('step-track hill climb', () => {
   it('does nothing until started, and reports no time or margin', () => {

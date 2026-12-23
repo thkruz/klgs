@@ -33,16 +33,21 @@ const DEFAULT_FRAME_MS = 1000 / 60;
 const HIGH_POLARIZATION_DEG = 45;
 
 export interface PedestalConfig {
-  /** Elevation travel [min, max], degrees. Checked on staged commands only. */
+  /** Elevation travel [min, max], degrees. Default 0 to 90. A track waits at the end of it. */
   elRangeDeg?: [number, number];
   azContinuous?: boolean;
-  /** Azimuth travel [min, max], degrees, when not continuous. Checked on staged commands only. */
+  /**
+   * Azimuth travel [min, max], degrees, when not continuous. Default -180 to 540. A track that reaches the end of it
+   * goes back a turn, or stops there and raises a fault when no turn is in range.
+   */
   azRangeDeg?: [number, number];
   /** Slew rate limit per axis, deg/s. */
   maxRateDegS?: number;
   /** Acceleration limit per axis, deg/s². Default: the rate limit reached in 1 s. */
   maxAccelDegS2?: number;
-  /** De-pointing per m/s of wind, degrees. */
+  /** De-pointing `deg` in a wind of `atMps`. The load goes with the square of the wind speed. */
+  windDePointing?: { deg: number; atMps: number };
+  /** De-pointing per m/s of wind, degrees: a straight line for a small range of speeds. It adds to `windDePointing`. */
   windDePointingDegPerMps?: number;
   /** RMS pointing jitter of the servo, degrees. */
   pointingSigmaDeg?: number;
@@ -298,7 +303,9 @@ export class Pedestal {
   }
 
   get windDePointingDeg(): number {
-    return (this.config.windDePointingDegPerMps ?? 0) * this.state.windSpeedMps;
+    const { windDePointing: square, windDePointingDegPerMps = 0 } = this.config;
+    const speed = this.state.windSpeedMps;
+    return windDePointingDegPerMps * speed + (square ? square.deg * (speed / square.atMps) ** 2 : 0);
   }
 
   get isRepositioning(): boolean {
@@ -389,7 +396,7 @@ export class Pedestal {
   update(input: PedestalInput): PedestalOutput {
     const s = this.state;
     const m = this.memory;
-    s.hasSupply = input.hasSupply ?? true;
+    this.setSupply(input.hasSupply ?? true);
     s.isAcuFaulted = input.isAcuFaulted ?? false;
     if (input.windSpeedMps !== undefined) s.windSpeedMps = Math.max(0, input.windSpeedMps);
     m.hasArrived = false;
@@ -412,7 +419,6 @@ export class Pedestal {
         elDeg: s.elevationDeg,
         targetAzDeg: s.targetAzimuthDeg,
         targetElDeg: s.targetElevationDeg,
-        isSlewing: s.isSlewing,
         beamwidthDeg: input.beamwidthDeg,
         // Read only if the loop takes it: a host may measure on demand.
         get beaconCnDb() {
@@ -451,14 +457,28 @@ export class Pedestal {
     return found;
   }
 
+  /** The control unit starts up again after the plant was out. The mode and the target stay as they were. */
+  private setSupply(hasSupply: boolean): void {
+    const s = this.state;
+    if (hasSupply === s.hasSupply) return;
+    s.hasSupply = hasSupply;
+    s.isOperational = false;
+    this.memory.lockDueMs = null;
+    this.memory.powerUpDueMs = hasSupply && s.isPowered ? this.ctx.clock.runMs() + PEDESTAL_POWER_UP_MS : null;
+  }
+
+  /** The power switch. The control unit is operational 3 s after power-on. */
   setPower(isPowered: boolean): void {
     const s = this.state;
     s.isPowered = isPowered;
-    this.memory.lockDueMs = isPowered ? this.memory.lockDueMs : null;
     if (isPowered) {
-      this.memory.powerUpDueMs ??= this.ctx.clock.runMs() + PEDESTAL_POWER_UP_MS;
+      // Without supply the delay starts when the plant comes back.
+      if (!s.isOperational && s.hasSupply) this.memory.powerUpDueMs ??= this.ctx.clock.runMs() + PEDESTAL_POWER_UP_MS;
       return;
     }
+    s.isOperational = false;
+    this.memory.powerUpDueMs = null;
+    this.memory.lockDueMs = null;
     s.isLocked = false;
     s.isBeaconLocked = false;
     s.isAutoTrackEnabled = false;
@@ -486,6 +506,8 @@ export class Pedestal {
     if (!this.canCommand) return;
     const s = this.state;
     s.stagedTrackingMode = null;
+    // A travel fault belongs to the command or the track before.
+    s.fault = null;
     this.memory.lockDueMs = null;
     this.stepTrack.stop();
     s.trackingMode = mode;
@@ -508,7 +530,8 @@ export class Pedestal {
     const isNew = targetId !== s.targetId;
     s.targetId = targetId;
     if (targetId !== null && prediction && isNew && s.trackingMode === 'program-track' && this.canCommand) {
-      this.markRepositioningIfAway(shortestPathAzimuth(s.azimuthDeg, prediction.azDeg), prediction.elDeg);
+      const { azDeg, elDeg } = this.withinTravel(prediction);
+      this.markRepositioningIfAway(azDeg, elDeg);
     }
     if (isNew) this.rearmStepTrack();
   }
@@ -522,8 +545,7 @@ export class Pedestal {
       this.rearmStepTrack();
       return;
     }
-    s.targetAzimuthDeg = shortestPathAzimuth(s.azimuthDeg, prediction.azDeg);
-    s.targetElevationDeg = prediction.elDeg;
+    this.commandTrack(prediction);
     this.markRepositioningIfAway(s.targetAzimuthDeg, s.targetElevationDeg);
     this.rearmStepTrack();
   }
@@ -539,8 +561,7 @@ export class Pedestal {
     s.isAutoTrackSwitchUp = isSwitchUp;
     s.isAutoTrackEnabled = isSwitchUp;
     if (isSwitchUp && acquired) {
-      s.targetAzimuthDeg = shortestPathAzimuth(s.azimuthDeg, acquired.azDeg);
-      s.targetElevationDeg = acquired.elDeg;
+      this.commandTrack(acquired);
       this.memory.lockDueMs = this.ctx.clock.runMs() + AUTO_TRACK_ACQUIRE_MS;
     } else {
       s.isAutoTrackEnabled = false;
@@ -548,28 +569,49 @@ export class Pedestal {
     }
   }
 
-  /** Puts the dish at an azimuth at once, with no servo motion. */
+  /**
+   * Puts the dish at a position at once, at rest and inside its travel, for a setup or a restore. It is not something
+   * a pedestal can do: an operator uses `setAzimuth`, `setElevation` or the staged commands, which the servo drives to.
+   */
+  placeAt(position: Partial<Direction>): void {
+    const s = this.state;
+    const [minAz, maxAz] = this.azRangeDeg;
+    const [minEl, maxEl] = this.elRangeDeg;
+    s.azimuthDeg = Math.max(minAz, Math.min(maxAz, position.azDeg ?? s.azimuthDeg));
+    s.elevationDeg = Math.max(minEl, Math.min(maxEl, position.elDeg ?? s.elevationDeg));
+    s.targetAzimuthDeg = s.azimuthDeg;
+    s.targetElevationDeg = s.elevationDeg;
+    s.isSlewing = false;
+    s.isLocked = false;
+    s.isBeaconLocked = false;
+    const m = this.memory;
+    m.azRateDegS = 0;
+    m.elRateDegS = 0;
+    // The next command is not a step from the position before.
+    m.lastTargetAzDeg = null;
+    m.lastTargetElDeg = null;
+    m.arrivalPending = false;
+    m.snapPending = false;
+    m.lockDueMs = null;
+  }
+
+  /** Commands an azimuth in MANUAL. The servo drives there. Outside the travel it raises a fault and does not move. */
   setAzimuth(azimuthDeg: number): void {
-    const s = this.state;
-    if (!this.isLivePowered || azimuthDeg === s.azimuthDeg) return;
-    s.isLocked = false;
-    s.isAutoTrackEnabled = false;
-    s.azimuthDeg = azimuthDeg;
-    if (s.trackingMode === 'manual') s.targetAzimuthDeg = azimuthDeg;
+    if (!this.canCommand || this.state.trackingMode !== 'manual') return;
+    this.state.fault = null;
+    this.commandAzimuth(azimuthDeg);
   }
 
-  /** Puts the dish at an elevation at once, with no servo motion. */
+  /** The same for the elevation. */
   setElevation(elevationDeg: number): void {
-    const s = this.state;
-    if (!this.isLivePowered || elevationDeg === s.elevationDeg) return;
-    s.isLocked = false;
-    s.isAutoTrackEnabled = false;
-    s.elevationDeg = elevationDeg;
-    if (s.trackingMode === 'manual') s.targetElevationDeg = elevationDeg;
+    if (!this.canCommand || this.state.trackingMode !== 'manual') return;
+    this.state.fault = null;
+    this.commandElevation(elevationDeg);
   }
 
+  /** Commands the feed rotator. */
   setPolarization(polarizationDeg: number): void {
-    if (this.isLivePowered) this.state.polarizationDeg = polarizationDeg;
+    if (this.canCommand) this.state.targetPolarizationDeg = clampPolarization(polarizationDeg);
   }
 
   /** Starts a linear feed at its target's skew, actual and commanded. */
@@ -579,17 +621,19 @@ export class Pedestal {
     this.state.targetPolarizationDeg = this.state.polarizationDeg;
   }
 
+  /** Moves the commanded azimuth, so repeated steps add up while the dish is still on its way. */
   adjustAzimuth(deltaDeg: number): void {
-    if (this.canCommand && this.state.trackingMode === 'manual') this.setAzimuth(this.state.azimuthDeg + deltaDeg);
+    this.setAzimuth(this.state.targetAzimuthDeg + deltaDeg);
   }
 
+  /** Moves the commanded elevation, and stops at the end of the travel. */
   adjustElevation(deltaDeg: number): void {
-    if (!this.canCommand || this.state.trackingMode !== 'manual') return;
-    this.setElevation(Math.max(0, Math.min(90, this.state.elevationDeg + deltaDeg)));
+    const [min, max] = this.elRangeDeg;
+    this.setElevation(Math.max(min, Math.min(max, this.state.targetElevationDeg + deltaDeg)));
   }
 
   adjustPolarization(deltaDeg: number): void {
-    if (this.canCommand) this.setPolarization(clampPolarization(this.state.polarizationDeg + deltaDeg));
+    this.setPolarization(this.state.targetPolarizationDeg + deltaDeg);
   }
 
   stageAzimuth(deltaDeg: number): void {
@@ -602,7 +646,7 @@ export class Pedestal {
   stageElevation(deltaDeg: number): void {
     const s = this.state;
     if (!this.canCommand || s.trackingMode !== 'manual') return;
-    const [min, max] = this.config.elRangeDeg ?? DEFAULT_EL_RANGE_DEG;
+    const [min, max] = this.elRangeDeg;
     s.stagedElevationDeg = Math.max(min, Math.min(max, (s.stagedElevationDeg ?? s.targetElevationDeg) + deltaDeg));
   }
 
@@ -620,33 +664,50 @@ export class Pedestal {
     s.fault = null;
 
     if (s.stagedAzimuthDeg !== null) {
-      const [min, max] = this.config.azRangeDeg ?? DEFAULT_AZ_RANGE_DEG;
-      const value = s.stagedAzimuthDeg;
-      if (!this.config.azContinuous && (value < min || value > max)) {
-        s.fault = { code: 'pedestal.azimuth-limit', valueDeg: value, minDeg: min, maxDeg: max };
-        return;
-      }
-      s.targetAzimuthDeg = value;
+      if (!this.commandAzimuth(s.stagedAzimuthDeg)) return;
       s.stagedAzimuthDeg = null;
-      s.isLocked = false;
-      s.isAutoTrackEnabled = false;
     }
     if (s.stagedElevationDeg !== null) {
-      const [min, max] = this.config.elRangeDeg ?? DEFAULT_EL_RANGE_DEG;
-      const value = s.stagedElevationDeg;
-      if (value < min || value > max) {
-        s.fault = { code: 'pedestal.elevation-limit', valueDeg: value, minDeg: min, maxDeg: max };
-        return;
-      }
-      s.targetElevationDeg = value;
+      if (!this.commandElevation(s.stagedElevationDeg)) return;
       s.stagedElevationDeg = null;
-      s.isLocked = false;
-      s.isAutoTrackEnabled = false;
     }
     if (s.stagedPolarizationDeg !== null) {
       s.targetPolarizationDeg = s.stagedPolarizationDeg;
       s.stagedPolarizationDeg = null;
     }
+  }
+
+  /** Gives the servo an azimuth. False, with a fault, when it is outside the travel. */
+  private commandAzimuth(valueDeg: number): boolean {
+    const s = this.state;
+    const [min, max] = this.azRangeDeg;
+    if (!(valueDeg >= min && valueDeg <= max)) {
+      s.fault = { code: 'pedestal.azimuth-limit', valueDeg, minDeg: min, maxDeg: max };
+      return false;
+    }
+    // A continuous mount has no cable wrap, so it takes the shorter way.
+    s.targetAzimuthDeg = this.config.azContinuous ? shortestPathAzimuth(s.azimuthDeg, valueDeg) : valueDeg;
+    this.leaveTrack();
+    return true;
+  }
+
+  private commandElevation(valueDeg: number): boolean {
+    const s = this.state;
+    const [min, max] = this.elRangeDeg;
+    if (!(valueDeg >= min && valueDeg <= max)) {
+      s.fault = { code: 'pedestal.elevation-limit', valueDeg, minDeg: min, maxDeg: max };
+      return false;
+    }
+    s.targetElevationDeg = valueDeg;
+    this.leaveTrack();
+    return true;
+  }
+
+  /** A commanded position ends the lock and the automatic track. */
+  private leaveTrack(): void {
+    this.state.isLocked = false;
+    this.state.isAutoTrackEnabled = false;
+    this.memory.lockDueMs = null;
   }
 
   discard(): void {
@@ -734,11 +795,48 @@ export class Pedestal {
     return { az: this.stepTrack.state.azOffsetDeg, el: this.stepTrack.state.elOffsetDeg };
   }
 
+  private get azRangeDeg(): [number, number] {
+    return this.config.azContinuous ? [-Infinity, Infinity] : (this.config.azRangeDeg ?? DEFAULT_AZ_RANGE_DEG);
+  }
+
+  private get elRangeDeg(): [number, number] {
+    return this.config.elRangeDeg ?? DEFAULT_EL_RANGE_DEG;
+  }
+
+  /**
+   * The nearest position inside the travel that points at a direction. Past the end of the azimuth travel it is a turn
+   * back. Without a turn in range it is the end of the travel, with a fault. A target below or above the elevation
+   * travel is normal for a track, which waits for it at the end: no fault.
+   */
+  private withinTravel(to: Direction): Direction & { fault: TravelFault | null } {
+    const [min, max] = this.azRangeDeg;
+    const [minEl, maxEl] = this.elRangeDeg;
+    const elDeg = Math.max(minEl, Math.min(maxEl, to.elDeg));
+    const near = shortestPathAzimuth(this.state.azimuthDeg, to.azDeg);
+    let azDeg = near;
+    if (near > max) azDeg = near - 360 * Math.ceil((near - max) / 360);
+    else if (near < min) azDeg = near + 360 * Math.ceil((min - near) / 360);
+    if (azDeg >= min && azDeg <= max) return { azDeg, elDeg, fault: null };
+    return {
+      azDeg: Math.max(min, Math.min(max, near)),
+      elDeg,
+      fault: { code: 'pedestal.azimuth-limit', valueDeg: near, minDeg: min, maxDeg: max },
+    };
+  }
+
+  /** Commands the servo to a tracked direction, as far as the travel goes. */
+  private commandTrack(to: Direction): void {
+    const s = this.state;
+    const { azDeg, elDeg, fault } = this.withinTravel(to);
+    s.targetAzimuthDeg = azDeg;
+    s.targetElevationDeg = elDeg;
+    s.fault = fault;
+  }
+
   private followPrediction(prediction: PredictedDirection): void {
     const s = this.state;
     const offsets = this.targetOffsets();
-    s.targetAzimuthDeg = shortestPathAzimuth(s.azimuthDeg, prediction.azDeg + offsets.az);
-    s.targetElevationDeg = Math.max(0, Math.min(90, prediction.elDeg + offsets.el));
+    this.commandTrack({ azDeg: prediction.azDeg + offsets.az, elDeg: prediction.elDeg + offsets.el });
     const skew = prediction.polarizationSkewDeg;
     if ((this.config.polType ?? 'linear') === 'linear' && skew !== undefined && Number.isFinite(skew)) {
       s.targetPolarizationDeg = clampPolarization(skew);
@@ -909,9 +1007,12 @@ export function normalizeAzimuth(azimuthDeg: number): number {
   return ((azimuthDeg % 360) + 360) % 360;
 }
 
-/** The azimuth, possibly outside 0 to 360, that reaches `azimuthDeg` from `currentDeg` by the shorter way. */
+/**
+ * The azimuth, possibly outside 0 to 360, that reaches `azimuthDeg` from `currentDeg` by the shorter way, whatever
+ * number of turns `currentDeg` has made.
+ */
 export function shortestPathAzimuth(currentDeg: number, azimuthDeg: number): number {
-  const diff = azimuthDeg - currentDeg;
+  const diff = (azimuthDeg - currentDeg) % 360;
   return currentDeg + (diff > 180 ? diff - 360 : diff < -180 ? diff + 360 : diff);
 }
 

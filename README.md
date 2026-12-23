@@ -10,7 +10,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 |---|---|---|
 | `packages/rf-environment` | Sources, calibration, frequency reservations and composition rules | Experimental, contracts only |
 | `packages/equipment` | Radios, amplifiers, receive and transmit chain, antenna. See its [README](packages/equipment/README.md) | In use |
-| `packages/station` | Station and receiver state contracts | In use |
+| `packages/station` | One ground station: dish, receive and transmit chain, contact record. Station and receiver state contracts | In use |
 | `packages/mission` | Command and telemetry views, limits, procedures, timeline | In use |
 | `packages/passes` | Orbit, contact and eclipse prediction, schedules | In use |
 | `packages/space-link` | Modeled radio path to a simulated craft: link budget and frame loss | In use |
@@ -41,6 +41,66 @@ The flight simulator that connects to it is in the `klsat` repository. Set `KLSA
 - Only `server` may import everything. Only `missions/*` holds code for one spacecraft.
 - Nothing here imports a user interface, a radio driver, or the `klsat` flight code.
 
+## Ground station
+
+`GroundStation` in `packages/station` is one station: dish and pedestal, front end, and the path to one spacecraft. Any program can host it.
+
+- The host gives it a clock, seeded random streams and a configuration. `S_BAND_LEO_STATION` is the one the server uses.
+- The host calls `update` once per step with the predicted direction and the true state of the spacecraft. The dish follows the prediction, so a wrong prediction costs signal.
+- `update` returns the received signal and the uplink power at the spacecraft. The uplink comes from the modem, the frequency converter, the power amplifier, the feed and the dish.
+- `snapshot` and the constructor's `saved` argument carry a station over a restart, with its dish position, warm-up and faults. The server saves it in the run file.
+- `@klgs/station/types` holds only types and constants, so a browser can import it.
+
+### Weather
+
+`station.weather` holds the rain over the station. It is dry until a rain cell begins. Nothing comes from the internet.
+
+- A rain cell has a start, a duration, a peak rate, and a rise and a fall time. A configuration can carry cells in `weather.cells`, and `weather.start()` starts one now. `weather.stop()` lets the rain fall off over its fall time.
+- The rate swings by up to 15 percent below the authored curve. The station's random streams decide how, so the same seed gives the same rain. Overlapping cells add up. The run file carries the cells.
+- The rain costs signal on both links and adds noise to the receiver. At S-band this is a few tenths of a dB. The dish has no rain on its own surface.
+- `weather.gaugeReading()` is what a tipping bucket gauge reports. One tip is 0.2 mm. The gauge needs two tips for a rate and reads zero after 15 minutes without one, so it follows the real rain late.
+
+### Site power
+
+`station.power` is the supply of the site. It is healthy until somebody breaks the mains or the generator with `setFault`.
+
+- When the mains goes out, the battery of the UPS carries the whole site and the generator starts. The generator takes over after 15 s, fills the battery and stops when the mains is back.
+- A full battery lasts 10 minutes and takes 4 hours to fill. `sitePower` in the configuration changes these times.
+- With an empty battery and no generator, the equipment and the dish lose their power. When the power returns, the switches are where they were, the converter locks again and the dish drives start up.
+- The run file carries the charge, the faults and a generator that is starting.
+
+### Path fading
+
+The first station has path fading on. The signal on both links goes slowly up and down, by a few tenths of a dB near the horizon and much less high in the sky. The dish size comes from the station's own dish. The wet refractivity of 60 N-units and the wind of 10 m/s are authored values. The same seed gives the same fading, and the run file carries it. `withoutFading(config)` gives the same station in steady air, for comparisons.
+
+### Operating the station
+
+FLIGHT, COMMS and the instructor can operate the station. The server checks every message, and the security log has every refusal for a missing authority. No message acts on a replay.
+
+| Message | Who | What it does |
+| --- | --- | --- |
+| `station_switch` | FLIGHT, COMMS, instructor | Switches the power of the frequency converter (`buc`) or the amplifier (`hpa`), or mutes the converter (`mute`) |
+| `station_dish` | FLIGHT, COMMS, instructor | Sends the dish to its stow position at the zenith, or back to the track |
+| `station_fault` | instructor | Breaks or repairs `mains`, `generator`, `buc`, `hpa`, `lnb` or `pedestal` |
+| `station_rain` | instructor | Starts a shower with an optional `peakMmH` and `durationS`, or stops it |
+
+- The amplifier does not start without a powered converter. When the converter loses its power alone, the amplifier switches off and stays off until somebody switches it on.
+- A broken device is dead. After the repair its switch is where it was. A pedestal with a broken control unit goes to its last commanded position, stays there and takes no command.
+- The dish moves only while the link runs in MISSION mode with a spacecraft. In ENGINEERING mode it takes the command and moves later.
+- The view field `stationEquipment` shows the transmit chain, the site power, the dish and the rain gauge. It shows a dead device but not the reason. The faults and the real rain rate are in `instructor.stationTruth` only.
+
+## Contact record
+
+`ContactRecorder` in `packages/station` writes down each contact. The run file keeps the last 50. The view field `contacts` has the last 10, newest first. A record that still runs has `open: true`.
+
+- `predicted` comes from the schedule. Its AOS and LOS are at the station's elevation mask.
+- `measured` comes from the receiver and the dish. Its AOS and LOS are the first and last signal, which can be outside the predicted times. The elevation is where the dish pointed, not where the spacecraft was.
+- `downlinkFrames.lost` counts the gaps in the sequence counts between frames of the same contact. Frames lost before the first or after the last frame are not in it.
+- The station cannot know which of its own frames arrived. It counts the frames sent, and the commands sent and answered.
+- `interrupted` means that the station did not run during a part of the contact.
+
+What really happened on the link is in the instructor's view only.
+
 ## Command hold
 
 The CYBER position or the instructor can stop commands to a spacecraft with a hold, and allow them again.
@@ -50,9 +110,35 @@ The CYBER position or the instructor can stop commands to a spacecraft with a ho
 - FLIGHT or the instructor can send a single command through the hold and must give a reason. The hold stays in force.
 - Every try to send a command is logged with its console, position and result.
 
+## Command queue
+
+An operator can queue commands for a spacecraft before contact. The ground sends them in order once contact starts. The console message is `command_queue`, and the view shows the queue in `commandQueue`.
+
+- A queued command passes the same checks as a direct one: position, arguments, confirmation, hold and target. The checks run when it is queued and again when it is sent. A hazardous command needs its typed confirmation when it is queued.
+- The queue sends only while commands are permitted, and only after a fresh housekeeping packet of the present connection.
+- One command goes out at a time. The next one follows when the spacecraft reports the last one completed.
+- A rejection, a refusal, or 20 seconds without an answer pauses the queue, and the view says why. An operator then resumes, skips the command or clears the queue. Nothing is sent again without that decision.
+- Resuming after a missing answer sends the same command number, so a spacecraft that did receive it does not act twice.
+- A command hold stops the whole queue. The queue goes on when the hold is lifted. SAFE can still be sent directly.
+- A command can have an expiry of up to 7 days. One that is not sent by then is dropped, and the log says so.
+- A queue holds at most 30 commands. The instructor's simulator commands cannot be queued, and a replay has no queue.
+- To change the queue, a position needs the authority to send the commands it changes. Every action is logged with its console and position.
+- A restarted server keeps the queue. If a command was waiting for its answer, the queue is paused.
+
 ## Security log
 
 The CYBER and FLIGHT positions and the instructor get a log of refused connections and requests, spacecraft connections, tries without authority, command holds and overrides, unreadable packets, and answers to commands this ground did not send. The same event within a minute raises the count of its row. The log holds network addresses but never a pairing token.
+
+## Security incidents
+
+The team records a security matter as an incident: a title, copies of the security log events that belong to it, notes and, at the end, a finding. The consoles that get the security log also get the incidents, newest first.
+
+- CYBER and the instructor open an incident, link events to it and close it. CYBER, FLIGHT and the instructor add notes. The server refuses everyone else, and the security log has the refusal.
+- Only events that the console's security log shows can be linked. The incident keeps a copy of each, as it was when linked, because the log is bounded. An unknown event or incident number refuses the whole message.
+- The incident's target is that of its events when they all have the same one, and none when they differ. An incident without events takes the target selected when it was opened.
+- A closed incident takes no change and cannot be reopened.
+- A session holds at most 30 incidents. An incident holds at most 50 notes and 50 events. A title has at most 80 characters, a note or a finding 500. At a limit the server refuses, and nothing is dropped.
+- An incident changes nothing else. Every change is in the session's event log, and a restarted server keeps the incidents.
 
 ## KLSAT protocol
 

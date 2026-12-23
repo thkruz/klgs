@@ -41,6 +41,12 @@ describe('last values and ages', () => {
     expect(tm.last('beacon')).toBe(b); expect(tm.last('probe')).toBe(p);
     expect([tm.ageMs('beacon'), tm.ageMs('probe'), tm.receivedAt('probe'), tm.ageMs('beacon', h.t + 5)]).toEqual([500, 100, 10_400, 505]);
   });
+  it('marks a reading stale by its own age, also while the state is fresh', () => {
+    const { h, tm, beacon, probe } = rig(); expect(tm.age('probe')).toBeNull();
+    tm.receive(probe(), h.t); h.t += 3000; expect(tm.age('probe')).toEqual({ ageMs: 3000, stale: false });
+    h.t += 1; tm.receive(beacon(), h.t); expect(tm.age('probe')).toEqual({ ageMs: 3001, stale: true }); expect(tm.age('beacon')).toEqual({ ageMs: 0, stale: false });
+    tm.connected(); expect(tm.age('probe', h.t + 9)).toEqual({ ageMs: 3010, stale: true });
+  });
   it('does not take a recorded packet for a live one', () => {
     const { h, tm, beacon, probe } = rig(); tm.receive(probe({ playback: true }), h.t); tm.receive(beacon({ playback: true }), h.t);
     expect([tm.last('probe'), tm.last('beacon'), tm.frameAgeMs()]).toEqual([null, null, null]);

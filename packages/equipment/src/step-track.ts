@@ -20,6 +20,8 @@ export const STEP_TRACK_DWELL_MS = 1000;
 export const STEP_TRACK_HYSTERESIS_DB = 0.02;
 /** Arrival tolerance as a fraction of the step */
 const ARRIVAL_FRACTION = 0.1;
+/** The servo rests within this of its command, so no arrival is judged tighter, degrees */
+const SERVO_REST_DEG = 0.001;
 /** C/N in the tracking bandwidth at which the beacon is locked, dB */
 export const BEACON_LOCK_CN_DB = 6.5;
 /** C/N below which the loop has no beacon to climb, dB */
@@ -83,7 +85,6 @@ export interface StepTrackInput {
   elDeg: number;
   targetAzDeg: number;
   targetElDeg: number;
-  isSlewing: boolean;
   /** -3 dB beamwidth at the tracking frequency, degrees. */
   beamwidthDeg: number;
   /** Beacon C/N of this step in the tracking bandwidth, dB. Null or absent without a beacon. */
@@ -184,6 +185,8 @@ export class StepTrack {
     m.lastMeasuredCnDb = null;
     m.isSearching = false;
     this.beginCycle();
+    // The dish may still be on its way to the target.
+    m.arrivedAtMs = null;
   }
 
   /** Disarms and removes the offsets. */
@@ -194,10 +197,18 @@ export class StepTrack {
     this.clearOffsets();
   }
 
-  /** Offsets to zero with the loop left running. Its next command puts the held offsets back. */
+  /** Offsets to zero. A running loop climbs again from there. */
   clearOffsets(): void {
-    this.state.azOffsetDeg = 0;
-    this.state.elOffsetDeg = 0;
+    const m = this.memory;
+    m.held = { az: 0, el: 0 };
+    if (m.isActive) {
+      m.isConverged = false;
+      m.quietCycles = 0;
+      this.beginCycle();
+    } else {
+      this.state.azOffsetDeg = 0;
+      this.state.elOffsetDeg = 0;
+    }
   }
 
   /** Step size on an axis, degrees of that axis. */
@@ -256,9 +267,10 @@ export class StepTrack {
     return this.onReading(measured, input);
   }
 
+  /** Judged from the pointing alone: whether the servo moved in the step before says nothing about a new command. */
   private hasArrived(input: StepTrackInput, step: number): boolean {
-    const tolerance = step * ARRIVAL_FRACTION;
-    return !input.isSlewing || (Math.abs(input.targetAzDeg - input.azDeg) <= tolerance && Math.abs(input.targetElDeg - input.elDeg) <= tolerance);
+    const tolerance = Math.max(step * ARRIVAL_FRACTION, SERVO_REST_DEG);
+    return Math.abs(input.targetAzDeg - input.azDeg) <= tolerance && Math.abs(input.targetElDeg - input.elDeg) <= tolerance;
   }
 
   private onReading(cn: number | null, input: StepTrackInput): boolean | null {

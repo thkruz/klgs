@@ -1,36 +1,58 @@
+import { fnv1a, randomStreams } from '@klgs/equipment';
+import type { RandomStreams } from '@klgs/equipment';
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
-import { advance, frameChance, geometry, parseCraftState, seededRandom } from '@klgs/space-link';
-import type { CraftRadio, CraftState, LinkGeometry, LinkState, Pointing } from '@klgs/space-link';
-import type { LinkTruthView, RadioView, ReceiveChainView } from '@klgs/mission/api';
-import type { ReceiveChain } from './receiveChain';
-import { DEFAULT_STATION_RADIO, StationLink } from './stationLink';
-import type { StationRadio } from './stationLink';
+import { DEFAULT_GROUND_RADIO, advance, directionBudget, frameChance, geometry, linkState, parseCraftState, seededRandom } from '@klgs/space-link';
+import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
+import { ContactRecorder, GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
+import type { GroundStationConfig, GroundStationOutput, GroundStationSnapshot } from '@klgs/station';
+import type { LinkTruthView, RadioView } from '@klgs/mission/api';
+import type { PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
+import { wattsToDbw } from 'rftk';
 
-/** Below this margin the receiver has no signal to report at all. */
-const DETECT_DB = -3;
 /** The link changes slowly, so one budget serves a burst of frames. */
 const REUSE_MS = 100;
+/** The craft's receiver finds an uplink this far off its frequency. Assumed: no craft declares it. It follows Doppler itself. */
+const UPLINK_ACQUIRE_HZ = 100e3;
 
-interface Now { craft: CraftState; geometry: LinkGeometry; dish: Pointing; link: LinkState }
+/** What a restarted server needs to go on with the same station. */
+export interface RadioSaved { station: GroundStationSnapshot; random: ReturnType<RandomStreams['snapshot']> }
+
+/** The passes of the schedule, in UTC. */
+const predictedPasses = ({ startIso, passes }: ScheduleMeta): PredictedPass[] => {
+  const startMs = Date.parse(startIso);
+  return passes.map((p) => ({ aosMs: startMs + p.aosS * 1000, losMs: startMs + p.losS * 1000, maxElevationDeg: p.maxElDeg }));
+};
+
+interface Now { craft: CraftState; geometry: LinkGeometry; link: LinkState; station: GroundStationOutput; up: Direction | null }
 
 /**
  * The modeled radio path of one simulated craft: it decides per frame whether it arrives. The craft's true state comes from
  * the simulator; the dish tracks where the ground's own prediction puts the craft, so a wrong prediction costs signal.
  */
 export class RadioLink {
+  readonly station: GroundStation;
   private truth: { state: CraftState; at: number } | null = null;
   private cached: { at: number; now: Now | null } | null = null;
   private model: { key: string; orbit: OrbitModel } | null = null;
   private random: () => number;
-  private readonly station: StationLink;
+  private readonly stationRandom: RandomStreams;
+  private readonly runMs: () => number;
+  /** UTC of the craft, which the dish follows. */
+  private missionMs: number;
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
-  /** `ground` is asked at every budget, so equipment models can change it while the link runs. */
-  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number,
-    private ground: () => StationRadio = () => DEFAULT_STATION_RADIO, private chain?: ReceiveChain) {
-    this.random = seededRandom(seed); this.station = new StationLink(seed);
+  /** `saved` puts the station back as it was. Time without a server does not count as running time of the equipment. */
+  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved, private contacts = new ContactRecorder(), config: Readonly<GroundStationConfig> = S_BAND_LEO_STATION) {
+    this.random = seededRandom(seed); this.stationRandom = randomStreams(fnv1a(seed));
+    this.missionMs = now(); const startMs = now() - (saved?.station.runMs ?? 0);
+    this.runMs = () => this.now() - startMs;
+    this.station = new GroundStation({ clock: { runMs: this.runMs, nowMs: () => this.missionMs }, random: this.stationRandom }, config, saved?.station);
+    // After the devices: some draw a number when they are made.
+    if (saved) this.stationRandom.restore(saved.random);
   }
+
+  snapshot(): RadioSaved { return { station: this.station.snapshot(), random: this.stationRandom.snapshot() }; }
 
   /** A new connection: the craft sends its state again right after the hello. */
   connected(craft: CraftRadio) { this.craft = craft; this.truth = null; this.cached = null; }
@@ -46,37 +68,76 @@ export class RadioLink {
   private current(): Now | null {
     const at = this.now();
     if (this.cached && at - this.cached.at < REUSE_MS && at >= this.cached.at) return this.cached.now;
-    const meta = this.meta(); let now: Now | null = null;
-    if (this.truth && this.truth.state.linkMode === 'MISSION' && meta.generator === 'ootk-live') {
-      const key = JSON.stringify(meta.station);
-      if (this.model?.key !== key) this.model = { key, orbit: new OrbitModel(KLSAT_TLE, meta.station) };
-      const craft = advance(this.truth.state, ((at - this.truth.at) / 1000) * this.truth.state.rate);
-      const { orbit } = this.model; const dish = this.station.track(craft.utcMs, (utcMs) => orbit.look(utcMs));
-      const g = geometry(craft, meta.station);
-      now = { craft, geometry: g, dish, link: this.station.budget(this.craft, this.ground(), g) };
-    }
+    const now = this.join(at);
     this.cached = { at, now };
-    // After the budget, so the link has used the chain's last completed step.
-    this.chain?.step(now ? this.carrierDbm(now) : null, this.station.systemNoise(this.craft.downlink.frequencyHz, 0).antennaAtLnaK);
     return now;
   }
 
-  /** The downlink at the LNA input while the receiver has a signal to report. */
-  private carrierDbm(now: Now): number | null {
-    const down = now.craft.transmitting ? now.link.down : null;
-    return down && down.marginDb >= DETECT_DB ? down.carrierDbw + 30 : null;
+  /** Joins the craft, the predicted orbit and the station for one moment. */
+  private join(at: number): Now | null {
+    const meta = this.meta(); const { downlink, uplink, lineLossDb } = this.craft;
+    const tuned = { uplinkHz: uplink.frequencyHz, downlinkHz: downlink.frequencyHz };
+    if (!this.truth || this.truth.state.linkMode !== 'MISSION' || meta.generator !== 'ootk-live') {
+      this.station.update({ ...tuned, predict: null, target: null });
+      return null;
+    }
+    const key = JSON.stringify(meta.station);
+    if (this.model?.key !== key) this.model = { key, orbit: new OrbitModel(KLSAT_TLE, meta.station) };
+    const { orbit } = this.model;
+    const craft = advance(this.truth.state, ((at - this.truth.at) / 1000) * this.truth.state.rate);
+    this.missionMs = craft.utcMs;
+    const g = geometry(craft, meta.station);
+    // Visibility, the craft's antenna and the Doppler shift; its two budgets for a plain dish are not used.
+    const link = linkState(this.craft, DEFAULT_GROUND_RADIO, g, g);
+    const craftGainDb = link.antenna.gainDbi - lineLossDb;
+    const station = this.station.update({
+      ...tuned, predict: (utcMs) => orbit.look(utcMs),
+      target: {
+        direction: { azDeg: g.azDeg, elDeg: g.elDeg }, rangeKm: g.rangeKm, dopplerFactor: g.dopplerFactor, isTransmitting: craft.transmitting,
+        downlink: { ...downlink, eirpDbm: wattsToDbw(downlink.powerW) + 30 + craftGainDb },
+      },
+    });
+    const isHeard = station.uplink !== null && Math.abs(station.uplink.frequencyHz - uplink.frequencyHz) <= UPLINK_ACQUIRE_HZ;
+    const up = isHeard ? directionBudget(station.uplink!.isotropicPowerDbm - 30 + craftGainDb, uplink.systemTemperatureK, uplink) : null;
+    const { downlink: reading } = station;
+    this.contacts.update({
+      nowMs: craft.utcMs, runMs: this.runMs(), signal: station.hasSignal ? reading : null, dishElevationDeg: station.dish.elDeg, passes: predictedPasses(meta),
+    });
+    return { craft, geometry: g, link, station, up };
   }
 
-  receiveChain(): ReceiveChainView | null {
+  /** Brings the station up to now. */
+  tick() { this.current(); }
+
+  receiveChain(): ReceiveChainView {
     this.current();
-    return this.chain?.view() ?? null;
+    return this.station.receiveView();
+  }
+
+  equipment(): StationEquipmentView {
+    this.current();
+    return this.station.equipmentView();
+  }
+
+  stationTruth(): StationTruthView {
+    this.current();
+    return this.station.truthView();
+  }
+
+  /** Changes something at the station now, so the next frame meets the station as it is after the change. */
+  operate<T>(change: (station: GroundStation) => T): T {
+    this.current();
+    const result = change(this.station);
+    this.cached = null;
+    return result;
   }
 
   /** Whether a frame sent now in this direction arrives. Every call is one frame. */
   passes(direction: 'down' | 'up'): boolean {
     const now = this.current();
     if (!now) return true;
-    const arrived = this.random() < frameChance(now.link[direction]);
+    if (direction === 'up') this.contacts.frameSent();
+    const arrived = this.random() < frameChance(direction === 'down' ? now.station.downlink : now.up);
     this.counts[direction][arrived ? 'arrived' : 'lost']++;
     return arrived;
   }
@@ -87,12 +148,10 @@ export class RadioLink {
     const base = { frequencyHz: d.frequencyHz, bitRateBps: d.bitRateBps, requiredEbN0Db: d.requiredEbN0Db };
     const none = { carrierDbm: null, ebN0Db: null, marginDb: null, dopplerHz: null };
     if (!now) return { ...base, ...none, state: 'cable', dish: null };
-    const down = now.craft.transmitting ? now.link.down : null;
-    if (!down || down.marginDb < DETECT_DB) return { ...base, ...none, state: 'none', dish: now.dish };
-    return {
-      ...base, state: down.marginDb >= 0 ? 'locked' : 'weak', dish: now.dish,
-      carrierDbm: down.carrierDbw + 30, ebN0Db: down.ebN0Db, marginDb: down.marginDb, dopplerHz: now.link.dopplerHz,
-    };
+    const { dish, downlink, hasSignal } = now.station;
+    if (!hasSignal || !downlink) return { ...base, ...none, state: 'none', dish };
+    const { carrierDbm, ebN0Db, marginDb } = downlink;
+    return { ...base, state: marginDb >= 0 ? 'locked' : 'weak', dish, carrierDbm, ebN0Db, marginDb, dopplerHz: now.link.dopplerHz };
   }
 
   /** What really happens, for the instructor. */
@@ -102,8 +161,8 @@ export class RadioLink {
       counts: structuredClone(this.counts),
       now: now && {
         transmitting: now.craft.transmitting, azDeg: now.geometry.azDeg, elDeg: now.geometry.elDeg, rangeKm: now.geometry.rangeKm,
-        pointingErrorDeg: now.link.pointingErrorDeg, antenna: now.link.antenna,
-        downMarginDb: now.link.down?.marginDb ?? null, upMarginDb: now.link.up?.marginDb ?? null,
+        pointingErrorDeg: now.station.pointingErrorDeg!, antenna: now.link.antenna,
+        downMarginDb: now.station.downlink?.marginDb ?? null, upMarginDb: now.up?.marginDb ?? null,
       },
     };
   }

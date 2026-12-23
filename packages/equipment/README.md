@@ -38,6 +38,10 @@ the clock's step count.
 
 - The host passes the predicted direction and the beacon C/N. The pedestal is never told where the target really is.
 - Antenna gain and pattern are not in it. The host passes the -3 dB beamwidth and `patternLossDb(offAxisDeg)` at the tracking frequency.
+- `setAzimuth`, `setElevation` and the `adjust` methods command the servo in MANUAL. Only `placeAt` moves the dish at once, for a setup or a restore.
+- Commands outside the travel raise a fault and do not move the dish. A track that reaches the end of the azimuth travel goes back a turn; without a turn in range it stops there with a fault. A track waits at the end of the elevation travel.
+- After power-on and after a plant outage the control unit takes 3 s to start. After an outage it goes back to its mode and target by itself.
+- `windDePointing` grows with the square of the wind speed, as the load does. It is one number for the whole dish: it does not depend on where the wind comes from or on the elevation.
 - Wind de-pointing has a random direction, so it is not added to the encoder angles. `offAxisDeg(direction)` combines it with the separation in quadrature.
 - A clock jump is `clock.nowMs()` moving more than 250 ms further than `clock.runMs()` in one step. The servo then spends that time at its rate limit. This is the one place a module reads `nowMs()` for behavior.
 - A host with its own state format passes a `PedestalState` and a `StepTrackState` of accessors (`PedestalHost`). `frameMs`, `onArrival`, `onTrackLockChange` and `runDueTimers()` let it step the pedestal and report from its own event system.
@@ -49,5 +53,6 @@ the clock's step count.
 - A receive carrier comes in with the power an isotropic antenna at the site would receive, so EIRP less path, gas and rain loss, and with the angle from boresight to its source. It leaves at the LNA input.
 - A transmit carrier comes in at the feed and leaves as EIRP on boresight. The host takes `pointingLossDb` off for each direction.
 - Path loss, gas and rain belong to the host. It passes gas and rain attenuation to the noise, G/T and C/N cost methods.
+- Ground noise is `spilloverK` at the zenith. With `elevationDeg` in the noise input, the model adds what the pattern picks up at a lower elevation. `ground-noise.ts` sums the pattern in rings around boresight, and the part of each ring below a flat horizon sees 290 K instead of the sky. The S-band dish gets about 5 K more at 10 degrees, 10 K at 5 degrees and 45 K at 1 degree. The pattern is an envelope, so the figure is on the high side.
 - `S_BAND_LEO_3M7` is a 3.7 m S-band dish for low orbit. All of its values are assumed.
 - Wind counts once. The angle from `pedestal.offAxisDeg(direction)` already includes it, so leave `windDePointingDeg` at 0 when you use that angle.

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
@@ -10,8 +10,8 @@ import { Ground } from '../src/ground';
 const hello = JSON.parse(JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')).find((f: any) => f.name === 'hello-sim-klsat-2').text);
 const model = new OrbitModel(KLSAT_TLE);
 
-function rig(radio = true) {
-  const dir = mkdtempSync(join(tmpdir(), 'klsat-rl-')); let t = Date.UTC(2026, 11, 19, 6);
+function rig(radio = true, earlier?: { dir: string; utcMs: number }) {
+  const dir = earlier?.dir ?? mkdtempSync(join(tmpdir(), 'klsat-rl-')); let t = earlier?.utcMs ?? Date.UTC(2026, 11, 19, 6);
   const g = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t });
   const sent: (string | Uint8Array)[] = []; const seq = new SequenceCounter();
   const link = { send: (d: any) => { sent.push(d); }, close: () => undefined };
@@ -36,9 +36,9 @@ function rig(radio = true) {
   };
   const received = () => snap().interfaces.targets.find((x) => x.target === 'sim')!.packetsRx;
   const pass = () => { const c = info(); const p = c.currentMeta.passes[0]; return { aos: c.current.startUtcMs + p.aosS * 1000, mid: c.current.startUtcMs + ((p.aosS + p.losS) / 2) * 1000, los: c.current.startUtcMs + p.losS * 1000 }; };
-  return { g, dir, sent, seq, text, snap, state, att, hk, received, pass, step: (ms: number) => { t += ms; }, commands: () => sent.filter((d): d is Uint8Array => typeof d !== 'string').map((d) => decode(d) as Command) };
+  return { g, dir, now: () => t, sent, seq, text, snap, state, att, hk, received, pass, step: (ms: number) => { t += ms; }, commands: () => sent.filter((d): d is Uint8Array => typeof d !== 'string').map((d) => decode(d) as Command) };
 }
-const rigs: ReturnType<typeof rig>[] = []; const make = (radio?: boolean) => { const r = rig(radio); rigs.push(r); return r; };
+const rigs: ReturnType<typeof rig>[] = []; const make = (radio?: boolean, earlier?: Parameters<typeof rig>[1]) => { const r = rig(radio, earlier); rigs.push(r); return r; };
 afterAll(() => { for (const r of rigs) rmSync(r.dir, { recursive: true, force: true }); });
 
 describe('the modeled radio link in a ground session', () => {
@@ -133,7 +133,7 @@ describe('the modeled radio link in a ground session', () => {
 
   it('receives no downlink frame while the LNB has no power', () => {
     const r = make(); r.state(r.pass().mid); r.att(); expect(r.received()).toBe(1);
-    (r.g as any).t.sim.radio.chain.frontEnd.lnb.setPower(false);
+    (r.g as any).t.sim.radio.station.frontEnd.lnb.setPower(false);
     r.step(1000); r.snap(); r.step(1000);
     for (let i = 0; i < 10; i++) r.att();
     expect(r.received()).toBe(1);
@@ -141,7 +141,168 @@ describe('the modeled radio link in a ground session', () => {
     expect(r.snap().view!.receiveChain).toMatchObject({ lnb: { powered: false }, lnaInputDbm: null, outputDbm: null, systemTemperatureK: null });
   });
 
+  it('sends no operator command while the amplifier is off, and sends again when it is on', () => {
+    const r = make(); r.state(r.pass().mid); r.hk(); const { hpa } = (r.g as any).t.sim.radio.station.frontEnd;
+    const ping = () => { r.step(1000); r.snap(); r.step(1000); r.hk(); const n = r.commands().length; r.g.command('operator', { type: 'command', name: 'PING' } as never); return r.commands().length - n; };
+    expect(ping()).toBe(1);
+    hpa.toggleOutput(); expect(ping()).toBe(0); expect(r.snap().instructor!.link!.now!.upMarginDb).toBeNull(); expect(r.snap().view!.radio!.state).toBe('locked');
+    hpa.toggleOutput(); expect(ping()).toBe(1);
+  });
+
+  it('is not heard by a craft that listens far from the frequency sent', () => {
+    const r = make(); r.state(r.pass().mid); r.att(); const { buc } = (r.g as any).t.sim.radio.station.frontEnd;
+    buc.state.loFrequency = 1001; r.step(1000); r.snap(); r.step(1000);
+    expect(r.snap().instructor!.link!.now!.upMarginDb).toBeNull();
+  });
+
   it('changes nothing for a craft without a radio', () => {
     const r = make(false); r.state(r.pass().aos - 600_000); r.att(); expect(r.received()).toBe(1); expect(r.snap().view!.radio).toBeNull(); expect(r.snap().view!.receiveChain).toBeNull(); expect(r.snap().instructor!.link).toBeNull();
+  });
+});
+
+describe('the station of a restarted server', () => {
+  const file = (dir: string) => join(dir, 'current-run.json');
+  /** A server that tracked for 20 s in the middle of a pass and stopped. */
+  const stopped = () => {
+    const r = make(); r.step(r.pass().mid - r.now());
+    r.g.handleMessage('instructor', { type: 'schedule_send' } as never);
+    for (let i = 0; i < 20; i++) { r.state(r.now()); r.g.radioTick(); r.step(1000); }
+    r.state(r.now()); r.g.radioTick();
+    r.g.close(); return r;
+  };
+  it('goes on with the dish and the receive chain where they were', () => {
+    const first = stopped(); const before = first.snap().view!;
+    const second = make(true, { dir: first.dir, utcMs: first.now() });
+    expect(second.g.missionId).toBe(first.g.missionId);
+    const parked = second.snap().view!;
+    expect(parked.receiveChain).toEqual(before.receiveChain);
+    second.state(second.now());
+    expect(second.snap().view!.radio!.dish).toEqual(before.radio!.dish);
+  });
+  it('saves the station every minute, so a killed server loses no more', () => {
+    const r = make(); r.state(r.now());
+    const runMs = () => JSON.parse(readFileSync(file(r.dir), 'utf8')).stations.sim?.station.runMs;
+    expect(runMs()).toBe(0);
+    for (let i = 0; i < 61; i++) { r.step(1000); r.g.radioTick(); }
+    expect(runMs()).toBe(60_000);
+  });
+  it.each([['without a station', undefined], ['with a damaged station', { sim: { station: {}, random: {} } }]])('loads a run file %s', (_name, stations) => {
+    const first = stopped();
+    const run = JSON.parse(readFileSync(file(first.dir), 'utf8'));
+    writeFileSync(file(first.dir), JSON.stringify({ ...run, stations }));
+    const second = make(true, { dir: first.dir, utcMs: first.now() });
+    expect(second.g.missionId).toBe(first.g.missionId);
+    second.state(second.now()); second.step(1000); second.state(second.now());
+    expect(second.snap().view!.radio!.state).toBe('locked');
+  });
+});
+
+describe('the contact record in a ground session', () => {
+  /** Flies from below the horizon, 200 s before the AOS at the elevation mask, one housekeeping frame a second. */
+  const fly = (r: ReturnType<typeof make>, toMs: number, frame: (utcMs: number) => boolean = () => true) => {
+    for (; r.now() < toMs; r.step(1000)) { r.state(r.now()); if (frame(r.now())) r.hk(); r.g.radioTick(); }
+  };
+  it('counts what the ground received, missed, sent and got an answer to', () => {
+    const r = make(); const { aos, mid, los } = r.pass(); r.step(aos - 200_000 - r.now());
+    fly(r, mid);
+    expect(r.snap('operator').view!.contacts).toHaveLength(1);
+    const [open] = r.snap('operator').view!.contacts!;
+    expect(open).toMatchObject({ open: true, interrupted: false, commands: { acknowledged: 0 } });
+    // Five frames that the spacecraft numbered and nobody received.
+    for (let i = 0; i < 5; i++) r.seq.next(1);
+    const ping = r.g.command('operator', { type: 'command', name: 'PING' } as never)!;
+    r.g.flightBinary('sim', encode({ kind: 'verification', seq: r.seq.next(9), utcMs: r.now(), playback: false, commandId: ping.commandId, stage: 2, reason: 0, payload: { type: 'none' } } as never));
+    fly(r, los + 200_000);
+    const { contacts } = r.snap('operator').view!; const [c] = contacts!;
+    expect(contacts).toHaveLength(1);
+    expect(c).toMatchObject({ id: open.id, open: false, interrupted: false, commands: { sent: open.commands.sent + 1, acknowledged: 1 } });
+    // The frames lost below the horizon are for the instructor only.
+    expect(c.downlinkFrames.lost).toBe(5);
+    expect(r.snap().instructor!.link!.counts.down.lost).toBeGreaterThan(200);
+    expect(c.downlinkFrames.received).toBeGreaterThan(300);
+    // The signal is there from the horizon. The prediction starts at the elevation mask.
+    const earlyMs = c.predicted!.aosMs - c.measured.aosMs!;
+    expect(earlyMs).toBeGreaterThan(0); expect(earlyMs).toBeLessThan(120_000);
+    expect(c.lockedS + c.weakS + c.noSignalS).toBeCloseTo((Math.max(c.measured.losMs!, c.predicted!.losMs) - Math.min(c.measured.aosMs!, c.predicted!.aosMs)) / 1000, -1);
+  });
+  it('keeps the record over a restart and marks the contact as interrupted', () => {
+    const r = make(); const { aos, mid } = r.pass(); r.step(aos - 200_000 - r.now());
+    r.g.handleMessage('instructor', { type: 'schedule_send' } as never);
+    fly(r, mid);
+    const [before] = r.snap().view!.contacts!; r.g.close();
+    const second = make(true, { dir: r.dir, utcMs: r.now() + 20_000 });
+    expect(second.snap().view!.contacts).toEqual([before]);
+    second.state(second.now()); second.g.radioTick();
+    const [after] = second.snap().view!.contacts!;
+    expect(after).toMatchObject({ id: before.id, open: true, interrupted: true, lockedS: before.lockedS });
+  });
+  it('is absent without a modeled radio', () => {
+    expect(make(false).snap().view!.contacts).toBeUndefined();
+  });
+});
+
+describe('the ground station under control', () => {
+  type Message = Parameters<Ground['handleMessage']>[1];
+  const tracking = () => { const r = make(); r.step(r.pass().mid - r.now()); r.state(r.now()); return r; };
+  const fly = (r: ReturnType<typeof make>, seconds: number) => { for (let i = 0; i < seconds; i++) { r.step(1000); r.state(r.now()); r.g.radioTick(); } };
+  const refusals = (r: ReturnType<typeof make>) => (r.g.snapshot('instructor', 0, 'FLIGHT').security ?? []).filter((e) => e.kind === 'authority_refused').map((e) => e.source);
+
+  it('lets COMMS and FLIGHT operate the equipment, and nobody else without the instructor role', () => {
+    const r = tracking(); const mute: Message = { type: 'station_switch', device: 'mute', on: true };
+    for (const position of ['COMMS', 'FLIGHT'] as const) expect(r.g.handleMessage('operator', mute, position)).toBeNull();
+    expect(refusals(r)).toEqual([]);
+    expect(r.g.handleMessage('operator', mute, 'CYBER')).toContain('belongs to COMMS');
+    expect(r.g.handleMessage('operator', { type: 'station_dish', mode: 'stow' }, 'WALL')).toBe('the wall display is read-only');
+    expect(refusals(r).sort()).toEqual(['operator at CYBER', 'operator at WALL']);
+    expect(r.snap('operator').view!.stationEquipment!.dish.mode).toBe('track');
+    expect(r.g.handleMessage('instructor', { ...mute, on: false }, 'CYBER')).toBeNull();
+  });
+
+  it('keeps faults and rain for the instructor, and the truth out of the operator\'s view', () => {
+    const r = tracking(); const fault: Message = { type: 'station_fault', fault: 'hpa', active: true };
+    expect(r.g.handleMessage('operator', fault, 'FLIGHT')).toBe('instructor only');
+    expect(r.g.handleMessage('operator', { type: 'station_rain', action: 'start' }, 'COMMS')).toBe('instructor only');
+    expect(refusals(r)).toHaveLength(2);
+    expect(r.g.handleMessage('instructor', fault)).toBeNull();
+    expect(r.g.handleMessage('instructor', { type: 'station_rain', action: 'start', peakMmH: 80, durationS: 600 })).toBeNull();
+    fly(r, 120);
+    const truth = r.snap().instructor!.stationTruth!;
+    expect(truth).toMatchObject({ faults: ['hpa'], rainPending: true }); expect(truth.rainRateMmH).toBeGreaterThan(60);
+    const seen = r.snap('operator');
+    expect(seen.instructor).toBeUndefined(); expect(JSON.stringify(seen.view)).not.toContain('rainPending');
+    expect(seen.view!.stationEquipment!.transmit.amplifier).toMatchObject({ switchedOn: true, powered: false, outputDbm: null });
+    expect(r.snap().instructor!.link!.now!.upMarginDb).toBeNull();
+    expect(r.g.handleMessage('instructor', { type: 'station_rain', action: 'stop' })).toBeNull();
+    fly(r, 160); expect(r.snap().instructor!.stationTruth!.rainRateMmH).toBe(0);
+  });
+
+  it('refuses what makes no sense', () => {
+    const r = tracking();
+    for (const m of [
+      { type: 'station_switch', device: 'lnb', on: false }, { type: 'station_switch', device: 'buc', on: 'no' }, { type: 'station_dish', mode: 'up' },
+      { type: 'station_fault', fault: 'roof', active: true }, { type: 'station_rain', action: 'start', peakMmH: -1 }, { type: 'station_rain', action: 'start', durationS: 0 },
+      { type: 'station_rain', action: 'start', peakMmH: '50' },
+    ]) expect(r.g.handleMessage('instructor', m as unknown as Message), JSON.stringify(m)).toBe('bad arguments');
+    expect(r.g.handleMessage('instructor', { type: 'station_dish', mode: 'stow', target: 'phone' })).toBe('no modeled ground station for this target');
+    const cable = make(false);
+    expect(cable.g.handleMessage('instructor', { type: 'station_dish', mode: 'stow' })).toBe('no modeled ground station for this target');
+    expect(cable.snap().view!.stationEquipment).toBeUndefined(); expect(cable.snap().instructor!.stationTruth).toBeUndefined();
+  });
+
+  it('stows the dish out of the pass and brings it back', () => {
+    const r = tracking(); fly(r, 3); expect(r.snap().view!.radio!.state).toBe('locked');
+    expect(r.g.handleMessage('operator', { type: 'station_dish', mode: 'stow' }, 'COMMS')).toBeNull();
+    fly(r, 40); expect(r.snap().view!.radio!.dish!.elDeg).toBeCloseTo(90, 0);
+    expect(r.g.handleMessage('operator', { type: 'station_dish', mode: 'track' }, 'COMMS')).toBeNull();
+    fly(r, 60); expect(r.snap().view!.radio!.state).toBe('locked');
+  });
+
+  it('keeps a fault and a mute over a restart', () => {
+    const first = tracking(); first.g.handleMessage('instructor', { type: 'schedule_send' });
+    first.g.handleMessage('instructor', { type: 'station_fault', fault: 'mains', active: true });
+    first.g.handleMessage('operator', { type: 'station_switch', device: 'mute', on: true }, 'COMMS'); first.g.close();
+    const second = make(true, { dir: first.dir, utcMs: first.now() }); second.state(second.now());
+    expect(second.snap().instructor!.stationTruth!.faults).toEqual(['mains']);
+    expect(second.snap().view!.stationEquipment).toMatchObject({ transmit: { converter: { muted: true } }, power: { mainsAvailable: false, generator: 'starting' } });
   });
 });

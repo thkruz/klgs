@@ -2,7 +2,7 @@
  * Telemetry of one target: the last live packet of each kind and its age, the link mode and the contact state, the recorded frames the
  * spacecraft played back, and gaps in the sequence counts. The mission passes in what its packets mean, the host passes in the clock.
  */
-import type { HistoryFull } from './api';
+import type { HistoryFull, ReadingAge } from './api';
 import type { LinkMode } from './commanding';
 
 /** What telemetry itself reads from a decoded packet. The mission's own packet types add their fields. */
@@ -31,7 +31,7 @@ export interface TelemetrySet<P extends TelemetryPacket, K extends P['kind'], S 
 
 export interface TelemetryHost {
   now(): number;
-  /** Older than this, the state no longer says anything about the link. */
+  /** Older than this, the state no longer says anything about the link, and a reading is not the present one. */
   staleAfterMs(): number;
   /** The link mode to assume until the spacecraft reports one. */
   configuredLinkMode(): LinkMode;
@@ -124,13 +124,15 @@ export class TargetTelemetry<P extends TelemetryPacket, K extends P['kind'], S e
   last<T extends K>(kind: T): PacketOf<P, T> | null { return (this.latest.get(kind)?.packet ?? null) as PacketOf<P, T> | null; }
   receivedAt(kind: K): number | null { return this.latest.get(kind)?.at ?? null; }
   ageMs(kind: K, now = this.host.now()): number | null { const at = this.receivedAt(kind); return at === null ? null : now - at; }
+  /** The age of the last live packet of a kind with its stale mark, or null before the first one. */
+  age(kind: K, now = this.host.now()): ReadingAge | null { const ageMs = this.ageMs(kind, now); return ageMs === null ? null : { ageMs, stale: ageMs > this.host.staleAfterMs() }; }
   /** Time since anything showed that the link is alive. */
   frameAgeMs(now = this.host.now()): number | null { return this.frameAt === null ? null : now - this.frameAt; }
   /** The last live value of a numeric channel and when it came in. */
   value(id: string): ChannelValue | undefined { return this.values.get(id); }
 
   /** The spacecraft's state is missing or too old to act on. */
-  stale(now = this.host.now()): boolean { const age = this.ageMs(this.set.stateKind, now); return age === null || age > this.host.staleAfterMs(); }
+  stale(now = this.host.now()): boolean { return this.age(this.set.stateKind, now)?.stale ?? true; }
   /** As the spacecraft last reported it, however long ago; the configured one until the first report. */
   linkMode(): LinkMode { const state = this.last(this.set.stateKind); return state ? this.set.linkMode(state) : this.host.configuredLinkMode(); }
   contact(): ContactState {

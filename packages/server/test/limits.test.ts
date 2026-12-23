@@ -89,6 +89,16 @@ describe('SysMonitor', () => {
 
 describe('buildEventLog', () => {
   const ev = (t: number, kind: string, detail: any = {}, target = 'sim') => ({ t, kind, target, detail });
+  it('says what happened in the command queue, but not twice what the command itself logs', () => {
+    const q = (t: number, detail: any) => ev(t, 'command_queue', { name: 'PING', position: 'COMMS', ...detail });
+    const log = buildEventLog([
+      q(1, { action: 'add' }), q(2, { action: 'send', auto: true }), q(3, { action: 'done', auto: true }), q(4, { action: 'pause', auto: true, reason: 'PING got no answer in 20 s' }),
+      q(5, { action: 'expire', auto: true }), q(6, { action: 'remove', refused: 'no such command in the queue', name: undefined }), q(7, { action: 'pause', name: undefined, reason: null }),
+    ], 'sim', () => 'X');
+    expect(log.map((e) => [e.tag, e.level, e.text])).toEqual([
+      ['queue', 'info', 'Queue paused by COMMS'], ['queue', 'caution', 'Queue: remove refused: no such command in the queue'], ['queue', 'caution', 'PING expired in the queue'],
+      ['queue', 'caution', 'Queue paused: PING got no answer in 20 s'], ['queue', 'info', 'PING queued by COMMS']]);
+  });
   it('builds newest first, at most 12, from the kinds a console shows', () => {
     const events = [
       ev(1, 'mode_changed', { mode: 'SAFE' }),

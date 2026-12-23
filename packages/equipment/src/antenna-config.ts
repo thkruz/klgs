@@ -28,7 +28,10 @@ export interface DishConfig {
   patternModel?: 'S580' | 'S465';
   /** RMS servo pointing jitter, degrees. */
   pointingSigmaDeg?: number;
-  /** Ground noise picked up through spillover and sidelobes, K (default 5). */
+  /**
+   * Ground noise picked up through spillover and sidelobes with the dish at the zenith, K (default 5). The noise model
+   * adds what the pattern picks up below that when the host passes the elevation.
+   */
   spilloverK?: number;
   /** Physical temperature of the feed, K (default 290). */
   feedPhysicalK?: number;
