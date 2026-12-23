@@ -34,6 +34,8 @@ export interface RunFile {
   hold?: Partial<Record<SentTarget, import('./hold').HoldState>>;
   /** the command log of each target and where the command ids go on; absent in older run files */
   commands?: { nextId: number; targets: Partial<Record<TargetId, CommandingSnapshot<Command>>> };
+  /** the security log; absent in older run files */
+  security?: import('@klgs/mission/security').SecuritySnapshot;
   /** set when the run was rebuilt from an events.jsonl instead of a run file */
   adoptedFrom?: string;
 }

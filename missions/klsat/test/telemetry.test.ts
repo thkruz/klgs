@@ -11,7 +11,7 @@ const status = (modeReason?: number): CraftStatus => ({
   kind: 'craftStatus', seq: 0, utcMs: 0, playback: false, wheelRpm: [0, 0, 0], dipoleAm2: [0, 0, 0], panelW: [], source: 2,
   ...(modeReason === undefined ? {} : { control: { mode: 0, modeReason, sunAngleDeg: null } }),
 });
-const { notices, isGap, contact, linkMode, trend } = KLSAT_TELEMETRY;
+const { notices, lostBetween, contact, linkMode, trend } = KLSAT_TELEMETRY;
 
 describe('KLSAT telemetry', () => {
   it('reads link mode, contact and state of charge from housekeeping', () => {
@@ -29,8 +29,8 @@ describe('KLSAT telemetry', () => {
     expect(notices(status(2), null)).toEqual(low); expect(notices(status(2), status(1))).toEqual(low); expect(notices(status(2), status())).toEqual(low);
     expect(notices(status(2), status(2))).toEqual([]); expect(notices(status(), null)).toEqual([]);
   });
-  it('sees a gap in a 14-bit count, but not a restart of the count', () => {
-    expect([isGap(5, 6), isGap(16383, 0), isGap(5, 5), isGap(5, 7), isGap(16383, 1), isGap(9000, 0), isGap(100, 0), isGap(0, 7999), isGap(0, 8000)]).toEqual([false, false, false, true, true, true, false, true, false]);
+  it('counts lost packets in a 14-bit count, and none when the count went back', () => {
+    expect([[5, 6], [16383, 0], [5, 5], [5, 7], [16383, 1], [9000, 0], [100, 0], [0, 7999], [0, 8000]].map(([a, b]) => lostBetween(a, b))).toEqual([0, 0, 0, 1, 1, 7383, 0, 7998, 0]);
   });
   it('splits the temperatures into faces and inside, and names unknown codes', () => {
     expect(thermalOf({ tempC: [1, 2, 3, 4, 5, 6, 7], heaterOn: true })).toEqual({ faces: [1, 2, 3, 4, 5, 6], inside: 7, heaterOn: true }); expect(thermalOf(undefined)).toBeNull();

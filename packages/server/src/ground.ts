@@ -13,8 +13,10 @@ import type {
   DeviceView, GpsView, Snapshot, TargetId, View, ConsolePosition, PositionId, GoStatus,
   CraftIdentity,
 } from '@klgs/mission/api';
-import { GoBoard, POSITIONS } from '@klgs/mission/positions';
-import { CommandIds, Commanding } from '@klgs/mission/commanding';
+import { GoBoard, POSITIONS, onlyObserves } from '@klgs/mission/positions';
+import { CommandIds, Commanding, operatorAudit } from '@klgs/mission/commanding';
+import { SecurityLog, attemptReport, seesSecurity } from '@klgs/mission/security';
+import type { SecurityReport } from '@klgs/mission/security';
 import type { CommandingSnapshot, CommandLink, CommandOptions, LinkMode, Resend } from '@klgs/mission/commanding';
 import { INSTRUCTOR_OPS, KLSAT_COMMANDS, verificationReport } from '@klgs/mission-klsat/commands';
 import { TargetTelemetry } from '@klgs/mission/telemetry';
@@ -173,6 +175,7 @@ export class Ground implements ReplayHost {
     if (s.radio?.passes('up') ?? true) s.link.send(json);
     this.ifaces.tx(id, json.length, false);
   }));
+  private securityLog = new SecurityLog(() => this.now());
   /** Command log, refusal rules and sending, per target (see mission/commanding.ts). */
   private commanding: Record<TargetId, Commanding<Command>> = byTarget((id) => this.commandingFor(id));
   private selected: TargetId | null = null;
@@ -270,6 +273,7 @@ export class Ground implements ReplayHost {
       this.t[id].clockAnchor = { realMs: rec.sentAtMs, missionS: 0 };
     }
     for (const id of ['sim', 'phone'] as const) { const h = r.hold?.[id]; if (h) this.t[id].hold = { armedS: h.armedS ?? null, untilMs: h.untilMs ?? null, procedure: !!h.procedure }; }
+    if (r.security) this.securityLog = new SecurityLog(() => this.now(), r.security);
     if (r.commands) {
       for (const id of TARGETS) { const saved = r.commands.targets[id]; if (saved) this.commanding[id] = this.commandingFor(id, saved); }
       this.commandIds.skipTo(r.commands.nextId);
@@ -298,6 +302,7 @@ export class Ground implements ReplayHost {
         scheduleFile: process.env.KLSAT_SCHEDULE_FILE ?? prev?.scheduleFile ?? null, linkMode: this.linkModeConfigured,
         schedule: this.schedule, scheduleMeta: this.scheduleMeta, sent, hold,
         commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
+        security: this.securityLog.snapshot(),
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
   }
@@ -343,6 +348,12 @@ export class Ground implements ReplayHost {
   private append(file: string, line: string) {
     try { appendFileSync(join(this.missionDir, file), line + '\n'); } catch (e) { console.error(`session log ${file} failed: ${(e as Error).message}`); }
   }
+  /** Something cybersecurity should know. A repeat raises the count of its row and is not written to the session log again. */
+  security(r: SecurityReport) {
+    const row = this.securityLog.add(r);
+    if (row) this.event('security', r.target ?? undefined, row);
+  }
+
   event(kind: string, target?: TargetId, detail?: unknown) {
     const e = { t: this.now(), kind, target, detail };
     this.events.push(e);
@@ -409,6 +420,9 @@ export class Ground implements ReplayHost {
 
   flightConnected(id: TargetId, link: FlightLink, address?: string) {
     const s = this.t[id];
+    const source = address ?? 'unknown address';
+    if (s.link) this.security({ kind: 'link_replaced', level: 'caution', target: id, source, text: 'A new connection took over the spacecraft link while the old one was open' });
+    else this.security({ kind: 'link_opened', level: 'info', target: id, source, text: 'A spacecraft connected' });
     if (s.link) { try { s.link.close(4003, 'replaced by a new connection'); } catch { /* ignore */ } }
     s.link = link; s.hello = null; s.tm.connected(); this.acksOut[id].reset();
     const open = s.gaps[s.gaps.length - 1];
@@ -521,6 +535,7 @@ export class Ground implements ReplayHost {
     try { p = decode(bytes); } catch (e) {
       this.ifaces.frameError(id, bytes.length);
       this.logPacket('rx', id, bytes, `INVALID ${(e as CodecError).code}`);
+      if (id !== 'replay') this.security({ kind: 'invalid_packet', level: 'caution', target: id, source: 'spacecraft link', text: `A packet could not be read (${(e as CodecError).code})` });
       this.event('invalid_packet', id, { code: (e as CodecError).code, hex: toHex(bytes).slice(0, 80) });
       return;
     }
@@ -591,7 +606,7 @@ export class Ground implements ReplayHost {
     const key = `${hk.imageCount}/${hk.lastImageId}`;
     if (s.autoListKey === key) return;
     if (now - s.autoListAtMs < (this.opts.autoListMinMs ?? 10_000)) return;
-    if (this.commanding[s.id].refusal(OPCODE.LIST_IMAGES, 'operator') !== null) return;
+    if (this.commanding[s.id].refusal(OPCODE.LIST_IMAGES, 'operator') !== null || this.commanding[s.id].holdRefusal(OPCODE.LIST_IMAGES, {}) !== null) return;
     s.autoListKey = key; s.autoListAtMs = now;
     this.command('operator', { type: 'command', name: 'LIST_IMAGES' }, { auto: true, target: s.id });
   }
@@ -599,6 +614,7 @@ export class Ground implements ReplayHost {
   private listStatus(s: TargetState): ImageListStatus {
     if (!this.listOutOfDate(s)) return 'current';
     if (this.commanding[s.id].refusal(OPCODE.LIST_IMAGES, 'operator') !== null) return 'waiting for contact';
+    if (this.commanding[s.id].holdRefusal(OPCODE.LIST_IMAGES, {}) !== null) return 'commands on hold';
     return 'refreshing';
   }
 
@@ -642,6 +658,7 @@ export class Ground implements ReplayHost {
   }
 
   private onVerification(s: TargetState, v: Verification) {
+    if (s.id !== 'replay' && !this.commanding[s.id].find(v.commandId)) this.security({ kind: 'unknown_command', level: 'caution', target: s.id, source: 'spacecraft link', text: `The spacecraft answered command ${v.commandId}, which is not in the log of this ground` });
     const rec = this.commanding[s.id].verify(verificationReport(v));
     if (rec.opcode === OPCODE.SET_FAULT && rec.stage === 'completed' && !rec.duplicate) { if (rec.args.active) s.faults.add(rec.args.fault); else s.faults.delete(rec.args.fault); }
     if (v.payload.type === 'getImage') {
@@ -679,8 +696,18 @@ export class Ground implements ReplayHost {
         this.ifaces.tx(id, bytes.length, true);
         this.logPacket('tx', id, bytes, summarize(cmd));
       },
-      // a sent command is saved at once: after a crash it could not be resent or matched to its verification
-      event: (kind, detail) => { this.event(kind, id, detail); if (kind === 'command_sent') this.saveRun(); },
+      // saved at once: after a crash a sent command could not be resent or matched to its verification, and a hold must stay in force
+      event: (kind, detail) => {
+        this.event(kind, id, detail);
+        if (kind === 'command_hold') {
+          const placed = detail.action === 'place';
+          this.security({ kind: placed ? 'hold_placed' : 'hold_lifted', level: 'info', target: id, source: `${detail.role} at ${detail.position}`, text: `Command hold ${placed ? 'placed' : 'lifted'}${detail.reason ? `: ${detail.reason}` : ''}` });
+        } else {
+          const r = attemptReport(this.commanding[id].attempts.at(-1)!, id);
+          if (r) this.security(r);
+        }
+        this.saveRun();
+      },
     }, saved);
   }
   /** GET_IMAGE asks only for the chunks that are missing when part of the image is here and the craft can send a part. */
@@ -703,7 +730,7 @@ export class Ground implements ReplayHost {
   }
   private positionConnected(p: PositionId): boolean { for (const v of this.consolePos.values()) if (v === p) return true; return false; }
 
-  /** A position's GO / NO-GO report (or 'none' to withdraw it). Only EPS, COMMS and PAYLOAD report. */
+  /** A position's GO / NO-GO report (or 'none' to withdraw it). The positions table says which positions report. */
   setGoStatus(position: ConsolePosition, status: GoStatus, target?: TargetId): string | null {
     const id = target ?? this.selected; if (!id) return 'no target selected';
     if (status !== 'GO' && status !== 'NO-GO' && status !== 'none') return 'bad status';
@@ -734,9 +761,9 @@ export class Ground implements ReplayHost {
     return rec;
   }
 
-  resend(role: Role, commandId: number, position: ConsolePosition = 'FLIGHT', target?: TargetId): Resend | null {
+  resend(role: Role, commandId: number, position: ConsolePosition = 'FLIGHT', target?: TargetId, holdOverride?: string): Resend | null {
     const id = target ?? this.selected;
-    return id ? this.commanding[id].resend(role, commandId, position) : null;
+    return id ? this.commanding[id].resend(role, commandId, position, holdOverride) : null;
   }
 
   // ---------- schedule operations ----------
@@ -815,7 +842,7 @@ export class Ground implements ReplayHost {
     writeFileSync(join(dir, 'summary.json'), JSON.stringify({
       missionId: this.missionId, exportedUtc: new Date(this.now()).toISOString(),
       targets: Object.fromEntries([...TARGETS, 'replay' as TargetId].map((id) => [id, {
-        hello: this.t[id].hello, sequenceGaps: this.t[id].tm.sequenceGaps, playbackFrames: this.t[id].tm.recorded.length,
+        hello: this.t[id].hello, sequenceGaps: this.t[id].tm.sequenceGaps, packetsLost: this.t[id].tm.packetsLost, playbackFrames: this.t[id].tm.recorded.length,
         images: [...this.t[id].assemblies].map(([imageId, a]) => ({ imageId, status: a.status, detail: a.detail, crc32: hex32(a.crc) })),
         scheduleAcked: this.t[id].scheduleSent?.ackAtMs != null,
       }])),
@@ -845,9 +872,15 @@ export class Ground implements ReplayHost {
 
   handleMessage(role: Role, m: ClientMessage, position: ConsolePosition = 'FLIGHT', key?: object): string | null {
     // The wall display is read-only: it can not select, acknowledge, command or poll.
-    if (position === 'WALL') return 'the wall display is read-only';
     // A console that views the replay acts on the replay target (which refuses commands); every other console acts on the live target.
     const eff: TargetId | undefined = key && this.replayViewers.has(key) && this.replay.open ? 'replay' : undefined;
+    if (position === 'WALL') {
+      // the try is still logged: a wall display that sends commands is something security must see
+      if (role === 'operator' && this.selected) {
+        if (m.type === 'resend') this.resend(role, m.commandId, position, eff); else this.command(role, m, { position, target: eff });
+      }
+      return 'the wall display is read-only';
+    }
     switch (m.type) {
       case 'station_mode': {
         if (!this.stationControl(role, position, eff === 'replay')) return 'Select a receiver from a live Flight or Comms console.';
@@ -877,11 +910,17 @@ export class Ground implements ReplayHost {
           if (key) this.replayViewers.add(key);
           return null;
         }
+        if (m.target !== this.selected && onlyObserves(role, position)) return `the ${position} position may not change the target`;
         if (key) this.replayViewers.delete(key);
         this.selected = m.target; this.event('select', m.target ?? undefined);
         return null;
-      case 'new_token': this.tokens.regenerate(); return null;
+      case 'new_token':
+        if (onlyObserves(role, position)) return `the ${position} position may not make a pairing token`;
+        this.tokens.regenerate();
+        this.security({ kind: 'token_replaced', level: 'info', target: null, source: `${role} at ${position}`, text: 'Made a new pairing token' });
+        return null;
       case 'ack_caution': {
+        if (onlyObserves(role, position)) return `the ${position} position may not acknowledge the master caution`;
         const id = eff ?? this.selected; if (!id) return null;
         const now = this.now();
         const items = this.sysMon[id].view(now, []).master.items;
@@ -890,22 +929,31 @@ export class Ground implements ReplayHost {
         return null;
       }
       case 'command': {
+        const r = this.command(role, m, { position, target: eff, holdOverride: m.holdOverride });
         if (m.name === 'SET_GPS' && role !== 'instructor') return 'instructor only';
-        const r = this.command(role, m, { position, target: eff }); return r?.stage === 'refused' ? `${r.name} refused: ${r.reason}` : null; }
+        return r?.stage === 'refused' ? `${r.name} refused: ${r.reason}` : null; }
       case 'resend': {
-        const r = this.resend(role, m.commandId, position, eff);
+        const r = this.resend(role, m.commandId, position, eff, m.holdOverride);
         if (!r?.refused) return null;
         // the reason names the command, and the operator must not learn about the instructor's
         return r.record.channel === 'instructor' && role !== 'instructor' ? 'instructor only' : `${r.record.name} refused: ${r.refused}`; }
+      case 'command_hold': {
+        const id = eff ?? this.selected; if (!id) return 'no target selected';
+        if (m.action === 'place') return this.commanding[id].placeHold(role, position, m.reason);
+        return m.action === 'lift' ? this.commanding[id].liftHold(role, position, m.reason) : 'bad arguments';
+      }
       case 'proc': return this.handleProcedure(role, position, m, eff);
       case 'contact_hold': return eff === 'replay' ? 'replay: commands are disabled, the console shows a recording' : this.handleHold(role, position, m);
       case 'override': case 'clear_override': case 'fault': {
+        const r = this.command(role, m, { position, target: eff });
         if (role !== 'instructor') return 'instructor only';
-        const r = this.command('instructor', m, { position, target: eff });
         return r?.stage === 'refused' ? `${r.name} refused: ${r.reason}` : null;
       }
       default:
-        if (role !== 'instructor') return 'instructor only';
+        if (role !== 'instructor') {
+          this.security({ kind: 'authority_refused', level: 'caution', target: null, source: `${role} at ${position}`, text: 'Tried an instructor action without the authority' });
+          return 'instructor only';
+        }
         return this.handleInstructor(m);
     }
   }
@@ -1181,6 +1229,8 @@ export class Ground implements ReplayHost {
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
+      commandHold: this.commanding[id].hold,
+      commandAudit: operatorAudit(this.commanding[id].attempts),
       images, imageCatalog: this.imageCaches[id].catalog(), imageListedAtMs: this.imageCaches[id].listedAtMs(), imageListStatus: this.listStatus(s), linkGaps: s.gaps.slice(-10),
       playback: {
         count: pb.length, firstUtcMs: pb[0]?.utcMs ?? null, lastUtcMs: pb[pb.length - 1]?.utcMs ?? null, receivedAtMs: s.tm.recordedAtMs, freshAfter: s.tm.freshAfterRecorded,
@@ -1210,6 +1260,7 @@ export class Ground implements ReplayHost {
       ...(this.opts.station && !viewing ? { station: { ...this.opts.station.view(), canOpen: this.stationControl(role, position, viewing) } } : {}),
       replay: this.replay.current(),
     };
+    if (seesSecurity(role, position)) snap.security = this.securityLog.view();
     if (role === 'instructor') {
       const id = sel;
       const s = id ? this.t[id] : null;

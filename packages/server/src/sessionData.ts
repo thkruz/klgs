@@ -248,7 +248,7 @@ export async function writeCommandsCsv(dir: string, id: string, write: (chunk: s
     if (e.kind !== 'command_sent' && e.kind !== 'command_refused') continue;
     if (d.commandId !== undefined) names.set(d.commandId, String(d.name ?? ''));
     await write([new Date(e.t).toISOString(), e.target ?? '', e.kind === 'command_sent' ? 'sent' : 'refused', d.name ?? '', csvCell(JSON.stringify(d.args ?? {})),
-      d.commandId ?? '', d.role ?? '', d.position ?? '', csvCell(String(d.reason ?? ''))].map((x) => (typeof x === 'string' ? x : String(x))).join(',') + '\n');
+      d.commandId ?? '', d.role ?? '', d.position ?? '', csvCell(d.holdOverride ? `through the command hold: ${d.holdOverride}` : String(d.reason ?? ''))].map((x) => (typeof x === 'string' ? x : String(x))).join(',') + '\n');
     n++;
   }
   return n;

@@ -109,9 +109,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     return true;
   };
 
+  const from = (req: http.IncomingMessage) => req.socket.remoteAddress ?? 'unknown address';
+  const accessRefused = (req: http.IncomingMessage, text: string) => ground.security({ kind: 'access_refused', level: 'caution', target: null, source: from(req), text });
+
   server.on('request', (req, res) => {
     // Everything except the /flight WebSocket is for localhost only.
-    if (!localOnly(req)) { res.writeHead(403, { 'content-type': 'text/plain' }); res.end('forbidden: localhost only'); return; }
+    if (!localOnly(req)) { accessRefused(req, 'Asked for console data from outside this computer'); res.writeHead(403, { 'content-type': 'text/plain' }); res.end('forbidden: localhost only'); return; }
     const url = new URL(req.url ?? '/', 'http://localhost');
     const p = url.pathname;
     try {
@@ -125,8 +128,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       }
       if (p === '/api/state') {
         const role: Role = url.searchParams.get('role') === 'instructor' ? 'instructor' : 'operator';
+        const position = parsePosition(url.searchParams.get('pos'));
+        if (!position) { res.writeHead(400, { 'content-type': 'text/plain' }); res.end('unknown position'); return; }
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(JSON.stringify(ground.snapshot(role, boundPort, parsePosition(url.searchParams.get('pos')))));
+        res.end(JSON.stringify(ground.snapshot(role, boundPort, position)));
         return;
       }
       const pa = ground.procedureApi(p);
@@ -158,8 +163,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       const token = url.searchParams.get('token');
       wsFlight.handleUpgrade(req, socket, head, (ws) => onFlight(ws, ground.tokens.consume(token), req.socket.remoteAddress));
     } else if (url.pathname === '/console') {
-      if (!localOnly(req)) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
+      if (!localOnly(req)) { accessRefused(req, 'Tried to open a console from outside this computer'); socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
       const position = parsePosition(url.searchParams.get('pos'));
+      if (!position) { accessRefused(req, 'Asked for a console position that does not exist'); socket.write('HTTP/1.1 400 Bad Request\r\n\r\n'); socket.destroy(); return; }
       // The wall display always connects as operator; it has no command authority.
       const role: Role = url.searchParams.get('role') === 'instructor' && position !== 'WALL' ? 'instructor' : 'operator';
       wsConsole.handleUpgrade(req, socket, head, (ws) => {
@@ -182,7 +188,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
             return;
           }
           if (m.type === 'set_position') {
-            const np = parsePosition(m.position);
+            const np = parsePosition(m.position ?? '');
+            if (!np) { ws.send(JSON.stringify({ type: 'notice', level: 'error', text: 'there is no such position; this console keeps the one it has' })); return; }
             if (me.position === 'WALL' || np === 'WALL') { ws.send(JSON.stringify({ type: 'notice', level: 'error', text: 'the wall display is read-only' })); return; }
             me.position = np; ground.consoleSetPosition(ws, np); push(ws); return;
           }
@@ -203,7 +210,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   });
 
   function onFlight(ws: WebSocket, tokenOk: boolean, remote?: string) {
-    if (!tokenOk) { ws.close(4001, 'bad or expired token'); return; }
+    const refuse = (text: string) => ground.security({ kind: 'link_refused', level: 'caution', target: null, source: remote ?? 'unknown address', text });
+    if (!tokenOk) { refuse('A connection with a wrong or expired pairing token'); ws.close(4001, 'bad or expired token'); return; }
     let target: TargetId | null = null;
     const remoteAddr = remote;
     const link: FlightLink = {
@@ -217,8 +225,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
           let hello: any;
           try { hello = JSON.parse(text); } catch { return; }
           if (hello?.type !== 'hello') return;
-          if (!dictionary.protocolsAccepted.includes(hello.protocol)) { ws.close(4002, 'protocol version mismatch'); return; }
-          if (hello.target !== 'sim' && hello.target !== 'phone') { ws.close(4002, 'unknown target'); return; }
+          if (!dictionary.protocolsAccepted.includes(hello.protocol)) { refuse('A connection with a protocol this ground does not know'); ws.close(4002, 'protocol version mismatch'); return; }
+          if (hello.target !== 'sim' && hello.target !== 'phone') { refuse('A connection from an unknown spacecraft'); ws.close(4002, 'unknown target'); return; }
           target = hello.target as TargetId;
           ground.flightConnected(target, link, remoteAddr);
         }

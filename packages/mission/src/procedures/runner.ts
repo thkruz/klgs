@@ -4,6 +4,7 @@
  * confirmation apply exactly as for a console command. Time comes from the host, so tests can drive it with a fake clock and tick().
  */
 import type { ClientMessage, CommandRecord, ConsolePosition, LimitState, Role } from '../api';
+import { onlyObserves } from '../positions';
 import { conditionText, evalCondition, hazardOf, showReading, stepLabel, validateProcedures } from './define';
 import type { Reading, ValidateContext } from './define';
 import { listReportSummaries, summaryOf, writeReport } from './report';
@@ -73,6 +74,7 @@ export class ProcedureRunner {
   /** Returns an error text, or null on success. */
   start(target: string, procedureId: string, actor: { role: Role; position: ConsolePosition }, opts: { singleStep?: boolean } = {}): string | null {
     if (actor.position === 'WALL') return 'the wall display is read-only';
+    if (onlyObserves(actor.role, actor.position)) return `the ${actor.position} position may not start a procedure`;
     const proc = this.procs.get(procedureId);
     if (!proc) return `unknown procedure "${procedureId}"`;
     const cur = this.runs.get(target);
