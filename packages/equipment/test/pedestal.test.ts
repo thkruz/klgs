@@ -49,6 +49,18 @@ describe('servo', () => {
     expect(out.normalizedAzimuthDeg).toBeCloseTo(10, 6);
   });
 
+  it('moves a continuous mount through north by the shorter way, and one with a cable wrap as commanded', () => {
+    const r = rig({ azContinuous: true }, { state: { azimuthDeg: 359 } });
+    manualMove(r, 2, 0);
+    expect(r.pedestal.state.targetAzimuthDeg).toBe(361);
+    const out = r.run(5);
+    expect(out.azimuthDeg).toBe(361);
+    expect(out.normalizedAzimuthDeg).toBeCloseTo(1, 9);
+    const wrapped = rig({}, { state: { azimuthDeg: 359 } });
+    manualMove(wrapped, -358, 0);
+    expect(wrapped.pedestal.state.targetAzimuthDeg).toBe(1);
+  });
+
   it('spends a UTC jump at the rate limit', () => {
     const r = rig({ maxRateDegS: 1 });
     manualMove(r, 40, 0);

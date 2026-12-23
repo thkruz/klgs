@@ -626,7 +626,8 @@ export class Pedestal {
         s.fault = { code: 'pedestal.azimuth-limit', valueDeg: value, minDeg: min, maxDeg: max };
         return;
       }
-      s.targetAzimuthDeg = value;
+      // A continuous mount has no cable wrap, so it takes the shorter way.
+      s.targetAzimuthDeg = this.config.azContinuous ? shortestPathAzimuth(s.azimuthDeg, value) : value;
       s.stagedAzimuthDeg = null;
       s.isLocked = false;
       s.isAutoTrackEnabled = false;
