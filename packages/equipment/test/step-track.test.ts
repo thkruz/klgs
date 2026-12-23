@@ -98,6 +98,22 @@ function loop(azOffsetDeg = 0) {
   return { track, beam, lossDb, run, elStepDeg: track.stepDeg('el', beamwidthDeg, elDeg) };
 }
 
+describe('clearing the offsets of a running loop', () => {
+  it('climbs again from zero, not from the offsets it held', () => {
+    const l = loop();
+    l.track.start();
+    l.run(60);
+    expect(l.track.isConverged).toBe(true);
+    expect(Math.abs(l.track.snapshot().memory.held.az)).toBeGreaterThan(l.elStepDeg);
+    l.track.clearOffsets();
+    expect(l.track.state).toMatchObject({ isEnabled: true, azOffsetDeg: 0, elOffsetDeg: 0 });
+    l.run(1);
+    expect(l.track.state).toMatchObject({ azOffsetDeg: 0, elOffsetDeg: 0 });
+    l.run(60);
+    expect(l.lossDb()).toBeLessThan(0.5);
+  });
+});
+
 describe('step-track arrival', () => {
   it('does not start to read before a slow dish is there', () => {
     const sim = new SimulationClock();

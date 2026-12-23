@@ -197,10 +197,18 @@ export class StepTrack {
     this.clearOffsets();
   }
 
-  /** Offsets to zero with the loop left running. Its next command puts the held offsets back. */
+  /** Offsets to zero. A running loop climbs again from there. */
   clearOffsets(): void {
-    this.state.azOffsetDeg = 0;
-    this.state.elOffsetDeg = 0;
+    const m = this.memory;
+    m.held = { az: 0, el: 0 };
+    if (m.isActive) {
+      m.isConverged = false;
+      m.quietCycles = 0;
+      this.beginCycle();
+    } else {
+      this.state.azOffsetDeg = 0;
+      this.state.elOffsetDeg = 0;
+    }
   }
 
   /** Step size on an axis, degrees of that axis. */
