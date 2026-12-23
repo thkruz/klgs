@@ -297,6 +297,9 @@ export interface LinkTruthView {
   } | null;
 }
 
+/** How long ago the ground received a reading, and whether that is too long ago to take it for the present state. */
+export interface ReadingAge { ageMs: number; stale: boolean }
+
 export interface View {
   /** Null while the craft declares no radio (KLSAT-1 and phones never do). */
   radio: RadioView | null;
@@ -310,6 +313,8 @@ export interface View {
   autonomy: Autonomy | null;
   /** Per-sensor sources from the newest live Sensors packet; null while the craft sends none (KLSAT-1 never does). */
   sensorSources: SensorSources | null;
+  /** The ages of the three readings above; null for a reading that is null. */
+  readingAges?: { sensorSources: ReadingAge | null; autonomy: ReadingAge | null; thermal: ReadingAge | null };
   target: TargetId;
   sourceLabel: 'SIM' | 'PHONE' | 'REPLAY' | 'SIM RX' | 'HACKRF';
   connected: boolean;

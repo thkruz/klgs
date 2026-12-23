@@ -1198,6 +1198,8 @@ export class Ground implements ReplayHost {
     const powerSave = this.powerSaveOf(s, clock, sched);
     const gps = this.gpsView(s, sched, now);
     const att = s.tm.last('attitude'); const craftStatus = s.tm.last('craftStatus');
+    const autonomy = autonomyOf(craftStatus?.control, craftStatus?.pointing); const thermal = thermalOf(craftStatus?.thermal); const sources = sensorSources(s.tm.last('sensors')?.fieldSources);
+    const statusAge = s.tm.age('craftStatus', now);
     const attAge = s.tm.ageMs('attitude', now) ?? 0;
     const attStale = !att || attAge > this.frameStaleMs || att.quality !== 0;
     const pv = (cid: string) => {
@@ -1257,7 +1259,9 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
-      sensorSources: sensorSources(s.tm.last('sensors')?.fieldSources), autonomy: autonomyOf(craftStatus?.control, craftStatus?.pointing), thermal: thermalOf(craftStatus?.thermal), radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio || s.radioSaved ? { contacts: s.contacts.records(CONTACTS_SHOWN) } : {}),
+      sensorSources: sources, autonomy, thermal,
+      readingAges: { sensorSources: sources && s.tm.age('sensors', now), autonomy: autonomy && statusAge, thermal: thermal && statusAge },
+      radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio || s.radioSaved ? { contacts: s.contacts.records(CONTACTS_SHOWN) } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
