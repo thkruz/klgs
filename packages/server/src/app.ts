@@ -312,7 +312,7 @@ async function start(opts: ServerOptions, linkKeys: LinkKeySets): Promise<Runnin
     server.once('error', fail);
     server.listen(opts.port ?? 8787, '0.0.0.0', () => { ground.startLinks(); ok(); });
   });
-  const timer = setInterval(() => { ground.holdTick(); ground.radioTick(); ground.queueTick(); ground.networkTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
+  const timer = setInterval(() => { ground.holdTick(); ground.radioTick(); ground.queueTick(); ground.networkTick(); ground.timeTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
   boundPort = (server.address() as { port: number }).port;
 
   return {

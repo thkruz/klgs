@@ -15,8 +15,9 @@ delete hello.craft.radio; // no modeled radio link: every frame arrives
 const NOW = Date.UTC(2026, 11, 23, 19, 0, 0);
 
 function rig() {
+  const at = { ms: NOW };
   const dir = mkdtempSync(join(tmpdir(), 'klgs-time-')); dirs.push(dir);
-  const g = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => NOW, clock: () => 0 });
+  const g = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => at.ms, clock: () => 0 });
   const schedules: Schedule[] = [];
   const connect = () => {
     g.flightConnected('sim', { send: (d: unknown) => { if (typeof d === 'string') { const m = JSON.parse(d); if (m.type === 'schedule') schedules.push(m); } }, close: () => undefined } as never);
@@ -28,7 +29,7 @@ function rig() {
     g.flightBinary('sim', encode({ kind: 'housekeeping', utcMs: NOW, playback: false, seq: 0, mode: 1, missionElapsedS: 0, contact: 1, sun: 2, linkMode, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, captureState: 0, recorderDepth: 0, bootCount: 1 } as never));
   };
   const say = (m: ClientMessage, role: Role = 'instructor') => g.handleMessage(role, m, 'FLIGHT');
-  return { g, connect, hk, say, schedules };
+  return { g, at, connect, hk, say, schedules };
 }
 
 describe('the instructor sets the time', () => {
@@ -48,6 +49,17 @@ describe('the instructor sets the time', () => {
     const r = rig(); r.connect(); r.hk(1, 80);
     expect(r.say({ type: 'time_set', utcMs: NOW })).toBeNull(); expect(r.say({ type: 'time_set', utcMs: NOW - 3_600_000 })).toBeNull();
     expect(r.schedules.map((s) => [s.linkMode, s.rate, s.startUtcMs])).toEqual([['MISSION', 1, NOW], ['MISSION', 1, NOW - 3_600_000]]);
+  });
+  it('extends the schedule before it ends, from the moment the clock shows', () => {
+    const r = rig(); r.connect(); r.hk(0, 80); r.say({ type: 'time_set', utcMs: NOW, rate: 60 }); const realS = r.schedules[0].validForS / 60;
+    r.at.ms = NOW + (realS - 40) * 1000; r.g.timeTick(); expect(r.schedules).toHaveLength(1);
+    r.at.ms = NOW + (realS - 20) * 1000; r.g.timeTick(); r.g.timeTick(); expect(r.schedules).toHaveLength(2);
+    expect(r.schedules[1]).toMatchObject({ startUtcMs: NOW + (realS - 20) * 60_000, rate: 60, keepState: true });
+  });
+  it('leaves a generated schedule waiting, and the link mode that was chosen for it', () => {
+    const r = rig(); r.connect(); r.hk(0, 80);
+    expect(r.say({ type: 'schedule_generate', options: { rate: 30 } } as never)).toBeNull(); expect(r.say({ type: 'time_set', utcMs: NOW })).toBeNull();
+    expect(r.say({ type: 'schedule_send' })).toBeNull(); expect(r.schedules.map((s) => [s.rate, !!s.keepState, s.linkMode])).toEqual([[1, true, 'ENGINEERING'], [30, false, 'MISSION']]);
   });
   it('refuses an operator, a bad value and a craft that is not connected', () => {
     const r = rig();

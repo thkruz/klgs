@@ -60,6 +60,13 @@ describe('the plans of the passes of one target', () => {
     at.windows = [FIRST]; expect(p.scheduleSent().map((x) => x.passId)).toEqual([b]); expect(p.plan(b)).toBeNull(); expect(p.plan(a)!.sent).toEqual([]);
     expect(p.sent({ name: 'PING', args: {} })).toHaveProperty('id', 1);
   });
+  it('keeps every plan when only the time moves, and what was sent until the clock is back before the pass', () => {
+    const { at, p, add, approve } = plans([FIRST, SECOND]), [a, b] = p.view().passes.map((x) => x.id);
+    add(a, PING, FIRST.startMs, FIRST.endMs); approve(a); add(b, PING, SECOND.startMs, SECOND.endMs); at.now = FIRST.startMs + MIN; p.sent({ name: 'PING', args: {} });
+    at.windows = [{ startMs: at.now, endMs: FIRST.endMs }]; expect(p.scheduleSent(true)).toEqual([]); expect(p.plan(a)!.sent).toEqual([1]); expect(p.plan(b)).not.toBeNull();
+    at.windows = [SECOND]; at.now = FIRST.endMs + MIN; expect(p.scheduleSent(true)).toEqual([]); expect(p.view().passes.map((x) => [x.id, x.plan?.changes])).toEqual([[b, 1]]);
+    at.windows = [FIRST, SECOND]; at.now = FIRST.startMs - MIN; p.scheduleSent(true); expect(p.plan(a)!.sent).toEqual([]); expect(p.view().passes.map((x) => x.id)).toEqual([a, b]);
+  });
   it('says nothing outside a pass, or before a plan is approved', () => {
     const { at, p, add, approve } = plans([FIRST]), id = p.view().passes[0].id;
     expect(p.sent({ name: 'PING', args: {} })).toBeNull(); add(id, PING, FIRST.startMs, FIRST.endMs); expect(p.sent({ name: 'PING', args: {} })).toBeNull();
