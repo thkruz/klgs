@@ -51,4 +51,20 @@ describe('ImageCache', () => {
       expect(c.catalog()[0]).toMatchObject({ retrieved: true, capturedUtcMs: 9000, attitude: null });
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+  it('keeps the mission time a picture had when it was first listed, also after a restart and after the craft deleted it', () => {
+    const dir = tmp(); const data = bytes(50, 4); const crc = crc32(data);
+    const entry = (capturedUtcMs: number) => ({ imageId: 1, length: 50, crc32: crc, capturedUtcMs });
+    const c = new ImageCache(dir, 'sim');
+    c.setList([entry(1000)], 1200, (ms) => ms + 5_000_000); c.put(1, data, crc, 1000, 1300);
+    c.setList([entry(1000)], 1400, (ms) => ms + 9_000_000);
+    expect(c.catalog()[0]).toMatchObject({ capturedUtcMs: 1000, capturedMissionMs: 5_001_000 });
+    const again = new ImageCache(dir, 'sim'); again.setList([], 1500);
+    expect(again.catalog()[0]).toMatchObject({ onBoard: false, capturedMissionMs: 5_001_000 });
+    again.setList([entry(1000)], 1550, (ms) => ms + 9_000_000);
+    expect(again.catalog()[0]).toMatchObject({ onBoard: true, capturedMissionMs: 5_001_000 });
+    again.setList([entry(2000)], 1600);
+    expect(again.catalog()[0]).toMatchObject({ capturedUtcMs: 2000, capturedMissionMs: null });
+    again.setList([entry(2000)], 1700, (ms) => ms + 1);
+    expect(again.catalog()[0]).toMatchObject({ capturedMissionMs: 2001 });
+  });
 });

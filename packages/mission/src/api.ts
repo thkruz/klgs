@@ -233,7 +233,10 @@ export interface ImageCatalogEntry {
   imageId: number;
   length: number;
   crc32Hex: string;
+  /** Clock of the craft's computer. */
   capturedUtcMs: number | null;
+  /** The same moment in mission time, or null when it is unknown. It differs when the mission clock was moved or runs faster. */
+  capturedMissionMs: number | null;
   /** In the craft's last image list. */
   onBoard: boolean;
   /** A verified copy is in the ground cache. */

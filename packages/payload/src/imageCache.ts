@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { crc32 } from '@klgs/mission/crc32';
 import type { ImageCatalogEntry, StoredAttitude, TargetId } from '@klgs/mission/api';
 
-export interface ListedImage { imageId: number; length: number; crc32: number; capturedUtcMs: number }
-interface CachedImage { imageId: number; length: number; crc32: number; capturedUtcMs: number | null; retrievedAtMs: number; attitude?: StoredAttitude }
+export interface ListedImage { imageId: number; length: number; crc32: number; capturedUtcMs: number; /** Mission time of the capture, where the ground knew the clock of the mission then. */ capturedMissionMs?: number }
+interface CachedImage { imageId: number; length: number; crc32: number; capturedUtcMs: number | null; capturedMissionMs?: number; retrievedAtMs: number; attitude?: StoredAttitude }
 interface Index { list: ListedImage[]; listedAtMs: number | null; images: CachedImage[] }
 
 const hex32 = (v: number) => v.toString(16).padStart(8, '0');
@@ -48,7 +48,8 @@ export class ImageCache {
   put(imageId: number, data: Uint8Array, crc: number, capturedUtcMs: number | null, nowMs: number) {
     writeFileSync(join(this.dir, fileName(imageId, crc)), data);
     this.idx.images = this.idx.images.filter((i) => !(i.imageId === imageId && i.crc32 === crc));
-    this.idx.images.push({ imageId, length: data.length, crc32: crc, capturedUtcMs, retrievedAtMs: nowMs });
+    const capturedMissionMs = this.idx.list.find((l) => l.imageId === imageId && l.crc32 === crc && l.capturedUtcMs === capturedUtcMs)?.capturedMissionMs;
+    this.idx.images.push({ imageId, length: data.length, crc32: crc, capturedUtcMs, ...(capturedMissionMs === undefined ? {} : { capturedMissionMs }), retrievedAtMs: nowMs });
     this.save();
   }
 
@@ -62,14 +63,22 @@ export class ImageCache {
     im.attitude = a; this.save();
   }
 
-  setList(images: ListedImage[], nowMs: number) {
-    this.idx.list = images.map((e) => ({ imageId: e.imageId, length: e.length, crc32: e.crc32, capturedUtcMs: e.capturedUtcMs }));
+  /** [missionMs] gives the mission time of a capture, or null when unknown. What was found before stays: the clock may have been moved since. */
+  setList(images: ListedImage[], nowMs: number, missionMs: (capturedUtcMs: number) => number | null = () => null) {
+    const before = this.idx.list;
+    this.idx.list = images.map((e) => {
+      const same = (b: ListedImage | CachedImage) => b.imageId === e.imageId && b.crc32 === e.crc32 && b.capturedUtcMs === e.capturedUtcMs;
+      const capturedMissionMs = before.find(same)?.capturedMissionMs ?? this.idx.images.find(same)?.capturedMissionMs ?? missionMs(e.capturedUtcMs) ?? undefined;
+      return { imageId: e.imageId, length: e.length, crc32: e.crc32, capturedUtcMs: e.capturedUtcMs, ...(capturedMissionMs === undefined ? {} : { capturedMissionMs }) };
+    });
     this.idx.listedAtMs = nowMs;
     // Same id and bytes but another capture time: a restarted craft reused the id for an identical picture. The cached
     // file is still right; its time and attitude at capture belong to the older picture, so take the new time and search again.
     for (const l of this.idx.list) {
       const im = this.idx.images.find((i) => i.imageId === l.imageId && i.crc32 === l.crc32);
-      if (im && im.capturedUtcMs !== l.capturedUtcMs) { im.capturedUtcMs = l.capturedUtcMs; delete im.attitude; }
+      if (!im) continue;
+      if (im.capturedUtcMs !== l.capturedUtcMs) { im.capturedUtcMs = l.capturedUtcMs; delete im.attitude; delete im.capturedMissionMs; }
+      if (l.capturedMissionMs !== undefined) im.capturedMissionMs = l.capturedMissionMs;
     }
     this.save();
   }
@@ -90,7 +99,7 @@ export class ImageCache {
     for (const l of this.idx.list) {
       const r = this.has(l.imageId, l.crc32);
       out.set(key(l.imageId, l.crc32), {
-        imageId: l.imageId, length: l.length, crc32Hex: hex32(l.crc32), capturedUtcMs: l.capturedUtcMs, onBoard: true, retrieved: r,
+        imageId: l.imageId, length: l.length, crc32Hex: hex32(l.crc32), capturedUtcMs: l.capturedUtcMs, capturedMissionMs: l.capturedMissionMs ?? null, onBoard: true, retrieved: r,
         url: r ? `/api/image/${this.target}/${l.imageId}/${hex32(l.crc32)}` : null,
         attitude: this.idx.images.find((i) => i.imageId === l.imageId && i.crc32 === l.crc32)?.attitude ?? null,
       });
@@ -99,7 +108,7 @@ export class ImageCache {
       const k = key(c.imageId, c.crc32);
       if (out.has(k)) continue;
       out.set(k, {
-        imageId: c.imageId, length: c.length, crc32Hex: hex32(c.crc32), capturedUtcMs: c.capturedUtcMs, onBoard: false, retrieved: true,
+        imageId: c.imageId, length: c.length, crc32Hex: hex32(c.crc32), capturedUtcMs: c.capturedUtcMs, capturedMissionMs: c.capturedMissionMs ?? null, onBoard: false, retrieved: true,
         url: `/api/image/${this.target}/${c.imageId}/${hex32(c.crc32)}`, attitude: c.attitude ?? null,
       });
     }
