@@ -152,6 +152,14 @@ The team records a security matter as an incident: a title, copies of the securi
 - A session holds at most 30 incidents. An incident holds at most 50 notes and 50 events. A title has at most 80 characters, a note or a finding 500. At a limit the server refuses, and nothing is dropped.
 - An incident changes nothing else. Every change is in the session's event log, and a restarted server keeps the incidents.
 
+## Tracking data
+
+While the receiver of a modeled radio link is locked, the server records what the station measures: azimuth and elevation of the dish from its encoders, received frequency, carrier power (dBW) and C/N0 (dBHz), about once a second, with mission time as the time tag. Nothing is recorded while mission time is unknown. There is no range, and nothing comes from the simulator's truth.
+
+- `/api/tracking` lists the passes: id, target, start and end, sample count and highest elevation.
+- `/api/tracking.tdm` gives a CCSDS Tracking Data Message in key-value form with one segment per pass. `?pass=<id>` or `?target=sim` selects. A cable link models nothing, so it has no data and the answer is 404.
+- The server keeps the last 20 passes and at most 1800 samples of each, thinned beyond that. They are in `tracking.jsonl` in the session folder, and a resumed session has them again.
+
 ## Command plan
 
 `@klgs/mission/commandPlan` holds a command plan for each pass. The server keeps the plans of each craft, sends a summary in its state message and gives a whole plan at `/api/plan?target=sim&pass=<id>`.

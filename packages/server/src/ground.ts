@@ -62,6 +62,7 @@ import { MAP, SpaceLink, isCadu, filterCadus, tellCltu } from './spaceLink';
 import type { CaduFilter, CltuListener, LinkOutcome } from './spaceLink';
 import type { LinkDirection } from './radioLink';
 import { RadioLink } from './radioLink';
+import { TrackingRecorder } from './trackingRecorder';
 import type { RadioSaved } from './radioLink';
 import { ContactRecorder, DEFAULT_SHOWER } from '@klgs/station';
 import type { ContactRecord } from '@klgs/station';
@@ -281,6 +282,8 @@ export class Ground implements ReplayHost {
   private notices: string[] = [];
   /** Time series of every numeric channel of this session, built from received packets (see history.ts). */
   readonly history = new HistoryStore();
+  /** What the station measured in each pass, also in tracking.jsonl of the session. */
+  readonly tracking = new TrackingRecorder((line) => this.append('tracking.jsonl', line));
   private appendListeners: ((target: TargetId, points: Appended[]) => void)[] = [];
   /** Systems tab: numeric rows, limit state, 10 minute trends (see systems/limits.ts). One monitor per target. */
   /** Device profiles (profiles/devices), the instructor's limit override, and per target the phone model in force and its effective rows. */
@@ -384,6 +387,8 @@ export class Ground implements ReplayHost {
     for (const { target, saved } of this.linkStore.all()) for (const commandId of saved.link.open)
       this.commanding[target].transported(commandId, 'unknown', 'not confirmed, outcome unknown: the server restarted');
     // the event log the consoles show: the last 500 events of the session
+    const tracked = join(this.missionDir, 'tracking.jsonl');
+    if (existsSync(tracked)) this.tracking.restore(readFileSync(tracked, 'utf8'));
     this.events = readEventsSync(join(this.missionDir, 'events.jsonl')).filter((e) => e.target !== 'replay').slice(-500) as InstructorView['events'];
   }
   /** Refill the live history store from the session's packets.jsonl (resumed sessions only). Call before accepting connections. */
@@ -897,7 +902,25 @@ export class Ground implements ReplayHost {
   radioTick() {
     const radios = (['sim', 'phone'] as const).flatMap((id) => this.t[id].radio ?? []);
     for (const radio of radios) radio.tick();
+    this.recordTracking();
     if (radios.length && this.now() - this.savedAtMs >= STATION_SAVE_MS) this.saveRun();
+  }
+  private recordTracking() {
+    for (const target of ['sim', 'phone'] as const) {
+      const s = this.t[target];
+      if (!s.radio) continue;
+      const radio = s.radio.view();
+      if (radio.state !== 'locked') continue;
+      // The stamp the craft would give a packet now: its last one, carried on by the time since it came.
+      const nowMs = this.now(), hk = s.tm.last('housekeeping'), got = s.tm.receivedAt('housekeeping'), sent = s.scheduleSent;
+      this.tracking.record({
+        target, radio, nowMs, utcMs: missionMs(s, hk && got !== null ? hk.utcMs + nowMs - got : nowMs),
+        // A schedule that only extends the time keeps the clock it extends.
+        clock: sent ? `${sent.runningSinceUtcMs ?? sent.schedule.startUtcMs}/${sent.schedule.rate}` : 'utc',
+        contact: s.contacts.records(1).find((c) => c.open)?.id ?? 0,
+        station: (this.scheduleMeta.station ?? DEFAULT_STATION).name, craft: craftFromHello(s.hello)?.name ?? target,
+      });
+    }
   }
   /** Called by the server's broadcast timer: the automatic hold while a procedure runs. */
   holdTick() {

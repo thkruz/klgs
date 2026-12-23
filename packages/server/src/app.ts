@@ -175,6 +175,20 @@ async function start(opts: ServerOptions, linkKeys: LinkKeySets): Promise<Runnin
         res.end(JSON.stringify(ground.snapshot(role, boundPort, position)));
         return;
       }
+      if (p === '/api/tracking') {
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(ground.tracking.list()));
+        return;
+      }
+      if (p === '/api/tracking.tdm') {
+        const pass = url.searchParams.get('pass'), target = url.searchParams.get('target');
+        const text = ground.tracking.tdm(ground.now(), { pass, target });
+        if (text === null) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('no tracking data: it is recorded only during contact over a modeled radio link, not over a cable link'); return; }
+        const name = [ground.missionId, 'tracking', ...(pass ? [pass] : target ? [target] : [])].join('-');
+        res.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': `attachment; filename="${name}.tdm"`, 'cache-control': 'no-store' });
+        res.end(text);
+        return;
+      }
       const pa = ground.procedureApi(p);
       if (pa) {
         res.writeHead(200, { 'content-type': pa.type, 'cache-control': 'no-store' });
