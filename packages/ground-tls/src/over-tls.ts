@@ -39,7 +39,7 @@ function flush(h: Host, c: number, x: Session): void {
  * Without it, `net.host(...)` writes to the connection below TLS, which others can read and which breaks the session.
  */
 export const tlsHost = (h: Host): Host => ({
-  machine: h.machine, state: h.state, get nowMs() { return h.nowMs; },
+  machine: h.machine, state: h.state, get on() { return h.on; }, get nowMs() { return h.nowMs; },
   random: () => h.random(), address: (m) => h.address(m), bind: () => h.bind(), release: (p) => h.release(p),
   sendTo: (to, port, data, from) => h.sendTo(to, port, data, from),
   after: (ms, name, value) => h.after(ms, name, value),

@@ -235,7 +235,8 @@ export function bundleNode(o: NodeOptions): BundleNode {
     setTls: (h, mode) => {
       if (!o.tls) throw new RangeError(`node ${o.node} has no certificate`);
       stateOf(h).tlsMode = mode;
-      tcpcl.endAll(h, 'the TLS rule changed');
+      // A machine that is off has no sessions to end. It forgets the old ones when it starts.
+      if (h.on) tcpcl.endAll(h, 'the TLS rule changed');
     },
     setDropCopies: (h, drop) => { stateOf(h).takeCopies = !drop; },
     log: (h) => stateOf(h).log,

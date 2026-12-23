@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -148,6 +148,34 @@ describe('controls for the program that runs the server', () => {
     n.setProtection({ dropCopies: false }); expect(n.protection).toEqual({ integrity: 'require', tls: 'off', dropCopies: false });
     again(); expect(r.sent.filter((c) => c.commandId === 90)).toHaveLength(2);
     n.setProtection({ integrity: 'off', tls: 'required' }); r.say(SAFE); r.run(5000); expect(r.ops().at(-1)).toBe(OPCODE.SET_MODE); expect(r.bundles().filter((b) => b.action === 'delivered').at(-1).bundle.integrity).toBe('not checked');
+  });
+  it('loses a command while the operations machine is off, and has it in the audit', () => {
+    const r = rig(true), n = r.g.network!; r.run(1000); n.setPower('ops', false); expect(r.say(PING)).toBeNull();
+    expect(n.sendBundle('sim', { payload: forged(OPCODE.PING, 77), lifetimeMs: 20_000 }, START + 1000)).toBe(false);
+    expect(r.g.snapshot('operator', 0, 'CYBER').view!.commandAudit.filter((a) => a.name === 'PING')).toHaveLength(1);
+    expect(r.events().find((e) => e.kind === 'uplink_lost')?.detail.reason).toBe('the operations machine is off');
+    r.run(2000); n.setPower('ops', true); r.run(10_000); expect(r.ops()).toEqual([]); r.say(SAFE); r.run(5000); expect(r.ops()).toEqual([OPCODE.SET_MODE]);
+  });
+  it.each(['ops', 'gateway', 'uplink'])('changes the protections while %s is off, and carries commands afterwards', (machine) => {
+    const r = rig(true), n = r.g.network!; r.say(PING); r.run(2000); n.setPower(machine, false);
+    n.setProtection({ tls: 'off', integrity: 'off', dropCopies: false }); expect(n.protection).toEqual({ tls: 'off', integrity: 'off', dropCopies: false });
+    r.run(1000); n.setPower(machine, true); r.say(PING); r.run(9000); expect(r.ops()).toEqual([OPCODE.PING, OPCODE.PING]);
+    n.setPower(machine, false); n.setProtection({ tls: 'required', integrity: 'require' }); n.setPower(machine, true); r.say(SAFE); r.run(9000);
+    expect(r.ops()).toEqual([OPCODE.PING, OPCODE.PING, OPCODE.SET_MODE]); expect(r.bundles().filter((b) => b.action === 'delivered').at(-1).bundle.integrity).toBe('valid');
+  });
+  it('goes on after an error of the listener or of a program', () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined), fail = () => { throw new Error('host program'); };
+    try {
+      const r = rig(true, 1, { onFrame: fail, apps: { uplink: { bad: { udp: [5000], start: fail, datagram: fail, timer: fail } }, services: { mouth: {} } } });
+      const n = r.g.network!, h = n.host('services', 'mouth'); h.sendTo('uplink', 5000, Uint8Array.of(1), h.bind()); n.host('uplink', 'bad').after(10, 'x');
+      r.say(PING); r.run(2000); expect(r.ops()).toEqual([OPCODE.PING]);
+      expect(new Set(said.mock.calls.map((c) => c[0]))).toEqual(new Set(['frame listener:', 'program bad on uplink:']));
+    } finally { said.mockRestore(); }
+  });
+  it('sends nothing to a craft that has not said hello', () => {
+    const r = rig(true), n = r.g.network!; r.run(1000); r.g.flightConnected('sim', r.newLink());
+    n.sendBundle('sim', { payload: forged(OPCODE.PING, 77), lifetimeMs: 20_000 }, START + 1000); r.run(2000);
+    expect(r.ops()).toEqual([]); expect(r.events().find((e) => e.kind === 'uplink_lost')?.detail).toEqual({ commandId: 77, reason: 'the craft has not said hello' });
   });
   it('switches a machine off and on', () => {
     const r = rig(true), n = r.g.network!; r.run(1000); n.setPower('gateway', false); expect(n.isOn('gateway')).toBe(false); r.say(PING); r.run(5000); expect(r.ops()).toEqual([]);

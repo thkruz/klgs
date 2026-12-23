@@ -822,8 +822,9 @@ export class Ground implements ReplayHost {
         const s = this.t[id];
         if (!INSTRUCTOR_OPS.has(cmd.opcode) && !this.commanding[id].find(cmd.commandId)?.auto) s.contacts.commandSent(cmd.commandId);
         // The instructor's commands are not part of the simulated ground segment.
-        if (this.network && (id === 'sim' || id === 'phone') && !INSTRUCTOR_OPS.has(cmd.opcode)) this.network.send(id, bytes, this.now(), s.link);
-        else this.uplink(id, bytes, s.link);
+        if (this.network && (id === 'sim' || id === 'phone') && !INSTRUCTOR_OPS.has(cmd.opcode)) {
+          if (!this.network.send(id, bytes, this.now(), s.link)) this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'the operations machine is off' });
+        } else this.uplink(id, bytes, s.link);
       },
       planRefusal: (rec) => (id === 'sim' || id === 'phone' ? this.plans[id].refusal(plannedPart(rec)) : null),
       planned: (rec) => {
@@ -857,9 +858,11 @@ export class Ground implements ReplayHost {
       this.event('uplink_lost', id, { reason: `not a command: ${e.message}` });
       return;
     }
-    // The transmitter sends whatever the network delivers. Commands to the simulator are not part of the simulated ground.
+    // The transmitter sends whatever the network delivers, also a second copy of an old command when the machines do not drop copies.
+    // Commands to the simulator are not part of the simulated ground.
     if (link === undefined) {
       if (INSTRUCTOR_OPS.has(cmd.opcode)) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'not a command for the spacecraft' }); return; }
+      if (s.link && !s.hello) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'the craft has not said hello' }); return; }
       link = s.link;
     }
     if (!s.link || s.link !== link) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: s.link ? 'the connection changed' : 'no connection to the craft' }); return; }

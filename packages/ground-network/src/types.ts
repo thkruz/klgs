@@ -60,6 +60,8 @@ export interface App {
 /** What a program can do. */
 export interface Host {
   readonly machine: Machine;
+  /** False after a power cut. Then only `state`, `random` and `address` still work. */
+  readonly on: boolean;
   /** UTC in milliseconds, with microseconds as decimals. */
   readonly nowMs: number;
   /** Survives a power cut, like a disk. A `Uint8Array` inside it is saved too. */
