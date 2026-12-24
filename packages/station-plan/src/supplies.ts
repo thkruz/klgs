@@ -48,6 +48,7 @@ interface Trace {
   ends: PortNode[];
   /** Ports that give the voltage. */
   volts: PortNode[];
+  /** What is not known on the ways that stay open, also beside one that is live. */
   unknown: Unknown[];
   /** The supplies and fuses on the way that state a current. */
   limits: Limit[];
@@ -65,9 +66,9 @@ interface Limit {
 }
 const limitKey = (l: Limit) => JSON.stringify([l.node.key, l.limit, l.amps, l.from?.key]);
 
-/** The limits of all ways, each once. One that is not on every way can be avoided. */
-function joined(ways: Trace[]): Limit[] {
-  const every = (key: string) => ways.every((t) => t.limits.some((l) => !l.avoidable && limitKey(l) === key));
+/** The limits of the ways in use, each once. One that is not on every possible way can be avoided. */
+function joined(ways: Trace[], possible: Trace[]): Limit[] {
+  const every = (key: string) => possible.every((t) => t.limits.some((l) => !l.avoidable && limitKey(l) === key));
   const all = new Map(ways.flatMap((t) => t.limits).map((l) => [limitKey(l), l]));
   return [...all].map(([key, l]) => ({ ...l, avoidable: !every(key) }));
 }
@@ -89,12 +90,13 @@ function fused(graph: Graph, from: PortNode, to: PortNode, kind: SupplyKind, t: 
 /** One origin is enough. Without one, an unknown value on the way keeps the answer open. */
 function best(traces: Trace[]): Trace {
   const live = traces.filter((t) => t.state === 'live');
+  const possible = traces.filter((t) => t.state !== 'dead');
   const state = live.length ? 'live' : traces.some((t) => t.state === 'unknown') ? 'unknown' : 'dead';
   return {
     state, ends: traces.flatMap((t) => t.ends),
-    volts: (live.length ? live : traces).flatMap((t) => t.volts), unknown: state === 'unknown' ? traces.flatMap((t) => t.unknown) : [],
+    volts: (live.length ? live : traces).flatMap((t) => t.volts), unknown: possible.flatMap((t) => t.unknown),
     // A supply from two sources counts in full against each, because nothing says how they share it.
-    limits: joined((live.length ? live : traces).filter((t) => t.state !== 'dead')),
+    limits: joined(live.length ? live : possible, possible),
   };
 }
 
@@ -126,7 +128,12 @@ function origin(graph: Graph, n: PortNode, kind: SupplyKind, way: Way): Trace {
   const canGive = kind === '10MHz' && n.port.ref10MHz !== 'none' && (!isReference(n) || n.port.direction !== 'in');
   const feeding = supplies || canGive ? feedingPorts(graph, n, kind) : [];
   if (feeding.length) {
-    const t = best(feeding.map((f) => fused(graph, f, n, kind, arriving(graph, f, kind, way))));
+    // A converter makes its own voltage. The current that its input states is all it takes, so its load is not added there.
+    const converts = own.length > 0 && !graph.pathsTo(n, kind).length;
+    const t = best(feeding.map((f) => {
+      const input = fused(graph, f, n, kind, arriving(graph, f, kind, way));
+      return converts && f.port.dc?.amps != null ? { ...input, limits: [] } : input;
+    }));
     return { ...t, limits: [...t.limits, ...supplyLimit(n, kind)], ...(own.length > 0 && { volts: own }) };
   }
   if (supplies) {
@@ -159,12 +166,13 @@ export function checkSupplies(graph: Graph, report: Report): void {
       // A link to a name that does not exist has its own finding.
       if (n.links.length && !partners.length) continue;
       const t = arriving(graph, n, kind, newWay());
-      for (const u of t.unknown) report.unknown(u.node, u.missing, undefined, n);
+      if (t.state === 'unknown') for (const u of t.unknown) report.unknown(u.node, u.missing, undefined, n);
       for (const limit of t.limits) {
         const k = limitKey(limit);
-        const draw = draws.get(k) ?? { ...limit, consumers: new Map<PortNode, boolean>() };
+        const draw = draws.get(k) ?? { ...limit, consumers: new Map<PortNode, boolean>(), unknown: [] };
         draws.set(k, draw);
         draw.consumers.set(n, draw.consumers.get(n) || !limit.avoidable);
+        if (limit.avoidable) draw.unknown.push(...t.unknown);
       }
       if (t.state === 'dead') missing[kind].push({ node: n, ends: [...new Set(t.ends)] });
       else if (kind === 'dc') checkVoltage(n, t.volts, report);
@@ -176,14 +184,14 @@ export function checkSupplies(graph: Graph, report: Report): void {
   reportMissing(graph, 'reference-missing', missing['10MHz'], report);
 }
 
-/** A limit and the ports that take their current through it. */
-type Draw = Limit & { consumers: Map<PortNode, boolean> };
+/** A limit, the ports that take their current through it, and what is not known on the ways that avoid it. */
+type Draw = Limit & { consumers: Map<PortNode, boolean>; unknown: Unknown[] };
 
 /**
  * All consumers are added up, as if they took their most at the same time. Nothing says how two ways share
  * a current, so it is an error only when the consumers without another way are over the limit.
  */
-function checkCurrent({ node, limit, amps, consumers }: Draw, report: Report): void {
+function checkCurrent({ node, limit, amps, consumers, unknown }: Draw, report: Report): void {
   let total = 0, certain = 0;
   const counted: PortNode[] = [];
   for (const [c, only] of consumers) {
@@ -193,7 +201,10 @@ function checkCurrent({ node, limit, amps, consumers }: Draw, report: Report): v
     else if (!c.model.paths.some((p) => p.from === c.port.id && p.carries?.includes('dc'))) report.unknown(c, 'dc.amps', undefined, node);
   }
   // The margin keeps the dust of floating point sums out.
-  if (total > amps + 1e-9) report.add('dc-over-current', certain > amps + 1e-9 ? 'error' : 'warning', [node, ...counted], counted.flatMap((c) => c.links), { limit, limitA: amps, totalA: total });
+  if (total <= amps + 1e-9) return;
+  const isCertain = certain > amps + 1e-9;
+  if (!isCertain) for (const u of unknown) report.unknown(u.node, u.missing, undefined, node);
+  report.add('dc-over-current', isCertain ? 'error' : 'warning', [node, ...counted], counted.flatMap((c) => c.links), { limit, limitA: amps, totalA: total });
 }
 
 /** A port that gets no supply, and the ports where the supply ends. */

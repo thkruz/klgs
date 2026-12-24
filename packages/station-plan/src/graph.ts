@@ -17,18 +17,26 @@ export const isFiber = (n: PortNode) => n.port.signalClass === 'fiber';
 export const isReference = (n: PortNode) => n.port.signalClass === '10MHz';
 export const isSignal = (n: PortNode) => SIGNAL.includes(n.port.signalClass ?? '');
 
+/** A further port of a transceiver that is stated as an input. It only receives, because another port sends. */
+const isReceiveOnly = ({ model, port }: PortNode) => port.direction === 'in' && port.transmitDbm == null
+  && model.ports.some((p) => p !== port && (p.transmitDbm != null || (p.signalClass === 'RF' && p.direction !== 'in')));
 /** The port of a transceiver that goes to the antenna. It can always send. */
-export const isAntennaPort = (n: PortNode): boolean => isKind(n.model.kind, 'transceiver') && (isSignal(n) || n.port.transmitDbm != null);
+export const isAntennaPort = (n: PortNode): boolean =>
+  isKind(n.model.kind, 'transceiver') && (isSignal(n) || n.port.transmitDbm != null) && !isReceiveOnly(n);
 /** An antenna port that transmits. It sends its own power, whatever paths lead to or from it. */
 export const isTransmitter = (n: PortNode): boolean => isAntennaPort(n) && (n.port.transmitDbm != null || n.port.signalClass === 'RF');
 
-/** A path that gives power: it states a gain above zero or an output power. */
-const amplifies = (p: InternalPath) => (p.gainDb?.max ?? 0) > 0 || [p.saturationDbm, p.ratedOutputDbm, p.p1dbDbm].some((v) => v != null);
-/** A path of an amplifier that only leads back: the opposite path amplifies and this one does not. */
-export function isReturnPath(model: Model, p: InternalPath): boolean {
-  return isKind(model.kind, 'amplifier') && !amplifies(p)
-    && model.paths.some((q) => !q.carries && q.from === p.to && q.to === p.from && amplifies(q));
+/** The output power that a path states itself, and the field that holds it. */
+export function ownPower(p: InternalPath): { dbm: number; field: 'saturationDbm' | 'ratedOutputDbm' | 'p1dbDbm' } | null {
+  for (const field of ['saturationDbm', 'ratedOutputDbm', 'p1dbDbm'] as const) if (p[field] !== null) return { dbm: p[field], field };
+  return null;
 }
+/** A path of an amplifier with a path the other way between the same two ports. It is judged by its own values only. */
+export const isTwoWay = (model: Model, p: InternalPath): boolean =>
+  isKind(model.kind, 'amplifier') && model.paths.some((q) => !q.carries && q.from === p.to && q.to === p.from);
+/** Whether a path of an amplifier can give power. One of two ways does not when it states a gain of zero or less and no output power. */
+export const amplifies = (model: Model, p: InternalPath): boolean =>
+  isKind(model.kind, 'amplifier') && (!isTwoWay(model, p) || p.gainDb === null || p.gainDb.max > 0 || ownPower(p) !== null);
 /**
  * The direction that signals take at a port. A transceiver sends and receives whatever its port says. What an analyzer
  * puts out is too weak to harm, and power must be followed into it, so it counts as an input.
@@ -103,6 +111,14 @@ export class Graph {
 
   node(unit: string, port: string): PortNode | undefined { return this.nodes.get(`${unit}:${port}`); }
   flowsInto(n: PortNode): Flow[] { return this.into.get(n.key) ?? []; }
+  /** The flows of signals into a port, in an order that does not depend on the plan. */
+  carriersInto(n: PortNode): Flow[] {
+    return this.flowsInto(n).filter((f) => this.isCarrier(f)).sort((a, b) => compare(a.from.key, b.from.key) || compare(a.link.id, b.link.id));
+  }
+  /** The signal paths into a port, in an order that does not depend on the model. */
+  signalPathsTo(n: PortNode): { path: InternalPath; from: PortNode }[] {
+    return this.pathsTo(n).sort((a, b) => compare(a.path.from, b.path.from) || compare(a.path.position ?? '', b.path.position ?? ''));
+  }
   /** The ports at the other end of the links of a port. */
   partners(n: PortNode): PortNode[] {
     return this.joints.flatMap((j) => j.from === n ? [j.to] : j.to === n ? [j.from] : []);
@@ -129,7 +145,7 @@ function tidy(v: Json): Json {
   return v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidy(x)])) : v;
 }
 
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const SEVERITIES: Severity[] = ['error', 'warning', 'info'];
 const ORDER = Object.keys(CODES);
 
