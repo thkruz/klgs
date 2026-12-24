@@ -32,7 +32,10 @@ export interface SignalPathState {
   omt: { isPowered: boolean; insertionLossDb: number; excessRxInsertionLossDb: number };
   lnb: { isPowered: boolean; isLivePowered: boolean; gainDb: number; noiseTemperatureK: number; compressionDb?: number };
   filter: { isPowered: boolean; bandwidthMHz: number; insertionLossDb: number };
-  agc: { isBypassed: boolean; currentGainDb: number };
+  /** `hasSupply` false: nothing leaves the AGC. */
+  agc: { isBypassed: boolean; currentGainDb: number; hasSupply?: boolean };
+  /** The receive IF is open ahead of this unit, so its input sees only the noise of a termination. */
+  rxIfOpenBefore?: 'filter' | 'agc';
   buc: { gainDb: number };
   hpa: { gainDb: number };
   /** `rxIfDb` is every loss between the LNB and the IF filter. */
@@ -62,6 +65,7 @@ export function systemNoiseK(path: SignalPathState): number {
 }
 
 export function agcGainDb(path: SignalPathState): number {
+  if (path.agc.hasSupply === false) return Number.NEGATIVE_INFINITY;
   return path.agc.isBypassed ? 0 : path.agc.currentGainDb;
 }
 
@@ -72,6 +76,8 @@ function lnaGainDb(path: SignalPathState): number {
 
 /** The flat gain ahead of the AGC: LNB, IF cable and the IF filter's insertion loss. */
 export function preAgcGainDb(path: SignalPathState): number {
+  // The noise behind an open connector is stated at the AGC's input. A matched passive filter leaves it unchanged.
+  if (path.rxIfOpenBefore) return 0;
   return lnaGainDb(path) - (path.cables.rxIfDb ?? 0) - path.filter.insertionLossDb;
 }
 
@@ -99,8 +105,18 @@ export function totalRxGainDb(path: SignalPathState): number {
   return preAgcGainDb(path) + agcGainDb(path);
 }
 
+/**
+ * Noise at the AGC's input when the receive IF is open ahead of it, dBm: thermal noise at 290 K. The amplifier's own
+ * noise figure is not modeled, so this is the least a real one shows.
+ */
+function openIfNoiseDbm(path: SignalPathState, bandwidthHz: number): number {
+  if (path.rxIfOpenBefore === 'filter' && !path.filter.isPowered) return Number.NEGATIVE_INFINITY;
+  return thermalNoiseDbm(T0_K, bandwidthHz);
+}
+
 /** Noise in the IF filter's bandwidth ahead of the AGC, dBm. */
 export function preAgcNoiseDbm(path: SignalPathState): number {
+  if (path.rxIfOpenBefore) return openIfNoiseDbm(path, path.filter.bandwidthMHz * 1e6);
   if (!path.filter.isPowered) return Number.NEGATIVE_INFINITY;
   // Switched off or without its supply, the LNB puts nothing on the IF line.
   if (!path.lnb.isLivePowered) return Number.NEGATIVE_INFINITY;
@@ -127,6 +143,7 @@ export function noiseAtTapDbm(path: SignalPathState, tapPoint: TapPoint, bandwid
     case TapPoint.RX_RF_POST_LNA:
       return thermalNoiseDbm(systemNoiseK(path), bandwidthHz);
     case TapPoint.RX_IF:
+      if (path.rxIfOpenBefore) return openIfNoiseDbm(path, bandwidthHz);
       return path.filter.isPowered ? thermalNoiseDbm(systemNoiseK(path), bandwidthHz) : Number.NEGATIVE_INFINITY;
     default:
       return thermalNoiseDbm(TX_NOISE_K, bandwidthHz);
@@ -149,6 +166,7 @@ export function gainToTapDb(path: SignalPathState, tapPoint: TapPoint): number {
     case TapPoint.RX_RF_POST_LNA:
       return isAntennaUp && omt.isPowered && lnb.isLivePowered ? lnaGainDb(path) : dead;
     case TapPoint.RX_IF:
+      if (path.rxIfOpenBefore) return path.rxIfOpenBefore === 'agc' || filter.isPowered ? totalRxGainDb(path) : dead;
       return isAntennaUp && omt.isPowered && lnb.isLivePowered && filter.isPowered ? totalRxGainDb(path) : dead;
     case TapPoint.TX_RF_POST_BUC:
       return buc.gainDb;

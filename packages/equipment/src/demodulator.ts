@@ -218,6 +218,11 @@ export class Demodulator {
     return Math.abs(offsetHz) < AFC_DEADBAND_HZ ? 0 : Math.max(-AFC_MAX_STEP_HZ, Math.min(AFC_MAX_STEP_HZ, offsetHz));
   }
 
+  /** The remembered lock belongs to this tuning. */
+  isHistoryOf(tuning: DemodulatorTuning): boolean {
+    return this.history?.tuning === tuningKey(tuning);
+  }
+
   /** Frequency control moved the tuning. That is not a retune, so the lock history stays. */
   followTuning(tuning: DemodulatorTuning): void {
     if (this.history) this.history.tuning = tuningKey(tuning);

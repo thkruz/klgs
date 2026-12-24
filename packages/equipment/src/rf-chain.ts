@@ -1,11 +1,31 @@
 /** One antenna's RF chain: transmit modems, front end and receive modems, run in one fixed order. A station has one or more. */
-import type { Modulator, ModulatorEvent, ModulatorMemory, ModulatorState } from './modulator';
+import type { Modulator, ModulatorEvent, ModulatorInput, ModulatorMemory, ModulatorState } from './modulator';
+import { openLine } from './receive-modem';
 import type { ReceiveModem, ReceiveModemEvent, ReceiveModemMemory, ReceiveModemState } from './receive-modem';
 import type { RfFrontEnd, RfFrontEndEvent, RfFrontEndInput, RfFrontEndSnapshot } from './rf-front-end';
+
+/** What reaches one transmit modem. Everything left out is there. */
+export interface ModulatorConnections extends ModulatorInput {
+  /** False: its transmit IF cable is off. Its carrier does not reach the up-converter. IF loopback is not affected. */
+  isIfConnected?: boolean;
+}
+
+/** What reaches one receive modem. Everything left out is there. */
+export interface ReceiveModemConnections {
+  hasSupply?: boolean;
+  /** False: the external 10 MHz is missing and the modem tunes on its own oscillator. */
+  hasReference?: boolean;
+  /** False: its receive IF cable is off, so it sees only noise. */
+  isIfConnected?: boolean;
+}
 
 export interface RfChainInput extends Omit<RfFrontEndInput, 'transmit'> {
   /** The plant supplies the modems. */
   hasModemSupply: boolean;
+  /** By the modem's place in `modulators`. A modem without an entry has everything connected. */
+  modulatorConnections?: readonly (ModulatorConnections | undefined)[];
+  /** By the modem's place in `receiveModems`. A modem without an entry has everything connected. */
+  receiveModemConnections?: readonly (ReceiveModemConnections | undefined)[];
 }
 
 /** What a device reported, in signal order. `index` is the modem's place in its list. */
@@ -21,8 +41,9 @@ export interface RfChainSnapshot {
 }
 
 /** The carriers that leave these modems now, to the up-converter and in loopback. */
-export function transmitCarriers(modulators: readonly Modulator[]): RfFrontEndInput['transmit'] {
-  const of = (isLoopback: boolean) => modulators.flatMap((m) => (m.state.isLoopback === isLoopback && m.output) || []);
+export function transmitCarriers(modulators: readonly Modulator[], connections: RfChainInput['modulatorConnections'] = []): RfFrontEndInput['transmit'] {
+  const of = (isLoopback: boolean) =>
+    modulators.flatMap((m, i) => (m.state.isLoopback === isLoopback && (isLoopback || connections[i]?.isIfConnected !== false) && m.output) || []);
   return { carriers: of(false), loopbackCarriers: of(true) };
 }
 
@@ -34,16 +55,17 @@ export class RfChain {
   ) {}
 
   /** Advances the chain by one 1/60 s step, in signal order. Returns what the devices reported. */
-  update({ hasModemSupply, ...input }: RfChainInput): RfChainEvent[] {
+  update({ hasModemSupply, modulatorConnections = [], receiveModemConnections = [], ...input }: RfChainInput): RfChainEvent[] {
     const events: RfChainEvent[] = [];
     this.modulators.forEach((m, index) => {
-      for (const event of m.update()) events.push({ device: 'modulator', index, event });
+      for (const event of m.update(modulatorConnections[index])) events.push({ device: 'modulator', index, event });
     });
-    const transmit = transmitCarriers(hasModemSupply ? this.modulators : []);
+    const transmit = transmitCarriers(hasModemSupply ? this.modulators : [], modulatorConnections);
     for (const event of this.frontEnd.update({ ...input, transmit })) events.push({ device: 'frontEnd', event });
     const line = this.frontEnd.receiveLine();
     this.receiveModems.forEach((m, index) => {
-      const event = m.update({ hasSupply: hasModemSupply, line });
+      const { hasSupply = true, hasReference, isIfConnected = true } = receiveModemConnections[index] ?? {};
+      const event = m.update({ hasSupply: hasModemSupply && hasSupply, hasReference, line: isIfConnected ? line : openLine() });
       if (event) events.push({ device: 'receiveModem', index, event });
     });
     return events;

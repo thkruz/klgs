@@ -13,6 +13,11 @@ export const MODEM_BOOT_MS = 4000;
 const POWER_DOWN_MS = 250;
 /** Time the fault reset takes, ms. */
 const FAULT_RESET_MS = 250;
+/**
+ * Default frequency error of a transmit modem on its own oscillator, parts per million: the stated frequency stability
+ * of the Radyne DM240XR.
+ */
+export const MODULATOR_INTERNAL_REFERENCE_PPM = 1;
 /** Load at which the output budget is used up: carrier power in dBm plus the bandwidth in dB-MHz. */
 const BUDGET_DBM = 10;
 const BUDGET_WARNING_PERCENT = 90;
@@ -43,13 +48,24 @@ export interface ModulatorMemory {
   powerDownStartedMs: number | null;
   resetStartedMs: number | null;
   faultCycleStartedMs: number | null;
+  /** There while the modem has no supply, and then until its software has started again. */
+  supply?: 'lost' | 'restarting';
+  /** There while the modem runs on its own oscillator. */
+  isOnInternalReference?: true;
+}
+
+export interface ModulatorInput {
+  /** False: this modem has no supply. When it returns, the software starts again and a keyed carrier follows. Default true. */
+  hasSupply?: boolean;
+  /** False: the external 10 MHz is missing and the modem runs on its own oscillator. Default true. */
+  hasReference?: boolean;
 }
 
 /** What `update` finished. */
 export type ModulatorEvent = 'boot-complete' | 'power-off' | 'fault-reset';
 
 export type ModulatorCondition =
-  | { code: 'modulator.faulted' | 'modulator.intermittent-fault' | 'modulator.loopback' }
+  | { code: 'modulator.faulted' | 'modulator.intermittent-fault' | 'modulator.loopback' | 'modulator.internal-reference' }
   | { code: 'modulator.over-budget' | 'modulator.near-budget'; percent: number };
 
 const initialMemory = (): ModulatorMemory => ({ bootStartedMs: null, powerDownStartedMs: null, resetStartedMs: null, faultCycleStartedMs: null });
@@ -60,7 +76,11 @@ export class Modulator {
   constructor(
     private readonly clock: Clock,
     /** `unit` tells the modems of one case apart: their intermittent faults do not drop out together. */
-    private readonly config: { unit: number },
+    private readonly config: {
+      unit: number;
+      /** Signed frequency error without the external reference, parts per million. Default MODULATOR_INTERNAL_REFERENCE_PPM. */
+      internalReferencePpm?: number;
+    },
     /** A host with its own state format passes an object of accessors. */
     readonly state: ModulatorState,
     memory?: ModulatorMemory
@@ -69,8 +89,11 @@ export class Modulator {
   }
 
   /** Finishes what is due. Returns it in order. */
-  update(): ModulatorEvent[] {
+  update({ hasSupply = true, hasReference = true }: ModulatorInput = {}): ModulatorEvent[] {
     const { state, memory } = this;
+    if (hasReference) delete memory.isOnInternalReference;
+    else memory.isOnInternalReference = true;
+    this.followSupply(hasSupply);
     const events: ModulatorEvent[] = [];
     // A restored state can start up without a start time, or have a start time for a boot that is over.
     if (!state.isBooting) memory.bootStartedMs = null;
@@ -80,6 +103,10 @@ export class Modulator {
       memory.bootStartedMs = null;
       state.isBooting = false;
       state.isPowered = true;
+      if (memory.supply) {
+        delete memory.supply;
+        this.checkBudget();
+      }
       events.push('boot-complete');
     }
     if (this.isDue(memory.powerDownStartedMs, POWER_DOWN_MS)) {
@@ -114,6 +141,7 @@ export class Modulator {
       return 'booting';
     }
     const wasBooting = state.isBooting;
+    if (memory.supply === 'restarting') delete memory.supply;
     state.isTransmitting = false;
     state.isFaulted = false;
     state.isBooting = false;
@@ -131,7 +159,7 @@ export class Modulator {
   /** The carrier key. False: refused, because the modem is off, starts up or shuts down. */
   setKeyed(isOn: boolean): boolean {
     const { state } = this;
-    if (isOn && (!state.isPowered || state.isBooting || this.memory.powerDownStartedMs !== null)) return false;
+    if (isOn && (this.memory.supply || !state.isPowered || state.isBooting || this.memory.powerDownStartedMs !== null)) return false;
     state.isTransmitting = isOn;
     this.checkBudget();
     return true;
@@ -166,12 +194,17 @@ export class Modulator {
   /** The carrier that leaves the modem now, to the up-converter or in loopback, or null. */
   get output(): IfCarrier | null {
     const { isTransmitting, isFaulted, carrier } = this.state;
-    return isTransmitting && !isFaulted && !this.isInDropout ? carrier : null;
+    if (this.memory.supply || !isTransmitting || isFaulted || this.isInDropout) return null;
+    if (!this.memory.isOnInternalReference) return carrier;
+    const ppm = this.config.internalReferencePpm ?? MODULATOR_INTERNAL_REFERENCE_PPM;
+    return { ...carrier, frequency: (carrier.frequency * (1 + ppm / 1e6)) as IfCarrier['frequency'] };
   }
 
   conditions(): ModulatorCondition[] {
     const { state } = this;
     const found: ModulatorCondition[] = [];
+    if (this.memory.supply === 'lost') return found;
+    if (this.memory.isOnInternalReference && state.isPowered) found.push({ code: 'modulator.internal-reference' });
     if (state.isFaulted) found.push({ code: 'modulator.faulted' });
     // A modem that is off reports nothing. The fault is still there when it is on again.
     if (state.hasIntermittentFault && state.isPowered) found.push({ code: 'modulator.intermittent-fault' });
@@ -191,6 +224,29 @@ export class Modulator {
   restore(saved: { state: ModulatorState; memory?: ModulatorMemory }): void {
     replaceState(this.state, structuredClone(saved.state));
     this.memory = saved.memory ? { ...saved.memory } : initialMemory();
+  }
+
+  /** Without a supply nothing runs. A modem that was switched on starts its software again, which also clears a trip. */
+  private followSupply(hasSupply: boolean): void {
+    const { state, memory } = this;
+    if (!hasSupply) {
+      memory.supply = 'lost';
+      // A start that was under way, or begins now, waits for the supply.
+      if (state.isBooting) memory.bootStartedMs = this.clock.runMs();
+      return;
+    }
+    if (memory.supply !== 'lost') return;
+    const isSwitchedOn = state.isBooting || (state.isPowered && memory.powerDownStartedMs === null);
+    if (!isSwitchedOn) {
+      delete memory.supply;
+      return;
+    }
+    memory.supply = 'restarting';
+    state.isPowered = false;
+    state.isBooting = true;
+    state.isFaulted = false;
+    memory.bootStartedMs = this.clock.runMs();
+    memory.resetStartedMs = null;
   }
 
   private checkBudget(): void {

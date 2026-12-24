@@ -142,6 +142,24 @@ enable, use a directive. Writing `state.isHpaEnabled = false` does not cancel it
 - `update` returns what the devices reported: `modulator` and `receiveModem` events with the modem's place in its list, and `frontEnd` events such as an amplifier trip.
 - `hasModemSupply: false` stops every carrier and lock. A transmit modem keeps its settings and sends again when the supply returns. It does not start up again.
 
+Faults of single cables and supplies are optional inputs of `chain.update`. Each one left out means that all is well.
+
+| Input | Meaning |
+|---|---|
+| `modulatorConnections[i].isIfConnected` | False: the carrier of transmit modem `i` does not reach the up-converter. IF loopback still works. |
+| `modulatorConnections[i].hasSupply` | False: the modem is dead. When the supply returns it starts up for 4 s, clears a trip and sends again if it was keyed. |
+| `modulatorConnections[i].hasReference` | False: the modem runs on its own oscillator, off by `internalReferencePpm` of its configuration (default 1 ppm). |
+| `receiveModemConnections[i].isIfConnected` | False: receive modem `i` sees only thermal noise. |
+| `receiveModemConnections[i].hasSupply` | False: it loses its lock. |
+| `receiveModemConnections[i].hasReference` | False: it tunes on its own oscillator (default 0.06 ppm off). Such a small error rarely costs the lock. |
+| `references.buc`, `references.lnb` | False: the 10 MHz does not reach this converter. It loses lock at once and drifts. |
+| `openIfSegments` | Open places in the receive IF: `lnbToFilter`, `filterToAgc`, `agcToModems`, `analyzerA`, `analyzerB`. |
+| `plant.isAgcSupplyPowered` | False: nothing leaves the AGC, also when it is bypassed. |
+
+- Behind an open `lnbToFilter` or `filterToAgc` the AGC sees thermal noise at 290 K and turns its gain up to the limit. The AGC's own noise figure is not modeled, so a real unit shows more.
+- `agcToModems` is behind the analyzer's tap, so the analyzer still sees the signal. An open analyzer cable leaves only the analyzer's own noise.
+- The IF loopback of the transmit modems joins at the filter, behind `lnbToFilter`.
+
 ## Radios
 
 Each radio in `src/receivers` has one record, `<id>.json`: what its maker and its driver state, with the source of every value. The HackRF One and the RTL-SDR Blog V3 also have a receiver profile, `<id>.ts`, for how they behave. A profile reads its ranges, steps, rates and filters from the record, so software that uses the real radio and software that simulates it have the same limits.
