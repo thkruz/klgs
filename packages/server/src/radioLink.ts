@@ -188,12 +188,12 @@ export class RadioLink {
 
   /**
    * What an answer takes beyond the usual time, in ms of the clock of the session: the way there and back, and on a slow
-   * downlink the frame in progress and the one with the answer.
+   * downlink the frame in progress and the one with the answer. The radio sends at its bit rate in real seconds at any mission rate.
    */
   get answerDelayMs(): number {
     const craft = this.current()?.craft; if (!craft) return 0;
     const frameMs = (TM_FRAME_LENGTH * 8000) / (craft.downlinkBitRateBps ?? this.craft.downlink.bitRateBps);
-    return 2 * this.delayMs + (frameMs > SLOW_FRAME_MS ? (2 * frameMs) / Math.max(1, craft.rate) : 0);
+    return 2 * this.delayMs + (frameMs > SLOW_FRAME_MS ? 2 * frameMs : 0);
   }
 
   /**

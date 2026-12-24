@@ -124,6 +124,8 @@ describe('a relay spacecraft in a ground session', () => {
       vi.advanceTimersByTime(delayMs! + 5); expect(asleep()).toBe(true);
       // T1 allows for the way there and back and for two frames of 1.115 s.
       expect(r.radio.answerDelayMs).toBeCloseTo(2 * delayMs! + 2230, -1);
+      // The frames take as long when the mission time runs faster; the way gets shorter.
+      r.fly(r.radio.missionTimeMs, { rate: 60 }); expect(r.radio.answerDelayMs).toBeCloseTo((2 * only(r).delayMs!) / 60 + 2230, -1);
     } finally { vi.useRealTimers(); }
   });
 
