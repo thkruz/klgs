@@ -316,8 +316,14 @@ export class RfFrontEnd {
       noiseDbm: (bandwidthHz) => noiseAtTapDbm(path, TapPoint.RX_IF, bandwidthHz) + gainDb,
       driveTargetDbm: this.agc.state.targetLevel,
       filter: { centerHz: centerFrequency === undefined ? undefined : centerFrequency * 1e6, bandwidthHz: bandwidth * 1e6, order },
-      notches: this.notchFilter.state.isPowered ? this.notchFilter.state.notches.filter((n) => n.enabled) : [],
+      notches: this.outputNotches(),
     };
+  }
+
+  /** The notches that shape the noise at the receive IF output. Behind a break after them there are none. */
+  private outputNotches() {
+    const { isPowered, notches } = this.notchFilter.state;
+    return isPowered && !this.isOpen('filterToAgc') ? notches.filter((n) => n.enabled) : [];
   }
 
   /** The lines a spectrum analyzer on the two coupled ports sees, as of the last step. */
@@ -335,12 +341,11 @@ export class RfFrontEnd {
     const path = this.pathState();
     const gainDb = gainToTapDb(path, tapPoint);
     const distortion = { [TapPoint.TX_RF_POST_HPA]: this.hpa.distortion, [TapPoint.TX_RF_POST_OMT]: this.omt.outputs.txDistortion } as Partial<TapCarriers>;
-    const { isPowered, notches } = this.notchFilter.state;
     return {
       carriers: [...(this.tapCarriers()[tapPoint] ?? []), ...(distortion[tapPoint] ?? [])] as (IfCarrier | RfCarrier)[],
       noiseDbm: (bandwidthHz) => noiseAtTapDbm(path, tapPoint, bandwidthHz) + gainDb,
       couplingLossDb: -couplingFactorDb,
-      notches: isPowered && tapPoint === TapPoint.RX_IF ? notches.filter((n) => n.enabled) : [],
+      notches: tapPoint === TapPoint.RX_IF ? this.outputNotches() : [],
     };
   }
 
