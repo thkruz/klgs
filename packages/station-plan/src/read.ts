@@ -72,25 +72,29 @@ function level(v: unknown, at: string): LevelRange {
 }
 
 function dc(v: unknown, at: string): DcRole {
-  const o = record(v, at, 'role', 'volts', 'minV', 'maxV');
+  const o = record(v, at, 'role', 'volts', 'minV', 'maxV', 'amps');
   return {
     role: oneOf('supplies', 'needs', 'blocks', 'forbidden')(o.role, `${at}.role`),
     volts: maybe(o.volts, `${at}.volts`, number), minV: maybe(o.minV, `${at}.minV`, number), maxV: maybe(o.maxV, `${at}.maxV`, number),
+    ...(o.amps != null && { amps: atLeastZero(o.amps, `${at}.amps`) }),
   };
 }
 
 function rating(v: unknown, at: string): PowerRating {
-  const o = record(v, at, 'watts', 'kind', 'basis');
+  const o = record(v, at, 'watts', 'kind', 'seconds', 'basis');
+  const kind = oneOf('cw', 'peak', 'time-limited', 'not-stated')(o.kind, `${at}.kind`);
+  if (o.seconds != null && kind !== 'time-limited') fail(`${at}.seconds`, 'is only for a time-limited rating');
   return {
     watts: maybe(o.watts, `${at}.watts`, positive),
-    kind: oneOf('cw', 'peak', 'not-stated')(o.kind, `${at}.kind`),
+    kind,
+    ...(o.seconds != null && { seconds: positive(o.seconds, `${at}.seconds`) }),
     basis: basis(o.basis, `${at}.basis`),
   };
 }
 
 function port(v: unknown, at: string): Port {
   const o = record(v, at, 'id', 'connector', 'gender', 'signalClass', 'acceptsAlso', 'direction', 'impedanceOhm', 'frequencyMHz', 'levelDbm',
-    'damageDbm', 'damageBasis', 'dc', 'ref10MHz', 'powerRating', 'required', 'multipleLinks', 'notes');
+    'transmitDbm', 'damageDbm', 'damageBasis', 'dc', 'ref10MHz', 'powerRating', 'required', 'multipleLinks', 'notes');
   return {
     ...o,
     id: id(o.id, `${at}.id`),
@@ -102,6 +106,7 @@ function port(v: unknown, at: string): Port {
     impedanceOhm: maybe(o.impedanceOhm, `${at}.impedanceOhm`, positive),
     frequencyMHz: maybe(o.frequencyMHz, `${at}.frequencyMHz`, range),
     levelDbm: maybe(o.levelDbm, `${at}.levelDbm`, level),
+    ...(o.transmitDbm != null && { transmitDbm: level(o.transmitDbm, `${at}.transmitDbm`) }),
     damageDbm: maybe(o.damageDbm, `${at}.damageDbm`, number),
     damageBasis: maybe(o.damageBasis, `${at}.damageBasis`, basis) ?? 'not-stated',
     dc: maybe(o.dc, `${at}.dc`, dc),
@@ -115,7 +120,7 @@ function port(v: unknown, at: string): Port {
 const PATH_VALUES = ['gainDb', 'ratedOutputDbm', 'p1dbDbm', 'saturationDbm'];
 
 function path(v: unknown, at: string): InternalPath {
-  const o = record(v, at, 'from', 'to', 'position', 'carries', 'dc', 'basis', 'notes', ...PATH_VALUES);
+  const o = record(v, at, 'from', 'to', 'position', 'carries', 'dc', 'fuseA', 'basis', 'notes', ...PATH_VALUES);
   const gainDb = maybe(o.gainDb, `${at}.gainDb`, (x, p) => {
     const g = record(x, p, 'min', 'max');
     const min = number(g.min, `${p}.min`), max = number(g.max, `${p}.max`);
@@ -125,6 +130,10 @@ function path(v: unknown, at: string): InternalPath {
   if (carries && !carries.length) fail(`${at}.carries`, 'must name what the path carries');
   const passesDc = maybe(o.dc, `${at}.dc`, oneOf('passes', 'blocks'));
   if (carries && passesDc) fail(`${at}.dc`, 'is for a signal path, and this path has carries');
+  if (o.fuseA != null) {
+    if (!carries?.includes('dc')) fail(`${at}.fuseA`, 'is for a path that carries dc');
+    positive(o.fuseA, `${at}.fuseA`);
+  }
   return {
     ...o,
     from: id(o.from, `${at}.from`),
@@ -156,6 +165,8 @@ function model(v: unknown, at: string): Model {
   unique(ports.map((p) => p.id), `${at}.ports`);
   const paths = maybe(o.paths, `${at}.paths`, (x, p) => list(x, p, path)) ?? [];
   differentPaths(paths, `${at}.paths`);
+  const sends = ports.findIndex((p) => p.transmitDbm);
+  if (sends >= 0 && o.kind !== 'transceiver') fail(`${at}.ports[${sends}].transmitDbm`, 'is only for a transceiver');
   return {
     ...o,
     kind: maybe(o.kind, `${at}.kind`, text),

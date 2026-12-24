@@ -35,6 +35,30 @@ Ratings and levels say where they come from: `stated`, `assumed` or `not-stated`
 
 Without an entry, the basis is `not-stated`.
 
+### Connectors and signal classes
+
+`connectorsMate` knows the common coaxial names, among them `UHF` and `RP-SMA`, which does not go on an SMA. `SMA`, `3.5 mm` and `2.92 mm` mate with each other. `audio 2.5 mm`, `audio 3.5 mm` and `audio 6.35 mm` are jacks and never mate with those. A `banana` plug goes into a `banana` socket and into a `binding post`. `power pole` has no gender. `barrel 5.5x2.1` and `barrel 5.5x2.5` do not mate with each other, and a `barrel` without a size does not settle whether it fits one of them. Two names that are both `barrel`, without a size, are taken to mate. Two `binding post` sockets do not.
+
+The signal class `audio` goes with no other class unless a port lists it in `acceptsAlso`.
+
+### Transceivers and bench instruments
+
+A `transceiver` has one antenna port, with the signal class `RF` and the direction `bidirectional`. `transmitDbm` is what it puts out while sending, in the form of `levelDbm`. `levelDbm` and `damageDbm` are what it takes. `transmitDbm` is allowed only on a transceiver. The check always assumes that the transceiver can send, whatever direction the port states. Its power is followed like any other signal, so every part that it reaches is compared with its damage level and power rating. A part that it sends through needs a path in that direction, and a path back to receive. Ports on the way that state `out` end the trace, and give `output-to-output`. A port with `transmitDbm` sends whatever paths lead to or from it. Power that reaches a port of a passive part from which no path leads on gives the warning `no-path`; a load and an antenna feed are ends. In a station with a transceiver, power also goes into a port without a direction, whichever end of the link is written first. A transceiver takes the place of a modem, so no modem is asked for.
+
+- An `antenna-analyzer` that the power of a transceiver or an amplifier can reach gives `power-into-analyzer`, also through pads or a coupler. What the analyzer puts out itself is not followed. State its port as `bidirectional`, which joins an adapter, a load or an antenna. `in` also works, but not directly on a port that states `in`. In a ring the levels are not known (`value-unknown` with `levelInLoop`), and the analyzer is still found.
+- On the ports of an `swr-meter`, `levelDbm.min` is the lowest power that it reads. Power below it gives the warning `level-below-need`. State it on each port where power arrives. What an antenna receives is left out.
+- `duplexer` is a passive part, and so is `fuse`. `dc-supply` and `battery` are sources.
+
+### Ratings for a limited time
+
+A `powerRating` with `"kind": "time-limited"` also states `seconds`. Power over it is judged like power over a continuous rating. Power within it gives the warning `rating-time-limited`, because the check does not know how long the transmitter is on. Without `seconds`, the rating is unknown.
+
+### DC current
+
+`dc.amps` is, on a port that supplies, the most it gives, and on a port that needs DC, the most it takes. `fuseA` on a path that carries `dc` is the current of a fuse. The check adds up the ports that each supply and fuse reaches. More than it gives is `dc-over-current`. Where a limit is stated and a port behind it does not say what it takes, that is `value-unknown` with `dc.amps`. A port that only passes the supply on by a path is not asked. Without a stated limit, nothing is asked. Where a consumer has two ways to its supply, nothing says how they share the current. A limit that the other way avoids is then only a warning, and an error when the consumers that have no other way are already over it.
+
+A charger and a battery on one bus, as in float charging, are not modeled. While the charger is on, write the battery port as a consumer: `dc.role: "needs"` with the voltage it takes and its charging current in `amps`. The charger is then the supply. Running from the battery is a second plan, with the battery as `supplies` and the charger left out.
+
 ### DC and the 10 MHz reference
 
 The `dc.role` of a port is `needs`, `supplies`, `blocks` (takes the voltage without harm and stops it) or `forbidden`. `supplies` means that the feed is on. State a feed that is off as `blocks` or `forbidden`.
@@ -85,6 +109,7 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 
 - **Levels** are checked at both ends of every adjustment. The high end has every stage at its highest gain and every source on. The low end has the lowest gain and one source on. Inputs of a switch are counted one at a time, over all positions. Signals that need different positions of the same switch are never added, also where they meet behind it.
 - **A stage stops at its saturation power.** Without one, it stops at the highest output level of the port.
+- **A return path through an amplifier** is judged as a passive part. That is a path without a gain above zero and without an output power, where the opposite path has one of them.
 - **Power after an amplifier** is compared with the rating of each part. A rating below the output limit, or below the trip, is an error. When only the limit or the trip keeps the power below the rating, the finding is a warning. `values.reliesOn` names the protections that act at or below the rating, so a limit above the rating is not in it. When an amplifier has both, the check assumes that the limit can fail and the trip then acts. A trip above a rating is therefore an error also when the limit is below the rating. A trip below the limit is a warning, because the amplifier then trips in normal use. Without a limit, the trip is compared with the lowest output.
 - **Frequencies** that a port does not take are an error when none fits, or when the range in use does not fit. When the ranges only overlap, the finding is a warning, and only information when the range in use is stated and fits. The same holds for the output of a converter. A filter may cut frequencies off, so that is information.
 - **A test loop after the amplifier** is a warning, because it is dead while the amplifier is off. It is an error when the loop must work then. Each input is judged alone.
@@ -96,6 +121,11 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 - **Cable ends are plugs** on coaxial and network cables unless the link says otherwise.
 
 ## Known limits
+
+- DC current: each port counts in full at the same time. A port fed by two supplies counts in full against each, and supplies in parallel do not add up. A limit belongs to a port, so a limit that several outputs share is not checked. State the current of a port that also feeds others as its own draw, or it is counted twice. A change of voltage on the way, as in a converter, is not converted into current.
+- SWR and mismatch are not checked. Receive and transmit are not switched: a transceiver is taken to send at any time. The walk that finds whose power reaches an analyzer or an end does not follow switch positions.
+- What an antenna receives is not compared with the lowest level of an amplifier output.
+- A transceiver is not part of the `no-path`, `switch-cuts-off` and redundancy checks, which start at a modem.
 
 - Leakage from transmit into receive is not checked, for example through a diplexer into the LNB.
 - Noise, intermodulation, mains power load and cable length are not checked.
