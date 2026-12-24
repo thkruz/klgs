@@ -29,8 +29,8 @@ the clock's step count.
 
 | Setting | Meaning |
 | --- | --- |
-| `limitDbm` | Level control holds the total average output at or under this. |
-| `tripDbm` | Total output over this for 200 ms and at least 3 readings trips the amplifier. The trip latches until reset. |
+| `limitDbm` | Level control holds the total average output at this. A setting up to 0.05 dB over it passes. |
+| `tripDbm` | Total output over this for 200 ms and at least 3 readings trips the amplifier. The trip latches until reset. Set it more than 0.05 dB above `limitDbm`. |
 | `inputLimitDbm` | A trip with the input over this lists `input-overdrive`. |
 | `warmup.coldMs` | Warm-up from cold, and the most ever owed. |
 | `warmup.briefInterruptionMs` | A shorter power loss adds no warm-up (default 5000). |
@@ -46,7 +46,10 @@ the clock's step count.
 | `resetBlockReason` | `null`, `unpowered`, `above-trip-level` |
 | `notReadyReason` | `null`, `unpowered`, `tripped`, `warming`, `output-off` |
 
-Trip causes are `level-control-off`, `input-overdrive`, `drive-above-control-range` and `level-control-fault`.
+Trip causes are `level-control-off`, `input-overdrive`, `drive-above-control-range` and `level-control-fault`. The last one means that none of the others applies.
+
+The warm-up and the trip timer count on the run clock, so a loaded station must continue the clock of its save. To cancel a remembered
+enable, use a directive. Writing `state.isHpaEnabled = false` does not cancel it.
 
 | Event from `update` | Condition while it lasts |
 | --- | --- |

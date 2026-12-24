@@ -149,8 +149,6 @@ export class Hpa {
   private input: HpaInput | null = null;
   private cachedModel: AmplifierModel | null = null;
   private modelKey = '';
-  /** Run time of the last detector reading. Not saved. */
-  private lastReadingRunMs: number | null = null;
 
   static defaultState(): HpaState {
     return {
@@ -186,7 +184,6 @@ export class Hpa {
   restore(saved: { state: HpaState; memory?: HpaMemory }): void {
     replaceState(this.state, { ...Hpa.defaultState(), ...saved.state });
     this.memory = this.adoptMemory(saved.memory);
-    this.lastReadingRunMs = null;
   }
 
   /** The saved memory, with what the options need and nothing they do not. Reads `state`. */
@@ -195,7 +192,7 @@ export class Hpa {
     const { options } = this;
     const found: HpaMemory = memory;
     if (options.limitDbm !== undefined) found.limiter = limiter ?? { isFailed: false, isReported: false };
-    if (options.tripDbm !== undefined) found.trip = trip ?? { latched: null, overMs: 0, readings: 0 };
+    if (options.tripDbm !== undefined) found.trip = trip ?? { latched: null, overMs: 0, readings: 0, lastRunMs: null };
     if (options.warmup) found.warmup = warmup ?? initialWarmup(options.warmup, this.state.isPowered, this.ctx.clock.runMs());
     return found;
   }
@@ -324,8 +321,8 @@ export class Hpa {
     const { tripDbm, inputLimitDbm } = this.options;
     if (!trip || tripDbm === undefined) return;
     const now = this.ctx.clock.runMs();
-    const elapsed = this.lastReadingRunMs === null ? 0 : Math.max(0, now - this.lastReadingRunMs);
-    this.lastReadingRunMs = now;
+    const elapsed = trip.lastRunMs === null ? 0 : Math.max(0, now - trip.lastRunMs);
+    trip.lastRunMs = now;
     if (trip.latched) return;
     const levelDbm = totalPowerDbm(this.outputs);
     if (!countTripReading(trip, levelDbm, tripDbm, elapsed)) return;
@@ -434,11 +431,11 @@ export class Hpa {
     if (this.trip) return { code: 'hpa.enable-blocked-tripped' };
     const { warmup } = this.memory;
     if (warmup) {
-      if (this.isWarming) {
+      // A request stands until the update that carries it out, so a second press still withdraws it.
+      if (this.isWarming || warmup.isEnableRequested) {
         warmup.isEnableRequested = !warmup.isEnableRequested;
         return { code: warmup.isEnableRequested ? 'hpa.enable-requested' : 'hpa.enable-request-withdrawn' };
       }
-      warmup.isEnableRequested = false;
     }
     this.switchOutput(!this.state.isHpaEnabled);
     this.reprocess();
@@ -524,7 +521,7 @@ export class Hpa {
     }
     const attenuation = state.attenuationDb ?? 0;
 
-    if (!(state.isPowered && state.isHpaEnabled && !this.isWarming && inputs.length > 0)) {
+    if (!(state.isPowered && state.isHpaEnabled && !this.isWarming && !this.trip && inputs.length > 0)) {
       this.outputs = [];
       this.distortion = [];
       state.outputPower = NO_OUTPUT_DBM;

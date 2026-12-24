@@ -57,6 +57,24 @@ describe('tube warm-up', () => {
     expect(r.unit.operatingState).toBe('warming');
   });
 
+  it('a second press withdraws a request that is due but not carried out yet', () => {
+    const r = warming();
+    r.unit.toggleOutput();
+    for (let i = 0; i < 60 * 120; i++) r.clock.step();
+    expect(r.unit.warmupRemainingMs).toBe(0);
+    expect(r.unit.toggleOutput()).toEqual({ code: 'hpa.enable-request-withdrawn' });
+    expect(r.step(2)).toEqual([]);
+    expect(r.unit.state.isHpaEnabled).toBe(false);
+  });
+
+  it('owes no more than this station needs from cold, whatever the save says', () => {
+    const r = warming();
+    const saved = r.unit.snapshot();
+    saved.memory.warmup!.owedMs = 1e9;
+    r.unit.restore(saved);
+    expect(r.unit.warmupRemainingMs).toBeLessThanOrEqual(60_000);
+  });
+
   it('a request can be withdrawn while the power is off', () => {
     const r = warming();
     expect(r.unit.withdrawEnableRequest()).toBeNull();
@@ -126,10 +144,11 @@ describe('tube warm-up', () => {
 
   it('follows the BUC: power sequencing comes before the heater', () => {
     const r = hpaRig(options);
+    r.step();
     r.input.isBucPowered = false;
     r.step();
     r.seconds(10);
-    expect(r.unit.warmupRemainingMs).toBeGreaterThan(14_900);
+    expect(r.unit.warmupRemainingMs).toBeCloseTo(15_000, 6);
   });
 });
 
@@ -179,17 +198,26 @@ describe('save and restore with protection', () => {
     ['warming with a request', (r) => (powerFromCold(r), r.unit.setPower(true), r.unit.toggleOutput(), r.seconds(1))],
     ['standby', (r) => r.seconds(1)],
     ['transmitting and limiting', limited],
+    ['counting toward a trip', (r) => (r.unit.setLimiterFailed(true), r.unit.toggleOutput(), r.step(6))],
     ['tripped', tripped],
   ])('%s continues like the unsaved one', (_name, setup) => {
     const { saved, unsaved } = compare(setup, 150);
     expect(saved).toEqual(unsaved);
   });
 
-  it('counting toward a trip continues one reading later: the first after a restore adds no time', () => {
-    const { saved, unsaved } = compare((r) => (r.unit.setLimiterFailed(true), r.unit.toggleOutput(), r.step(6)), 30);
-    const at = (run: unknown[]) => run.findIndex((s) => (s as [unknown[]])[0].length > 0);
-    expect(at(unsaved)).toBe(6);
-    expect(at(saved)).toBe(7);
+  it('restores before every step do not delay the trip', () => {
+    const tripStep = (isRestored: boolean) => {
+      const r = hpaRig(all, { backOff: 3 });
+      r.unit.setLimiterFailed(true);
+      r.unit.toggleOutput();
+      for (let i = 0; i < 30; i++) {
+        if (isRestored) r.unit.restore(r.unit.snapshot());
+        if (r.step().length > 0) return i;
+      }
+      return null;
+    };
+    expect(tripStep(false)).toBe(12);
+    expect(tripStep(true)).toBe(12);
   });
 
   it('loads a snapshot without the fields: no trip, and warm only if powered', () => {

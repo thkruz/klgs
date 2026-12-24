@@ -22,6 +22,8 @@ export interface HpaTripMemory {
   overMs: number;
   /** Readings in a row over the trip level. */
   readings: number;
+  /** Run time of the last detector reading. */
+  lastRunMs: number | null;
 }
 
 const LIMIT_TOLERANCE_DB = 0.05;

@@ -49,7 +49,8 @@ describe('output limit', () => {
     step();
     expect(unit.state.isAlcAtLimit).toBe(true);
     expect(codes(unit)).toContain('hpa.alc-at-max-gain');
-    input.carriers = hpaCarriers(1, 60);
+    // The output back-off is then between the operator's 3 dB and the 9 dB of the limit.
+    input.carriers = hpaCarriers(1, 35);
     step();
     expect(codes(unit)).toContain('hpa.alc-at-min-gain');
   });
@@ -131,7 +132,7 @@ describe('high power trip', () => {
     step(10);
     input.carriers = [];
     step();
-    expect(unit.snapshot().memory.trip).toEqual({ latched: null, overMs: 0, readings: 0 });
+    expect(unit.snapshot().memory.trip).toMatchObject({ latched: null, overMs: 0, readings: 0 });
     input.carriers = hpaCarriers(1, 10);
     expect(step(12)).toEqual([]);
     expect(step()).toHaveLength(1);
@@ -198,6 +199,15 @@ describe('high power trip', () => {
     expect(unit.trip).toEqual(latched);
   });
 
+  it('puts out nothing while latched, whatever the host writes', () => {
+    const { unit, step } = tripping();
+    step(13);
+    unit.state.isHpaEnabled = true;
+    unit.setBackOff(3.5);
+    expect(unit.outputs).toEqual([]);
+    expect(unit.state.outputPower).toBe(-90);
+  });
+
   it('refuses a reset without power or with the output still over', () => {
     const { unit, step } = tripping();
     step(13);
@@ -205,9 +215,12 @@ describe('high power trip', () => {
     expect(unit.resetBlockReason).toBe('unpowered');
     expect(unit.resetTrip()).toEqual({ code: 'hpa.trip-reset-refused', reason: 'unpowered' });
     unit.setPower(true);
-    // Only a host that writes the state directly can put out power while latched.
-    unit.state.isHpaEnabled = true;
-    unit.setBackOff(3.5);
+    // The last outputs stay after a restore, so a transmitting unit can get a save with a latched trip and the enable on.
+    const saved = unit.snapshot();
+    unit.restore({ state: saved.state, memory: { ...saved.memory, trip: undefined } });
+    unit.toggleOutput();
+    saved.state.isHpaEnabled = true;
+    unit.restore(saved);
     expect(unit.resetBlockReason).toBe('above-trip-level');
     expect(unit.resetTrip()).toEqual({ code: 'hpa.trip-reset-refused', reason: 'above-trip-level' });
   });
@@ -220,7 +233,7 @@ describe('high power trip', () => {
     expect(unit.resetTrip()).toEqual({ code: 'hpa.trip-reset' });
     expect(unit.trip).toBeNull();
     expect(unit.notReadyReason).toBe('output-off');
-    expect(unit.snapshot().memory.trip).toEqual({ latched: null, overMs: 0, readings: 0 });
+    expect(unit.snapshot().memory.trip).toEqual({ latched: null, overMs: 0, readings: 0, lastRunMs: expect.any(Number) });
     unit.toggleOutput();
     expect(step(13)).toMatchObject([{ code: 'hpa.high-power-trip' }]);
   });

@@ -29,9 +29,11 @@ export function initialWarmup(options: HpaWarmupOptions, isPowered: boolean, now
 /** With the heater on, the warm-up left. With it off, the warm-up needed if power came back now. */
 export function warmupRemainingMs(memory: HpaWarmupMemory, options: HpaWarmupOptions, nowMs: number): number {
   const elapsed = Math.max(0, nowMs - memory.sinceRunMs);
-  if (memory.isHeaterOn) return Math.max(0, memory.owedMs - elapsed);
-  if (elapsed < (options.briefInterruptionMs ?? BRIEF_INTERRUPTION_MS)) return memory.owedMs;
-  return Math.min(options.coldMs, memory.owedMs + (options.perTimeOff ?? PER_TIME_OFF) * elapsed);
+  // A save can come from a station with a longer warm-up.
+  const owedMs = Math.min(options.coldMs, memory.owedMs);
+  if (memory.isHeaterOn) return Math.max(0, owedMs - elapsed);
+  if (elapsed < (options.briefInterruptionMs ?? BRIEF_INTERRUPTION_MS)) return owedMs;
+  return Math.min(options.coldMs, owedMs + (options.perTimeOff ?? PER_TIME_OFF) * elapsed);
 }
 
 export function followHeater(memory: HpaWarmupMemory, options: HpaWarmupOptions, isPowered: boolean, nowMs: number): void {
