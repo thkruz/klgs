@@ -64,13 +64,11 @@ function loadBehind(graph: Graph, ups: PortNode, outlets: PortNode[]): Load {
   const load: Load = { total: 0, certain: 0, counted: [], unknown: [] };
   for (const [unit, inputs] of reached) {
     const [first] = inputs;
-    // A unit with two supply inputs takes its power once.
-    const stated = mainsPorts(graph, first!, 'needs').flatMap((i) => i.port.mains!.watts ?? []);
-    if (!stated.length) {
-      // A unit that passes power on takes nothing of its own unless the plan says so.
-      if (!mainsPorts(graph, first!, 'supplies').length) load.unknown.push(...inputs);
-      continue;
-    }
+    // Two inputs on the same UPS share one load, so it counts once. What an input elsewhere takes is not on this UPS.
+    const stated = [...inputs].flatMap((i) => i.port.mains?.watts ?? []);
+    // A unit that passes power on takes nothing of its own unless the plan says so.
+    if (!mainsPorts(graph, first!, 'supplies').length) load.unknown.push(...[...inputs].filter((i) => i.port.mains?.watts == null));
+    if (!stated.length) continue;
     const watts = Math.max(...stated);
     load.total += watts;
     if (certain.has(unit)) load.certain += watts;
@@ -113,6 +111,8 @@ export function checkMains(graph: Graph, report: Report): void {
     if (minV === null) report.unknown(n, 'mains.minV');
     if (maxV === null) report.unknown(n, 'mains.maxV');
     for (const p of unknown) report.unknown(p, 'mains.volts', undefined, n);
+    // Strips that feed only each other lead to no source at all.
+    if (!stated.size && !unknown.size) for (const p of graph.partners(n)) report.unknown(p, 'mains.volts', undefined, n);
     for (const p of stated) {
       const volts = p.port.mains!.volts!;
       if (isOutside(volts, minV, maxV)) report.add('mains-voltage-mismatch', 'error', [n, p], n.links, { volts, minV, maxV });

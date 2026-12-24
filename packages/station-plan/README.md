@@ -103,7 +103,7 @@ A port with several links can lose one of them without a finding. `requiredLinks
 
 `mains` on a port says that it is an outlet (`role: "supplies"`) or the supply input of a unit (`role: "needs"`). An input states the voltage range that it takes with `minV` and `maxV`, an outlet the voltage that it gives with `volts`. An outlet without `volts`, for example on a power strip, passes on what the inputs of its unit get. A voltage outside the range is the error `mains-voltage-mismatch`, and a value that is not known is `value-unknown`.
 
-For a unit of kind `ups`, `watts` on the supply inputs behind it are added up, also through power strips. `powerRating` on the mains input of the UPS is the rating of the whole UPS, `powerRating` on an outlet the rating of that outlet. A load over the rating is the error `ups-over-load`, and a warning when it is over only with units that have a second source. A unit whose `watts` are not known is listed as `value-unknown` and is not in the sum. A unit with two supply inputs counts once, with the higher number.
+For a unit of kind `ups`, `watts` on the supply inputs behind it are added up, also through power strips. `powerRating` on the mains input of the UPS is the rating of the whole UPS, `powerRating` on an outlet the rating of that outlet. A load over the rating is the error `ups-over-load`, and a warning when it is over only with units that have a second source. A unit whose `watts` are not known is listed as `value-unknown` and is not in the sum. A unit with two supply inputs on the same UPS counts once, with the higher number. An input that is fed from elsewhere does not count.
 
 A setting that does nothing on a unit of its kind, for example an output limit on a waveguide, gives the warning `setting-without-effect`.
 
@@ -113,7 +113,7 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 
 ### Cable assemblies
 
-[`src/assemblies.ts`](src/assemblies.ts) lists the cables that the check knows: the connector at each end, the signal classes it carries, and a public page or `assumed`. A link with a cable that is not in the list gives the warning `cable-not-listed`. There is no finding when the connector at an end is not stated or has a name that the check does not know, or the link is `direct`, waveguide, air or ground.
+[`src/assemblies.ts`](src/assemblies.ts) lists the cables that the check knows: the connector at each end and the signal classes it carries. A link with a cable that is not in the list gives the warning `cable-not-listed`. There is no finding when the connector at an end is not stated or has a name that the check does not know, one end takes bare wire or a lug (such as a terminal or a distribution panel), or the link is `direct`, waveguide, air or ground.
 
 ## How the check judges
 
@@ -142,7 +142,7 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 - Leakage from transmit into receive is not checked, for example through a diplexer into the LNB.
 - Mains is checked only at ports with `mains`: a supply input without it is not looked at. The frequency and the phases of the mains are not checked, and an input with a voltage selector states one range.
 - Mains power load is checked only behind a UPS: a breaker, an outlet or a strip elsewhere has no load check. A unit with outlets and no `watts` is taken to use nothing itself.
-- The cable list is short, so `cable-not-listed` says only that the list has no such cable. It does not judge plug or socket, the cable type, its length or its current rating, and `link.cable` is not read. Most entries are `assumed`.
+- The cable list is short, so `cable-not-listed` says only that the list has no such cable. It does not judge plug or socket, the cable type, its length or its current rating, and `link.cable` is not read. Its entries are common cables, written down without a catalog.
 - Noise, intermodulation and cable length are not checked.
 - A strong neighbor carrier is not compared with the wanted one. Only the total level at a port is checked.
 - The level of a 10 MHz reference is checked only between ports of its own, not when it shares a cable with a signal.

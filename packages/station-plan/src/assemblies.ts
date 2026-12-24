@@ -6,48 +6,36 @@ import type { SignalClass } from './types';
 export interface Assembly {
   ends: readonly [string, string];
   signals: readonly SignalClass[];
-  /** A public page that shows such a cable, or `assumed` when no page is named for it. */
-  source: string;
 }
 
-const pairs = (signals: readonly SignalClass[], ...ends: [string, string][]): Assembly[] => ends.map((e) => ({ ends: e, signals, source: 'assumed' }));
-const made = (source: string, signals: readonly SignalClass[], a: string, b: string): Assembly => ({ ends: [a, b], signals, source });
+const pairs = (signals: readonly SignalClass[], ...ends: [string, string][]): Assembly[] => ends.map((e) => ({ ends: e, signals }));
 
 const COAX: SignalClass[] = ['IF', 'RF', '10MHz'];
-const WIRING: SignalClass[] = ['power'];
 
 /**
- * The cables that the check knows. An end has the name of the connector that it joins, so a mains cord is named by
- * the outlet or inlet at each end. `listName` says which names are taken as one.
+ * The cables that the check knows. They are common ones, written down without a catalog. An end has the name of the
+ * connector that it joins, so a mains cord is named by the outlet or inlet at each end. `listName` says which names are
+ * taken as one.
  */
 export const ASSEMBLIES: readonly Assembly[] = [
-  made('https://www.pasternack.com/sma-male-n-male-rg223u-cable-assembly-pe3w04539-p.aspx', COAX, 'SMA', 'N'),
-  made('https://www.pasternack.com/n-male-n-male-rg58cu-cable-assembly-pe3441-p.aspx', COAX, 'N', 'N'),
-  made('https://www.pasternack.com/uhf-male-to-n-male-cable-using-rg58-pe3w16161-p.aspx', COAX, 'UHF', 'N'),
-  made('https://www.pasternack.com/uhf-male-to-uhf-male-cable-using-rg58-pe3015-p.aspx', COAX, 'UHF', 'UHF'),
-  ...pairs(COAX, ['SMA', 'SMA'], ['SMA', 'BNC'], ['SMA', 'TNC'], ['SMA', 'MCX'], ['SMA', 'MMCX'], ['SMA', 'UHF'], ['SMA', 'F'], ['SMA', 'SMB'],
-    ['RP-SMA', 'RP-SMA'], ['RP-SMA', 'N'], ['BNC', 'BNC'], ['BNC', 'N'], ['BNC', 'UHF'], ['N', 'TNC'], ['TNC', 'TNC'], ['F', 'F'], ['7/16 DIN', '7/16 DIN'], ['4.3-10', '4.3-10'], ['7/16 DIN', 'N'], ['4.3-10', 'N']),
+  ...pairs(COAX, ['SMA', 'N'], ['N', 'N'], ['UHF', 'N'], ['UHF', 'UHF'], ['SMA', 'SMA'], ['SMA', 'BNC'], ['SMA', 'TNC'], ['SMA', 'MCX'], ['SMA', 'MMCX'], ['SMA', 'UHF'], ['SMA', 'F'], ['SMA', 'SMB'],
+    ['RP-SMA', 'RP-SMA'], ['RP-SMA', 'N'], ['BNC', 'BNC'], ['BNC', 'N'], ['BNC', 'UHF'], ['BNC', 'TNC'], ['N', 'TNC'], ['TNC', 'TNC'], ['F', 'F'], ['7/16 DIN', '7/16 DIN'], ['4.3-10', '4.3-10'], ['7/16 DIN', 'N'], ['4.3-10', 'N']),
+  ...pairs(['control'], ['BNC', 'BNC']),
   ...pairs(['audio'], ['audio 3.5 mm', 'audio 3.5 mm'], ['audio 6.35 mm', 'audio 6.35 mm'], ['audio 3.5 mm', 'audio 6.35 mm']),
 
-  made('https://www.eaton.com/mx/en-us/skuPage.P007-006.html', ['power'], 'NEMA 5-15', 'IEC C13'),
-  made('https://www.powerwerx.com/powerpole-connector-extension-cable', ['power'], 'power pole', 'power pole'),
-  ...pairs(['power'], ['NEMA 5-15', 'NEMA 5-15'], ['NEMA 5-20', 'NEMA 5-20'], ['NEMA 5-20', 'NEMA 5-15'], ['IEC C13', 'IEC C14'], ['IEC C19', 'IEC C20'], ['IEC C13', 'IEC C20'],
+  ...pairs(['power'], ['NEMA 5-15', 'IEC C13'], ['NEMA 5-15', 'IEC C5'], ['NEMA 5-15', 'IEC C7'], ['NEMA 5-20', 'IEC C19'], ['BS 1363', 'IEC C5'], ['BS 1363', 'IEC C7'], ['IEC C14', 'IEC C15'],
+    ['power pole', 'power pole'], ['power pole', 'barrel 5.5x2.1'], ['power pole', 'barrel 5.5x2.5'],
+    ['NEMA 5-15', 'NEMA 5-15'], ['NEMA 5-20', 'NEMA 5-20'], ['NEMA 5-20', 'NEMA 5-15'], ['IEC C13', 'IEC C14'], ['IEC C19', 'IEC C20'], ['IEC C13', 'IEC C20'],
     ['BS 1363', 'BS 1363'], ['BS 1363', 'IEC C13'], ['Wall outlet', 'IEC C13'], ['Wall outlet', 'DC power'], ['Wall outlet', 'USB type C'],
     ['banana', 'banana'], ['banana', 'power pole'], ['barrel 5.5x2.1', 'barrel 5.5x2.1'], ['barrel 5.5x2.5', 'barrel 5.5x2.5']),
-  // Wiring that is installed in a building, and leads that are made up on site.
-  ...pairs(WIRING, ['Automatic transfer switch', 'Distribution panel'], ['Distribution panel', 'NEMA 5-20'], ['Distribution panel', 'Wall outlet'],
-    ['Distribution panel', 'Locking outlets, 208 V three-phase 30 A'], ['Locking outlets, 208 V three-phase 30 A', 'Terminal box, three phases and ground']),
 
-  // Two bare wire ends at screw terminals.
-  ...pairs(['power', 'control'], ['Terminal', 'Terminal']),
-
-  made('https://directmacro.com/cisco-cab-hsi1.html', ['serial'], 'HSSI connector', 'HSSI connector'),
+  ...pairs(['serial'], ['HSSI connector', 'HSSI connector']),
   ...pairs(['serial', 'control'], ['D-sub-9', 'D-sub-9'], ['D-sub-25', 'D-sub-25'], ['D-sub-25', 'D-sub-9'], ['D-sub-9', 'RJ-45']),
   ...pairs(['control'], ['Circular connector, 23 pins', 'Circular connector, 10 pins'], ['Thermostat, normally closed', 'D-sub-25']),
   ...pairs(['network', 'serial', 'control'], ['RJ-45', 'RJ-45']),
-  ...pairs(['network'], ['Stacking connector', 'Stacking connector']),
+  ...pairs(['network'], ['Stacking connector', 'Stacking connector'], ['SFP cage', 'SFP cage']),
   ...pairs(['fiber'], ['LC', 'LC'], ['LC', 'SC'], ['SC', 'SC'], ['SC/APC', 'SC/APC'], ['LC/APC', 'LC/APC']),
-  ...pairs(['usb'], ['USB type A', 'USB type B'], ['USB type A', 'USB type C'], ['USB type C', 'USB type C'], ['USB type A', 'USB Micro-B'], ['USB type C', 'USB Micro-B'],
+  ...pairs(['usb'], ['USB type A', 'USB type B'], ['USB type A', 'USB type C'], ['USB type C', 'USB type B'], ['USB type C', 'USB type C'], ['USB type A', 'USB Micro-B'], ['USB type C', 'USB Micro-B'],
     // The cable that is fixed to a keyboard or a mouse.
     ['USB type A', 'USB cable']),
   ...pairs(['video'], ['DisplayPort', 'DisplayPort'], ['HDMI', 'HDMI'], ['DisplayPort', 'HDMI']),
@@ -64,6 +52,9 @@ export function listName(name: string): string {
   if (plain === '3.5 mm' || plain === '2.92 mm') return 'SMA';
   return plain === 'Wall outlets' ? 'Wall outlet' : plain;
 }
+
+/** Ends that take bare wire or a lug. An electrician makes these cables on site, so no list has them. */
+const MADE_ON_SITE = /^(Terminal|Distribution panel|Automatic transfer switch|Locking outlets|binding post$|M\d+$)/;
 
 const key = (a: string, b: string) => [a, b].sort().join('\n');
 const CARRIED = new Map<string, Set<SignalClass>>();
@@ -84,6 +75,7 @@ export function checkAssemblies(graph: Graph, report: Report): void {
   for (const { link, from, to } of graph.joints) {
     const { from: a, to: b } = link.connectors;
     if (link.cable === 'direct' || a === null || b === null || isUnknown(a) || isUnknown(b)) continue;
+    if ([a, b].some((end) => MADE_ON_SITE.test(end.trim()))) continue;
     const classes = [link.signalClass, from.port.signalClass, to.port.signalClass];
     if (classes.some((c) => c !== null && NOT_LISTED.includes(c))) continue;
     const signal = classes.find((c) => c !== null) ?? null;

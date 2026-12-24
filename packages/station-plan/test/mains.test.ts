@@ -41,6 +41,12 @@ describe('mains voltage', () => {
     expect(mains(plan(120, { minV: null, maxV: null }))).toEqual(['info value-unknown radio:AC mains.maxV', 'info value-unknown radio:AC mains.minV']);
   });
 
+  it('reports a voltage that is not known when strips feed only each other', () => {
+    const p = plan(230);
+    p.links[0].from = { unit: 'strip', port: 'OUT' };
+    expect(mains(p)).toContain('info value-unknown strip:OUT mains.volts');
+  });
+
   it('refuses a role that it does not know', () => {
     expect(() => readStationPlan(plan(230, { role: 'passes' }))).toThrow(StationPlanError);
   });
@@ -91,6 +97,14 @@ describe('UPS load', () => {
 
   it('is a warning when the load is over only with a unit that has a second source', () => {
     expect(ups(upsPlan(500, 100, true))).toEqual(['warning ups-over-load ups:IN 600']);
+  });
+
+  it('does not count what an input takes from another source', () => {
+    const p = upsPlan(600, 100, true);
+    p.models.radio.ports[1].mains.watts = 2000;
+    expect(ups(p)).toEqual([]);
+    p.links.pop();
+    expect(ups(p)).toEqual([]);
   });
 
   it('is checked at an outlet that states a rating', () => {

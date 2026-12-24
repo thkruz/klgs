@@ -31,10 +31,15 @@ describe('cable assemblies', () => {
     for (const signal of ['waveguide', 'air', 'ground']) expect(cable('BNC', 'RJ-45', signal)).toEqual([]);
   });
 
-  it('writes each end as the check compares it, with a source', () => {
-    for (const { ends, source } of ASSEMBLIES) {
+  it.each([['Terminal', 'power pole'], ['Terminal', 'D-sub-9'], ['M8', 'power pole'], ['Distribution panel', 'NEMA 5-15R'], ['BS 1363 socket', 'Distribution panel']])(
+    'says nothing about a cable that is made on site, from %s to %s', (a, b) => { expect(cable(a, b, 'power')).toEqual([]); });
+
+  it.each([['USB type C', 'USB type B', 'usb'], ['NEMA 5-20P', 'IEC C19', 'power'], ['BS 1363 plug', 'IEC C5', 'power'], ['BNC', 'TNC', 'RF'], ['BNC', 'BNC', 'control'], ['SFP cage', 'SFP cage', 'network']])(
+    'knows the common cable from %s to %s', (a, b, signal) => { expect(cable(a, b, signal)).toEqual([]); });
+
+  it('writes each end as the check compares it', () => {
+    for (const { ends } of ASSEMBLIES) {
       expect(ends.map(listName)).toEqual([...ends]);
-      expect(source).toMatch(/^(assumed|https:\/\/\S+)$/);
     }
   });
 });
