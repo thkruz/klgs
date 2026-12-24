@@ -7,7 +7,7 @@ import { Buc, type BucCondition, type BucInput, type BucMemory, type BucState } 
 import type { EquipmentContext } from './context';
 import { Coupler, type CouplerCondition, type CouplerMemory, type CouplerOutput, type CouplerState, type TapCarriers } from './coupler';
 import { Gpsdo, type GpsdoCondition, type GpsdoMemory, type GpsdoState, type ReferenceDisturbance } from './gpsdo';
-import { Hpa, type HpaCondition, type HpaInput, type HpaMemory, type HpaState } from './hpa';
+import { Hpa, type HpaCondition, type HpaEvent, type HpaInput, type HpaMemory, type HpaOptions, type HpaState } from './hpa';
 import { IfFilter, type IfFilterCondition, type IfFilterMemory, type IfFilterState } from './if-filter';
 import { Lnb, type LnbCondition, type LnbMemory, type LnbState } from './lnb';
 import { NotchFilter, type NotchFilterCondition, type NotchFilterMemory, type NotchFilterState } from './notch-filter';
@@ -67,6 +67,8 @@ export interface RfFrontEndInput {
 }
 
 export type RfModuleName = 'omt' | 'buc' | 'hpa' | 'lnb' | 'filter' | 'notchFilter' | 'agc' | 'coupler' | 'gpsdo';
+
+export type RfFrontEndEvent = { module: 'hpa' } & HpaEvent;
 
 export type RfFrontEndCondition =
   | ({ module: 'buc' } & BucCondition)
@@ -148,13 +150,13 @@ export class RfFrontEnd {
   private input: RfFrontEndInput | null = null;
   private given: Omit<Given, 'isBucPullingIn' | 'isLnbPullingIn'> | null = null;
 
-  constructor(ctx: EquipmentContext, saved?: RfFrontEndSnapshot) {
+  constructor(ctx: EquipmentContext, saved?: RfFrontEndSnapshot, options: { hpa?: HpaOptions } = {}) {
     const from = saved && structuredClone(saved);
     this.cables = from?.cables ?? {};
     // Construction order is free: only a new OMT draws here.
     this.omt = new Omt(ctx, from?.omt.state, from?.omt.memory);
     this.buc = new Buc(ctx, from?.buc.state, from?.buc.memory);
-    this.hpa = new Hpa(ctx, from?.hpa.state, from?.hpa.memory);
+    this.hpa = new Hpa(ctx, from?.hpa.state, from?.hpa.memory, options.hpa);
     this.lnb = new Lnb(ctx, from?.lnb.state, from?.lnb.memory);
     this.filter = new IfFilter(ctx, from?.filter.state && { ...from.filter.state });
     this.notchFilter = new NotchFilter(ctx, from?.notchFilter.state);
@@ -187,7 +189,7 @@ export class RfFrontEnd {
   }
 
   /** Advances the chain by one 1/60 s step. */
-  update(input: RfFrontEndInput): void {
+  update(input: RfFrontEndInput): RfFrontEndEvent[] {
     this.input = input;
     const { gnss, antenna, transmit, plant } = input;
 
@@ -198,7 +200,7 @@ export class RfFrontEnd {
     const buc = this.bucInput(input);
     this.buc.update(buc);
     const hpa = this.hpaInput();
-    this.hpa.update(hpa);
+    const events = this.hpa.update(hpa).map((e): RfFrontEndEvent => ({ module: 'hpa', ...e }));
     // After the HPA so transmit is current, and still ahead of the LNB on receive.
     const omt = this.omtInput(input);
     this.omt.update(omt);
@@ -219,6 +221,7 @@ export class RfFrontEnd {
     this.given = { omt, buc, hpa, agc };
     this.coupler.update();
     this.gpsdo.update({ disturbance: gnss.disturbance });
+    return events;
   }
 
   cableLossDb(segment: keyof RfCableLosses): number {
