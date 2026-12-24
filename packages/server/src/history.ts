@@ -1,6 +1,5 @@
-import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
-import { createInterface } from 'node:readline';
+import { existsSync, readdirSync, readFileSync, statSync, readLines } from '@klgs/host/fs';
+import { join } from '@klgs/host/path';
 import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
 import { decode, fromHex } from '@klgs/mission-klsat/codec';
 import type { Packet } from '@klgs/mission-klsat/codec';
@@ -264,8 +263,7 @@ export async function rebuildFromFile(file: string, maxPoints: number = HISTORY_
 export async function ingestFile(store: HistoryStore, file: string): Promise<number> {
   let n = 0;
   if (!existsSync(file)) return n;
-  const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-  for await (const line of rl) {
+  for await (const line of readLines(file)) {
     if (!line) continue;
     try {
       const r = JSON.parse(line);

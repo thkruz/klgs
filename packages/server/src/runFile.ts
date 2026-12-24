@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, renameSync, writeFileSync } from '@klgs/host/fs';
+import { join } from '@klgs/host/path';
 import type { Schedule, ScheduleMeta } from '@klgs/passes/schedule';
 import type { TargetId } from '@klgs/mission/api';
 import type { CommandingSnapshot } from '@klgs/mission/commanding';

@@ -1,7 +1,7 @@
 // Device profiles and the three limit layers of the Systems tab: craft profile, then device profile, then instructor override.
 // Pure apart from loadDeviceProfiles (reads profiles/devices/*.json once). Later layers override earlier ones per mnemonic and per field.
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, readFileSync } from '@klgs/host/fs';
+import { join } from '@klgs/host/path';
 import type { Limits } from './limits';
 
 export type LimitLayer = 'craft' | 'device' | 'override';

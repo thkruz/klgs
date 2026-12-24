@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '@klgs/host/crypto';
 import { sameBytes, uint } from './bytes';
 import { KEY_BYTES, type RandomSource } from './crypto';
 import { SecurityError } from './errors';
@@ -62,7 +62,7 @@ const TRAINING_LABEL = 'KLGS-PUBLIC-TRAINING-KEY';
 export function trainingKeyFileFor(scid: number): KeyFile {
   if (!Number.isInteger(scid) || scid < 0 || scid > 1023) throw new SecurityError('BAD_CHANNEL', `${scid} is not a spacecraft ID`);
   const keys = training.keys.map((k) => ({
-    ...k, hex: createHash('sha256').update(TRAINING_LABEL).update(uint(scid, 2)).update(uint(k.id, 2)).update(Buffer.from(k.hex, 'hex')).digest('hex'),
+    ...k, hex: sha256Hex(TRAINING_LABEL, uint(scid, 2), uint(k.id, 2), uint(BigInt(`0x${k.hex}`), 32)),
   }));
   return KeyFile.parse({ ...training, keys });
 }

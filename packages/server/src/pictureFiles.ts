@@ -1,7 +1,7 @@
 // Pictures by CFDP (protocol/PROTOCOL.md): one CFDP entity per target, its file octets and state in the session
 // folder, and the list of transfers for the consoles. ground.ts wires it; nothing here reads the radio or sockets.
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
-import { join } from 'node:path';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from '@klgs/host/fs';
+import { join } from '@klgs/host/path';
 import { Condition, Entity, RangeSet, decodePdu, messagesToUser, transactionKey } from '@klgs/file-delivery';
 import type { EntityEvent, Pdu, Receiver, ReceiverSnapshot, TransactionId } from '@klgs/file-delivery';
 import type { ConsolePosition, FileAction, FileTransfer, ImageInfo, Role } from '@klgs/mission/api';

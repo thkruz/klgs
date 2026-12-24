@@ -18,10 +18,11 @@
   "dependencies": {
     "@klgs/bundle-node": "*",
     "@klgs/cop1": "*",
-    "@klgs/file-delivery": "*",
     "@klgs/equipment": "*",
+    "@klgs/file-delivery": "*",
     "@klgs/ground-network": "*",
     "@klgs/ground-tls": "*",
+    "@klgs/host": "*",
     "@klgs/link-coding": "*",
     "@klgs/link-frames": "*",
     "@klgs/link-security": "*",

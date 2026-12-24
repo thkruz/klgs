@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '@klgs/host/fs';
+import { join } from '@klgs/host/path';
 import { crc32 } from '@klgs/mission/crc32';
 import type { ImageCatalogEntry, StoredAttitude, TargetId } from '@klgs/mission/api';
 

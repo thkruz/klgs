@@ -1,7 +1,7 @@
-import { join } from 'node:path';
+import { join } from '@klgs/host/path';
 import { fromHex } from '@klgs/mission-klsat/codec';
 import { SESSION_ID, readEvents, readLabel, readLog, recordedHello, sessionSummary, aboutInstructor } from './sessionData';
-import { existsSync } from 'node:fs';
+import { existsSync } from '@klgs/host/fs';
 
 export const REPLAY_SPEEDS = [1, 4, 16, 60] as const;
 /** Most packets the replay keeps in memory at once (a 24 h session has hundreds of thousands). */

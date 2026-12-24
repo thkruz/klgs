@@ -9,5 +9,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@klgs/host": "*"
   }
 }

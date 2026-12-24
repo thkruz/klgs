@@ -8,6 +8,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 
 | Package | What it does | Status |
 |---|---|---|
+| `packages/host` | Files, cryptography and paths of the computer: Node, or a browser page with its files in memory. See its [README](packages/host/README.md) | In use |
 | `packages/rf-environment` | Sources, calibration, frequency reservations and composition rules | Experimental, contracts only |
 | `packages/equipment` | Radios, amplifiers, receive and transmit chain, antenna. See its [README](packages/equipment/README.md) | In use |
 | `packages/station` | One ground station: dish, receive and transmit chain, contact record. Station and receiver state contracts | In use |
@@ -53,6 +54,7 @@ Set `KLSAT_NETWORK=1` to send commands through a simulated ground network: signe
 `npm run check:imports` enforces these:
 
 - `rf-environment` and `equipment` import only each other.
+- `host` imports no other package. `link-security`, `mission` and `payload` import it for files, cryptography and paths, never `node:` modules.
 - `station` never imports `passes`, `mission` or `payload`.
 - `passes` may import `station`. `mission` may import `station`. `payload` may import `mission`.
 - `space-link` imports no other package. Its RF math comes from `rftk`; `src/rf.ts` holds only what `rftk` does not have yet.

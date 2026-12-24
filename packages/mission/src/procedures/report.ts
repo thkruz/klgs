@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from '@klgs/host/fs';
+import { join } from '@klgs/host/path';
 import { reportsSecurity } from './define';
 import type { Report, ReportSummary } from './types';
 
