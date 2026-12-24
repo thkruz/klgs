@@ -158,6 +158,7 @@ Every value in a record has a basis: `stated` names a public document in `source
 - **Public sources only.** Nothing from a document that is confidential, needs an agreement, or was leaked.
 - **Records are of products, not pieces.** What was measured on one unit belongs in a profile, marked as such. Serial numbers stay out.
 - **No promises.** Whether some software can use a real one is for that software to say.
+- `takesSampleRate(product, hz)` says whether the radio delivers a rate. The RTL-SDR Blog V3 has a gap from 300 001 to 900 000 S/s. The receiver model in `rftk/rx-frontend` knows only the lowest and the highest rate and accepts a rate in the gap, so ask first.
 - `identifyUsb` never guesses. Most RTL-SDRs share one ID and do not name themselves, and give `rtl2832u-generic`.
 - `receiverCapabilities` in `@klgs/rf-environment/product-source` makes a receiver of a record. `stationModel` in `@klgs/station-plan` gives its connections.
 
