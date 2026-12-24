@@ -66,9 +66,11 @@ import type { CaduFilter, CltuListener, LinkOutcome } from './spaceLink';
 import type { LinkDirection } from './radioLink';
 import { RadioLink } from './radioLink';
 import { TrackingRecorder } from './trackingRecorder';
+import { MarginLog } from './marginLog';
+import type { LinkMargin } from './marginLog';
 import type { RadioSaved } from './radioLink';
 import { ContactRecorder, DEFAULT_SHOWER } from '@klgs/station';
-import type { ContactRecord, SiteDevice } from '@klgs/station';
+import type { ContactRecord, LinkPrediction, SiteDevice } from '@klgs/station';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
@@ -226,6 +228,8 @@ interface TargetState {
 
 /** Longest time of a modeled station that a killed server loses. */
 const STATION_SAVE_MS = 60_000;
+/** How often the measured margin is kept, clock of the server. Assumed: a pass is some hundred samples. */
+const MARGIN_SAMPLE_MS = 1000;
 /** How old the saved numbers of the telemetry can be. A killed server accepts frames of this time a second time. */
 const LINK_SAVE_MS = 1000;
 
@@ -314,6 +318,8 @@ export class Ground implements ReplayHost {
   /** Time series of every numeric channel of this session, built from received packets (see history.ts). */
   readonly history = new HistoryStore();
   /** What the station measured in each pass, also in tracking.jsonl of the session. */
+  private readonly margins = { sim: new MarginLog(), phone: new MarginLog() };
+  private marginsAtMs = -Infinity;
   readonly tracking = new TrackingRecorder((line) => this.append('tracking.jsonl', line));
   private appendListeners: ((target: TargetId, points: Appended[]) => void)[] = [];
   /** Systems tab: numeric rows, limit state, 10 minute trends (see systems/limits.ts). One monitor per target. */
@@ -963,7 +969,25 @@ export class Ground implements ReplayHost {
     const radios = (['sim', 'phone'] as const).flatMap((id) => this.t[id].radio ?? []);
     for (const radio of radios) radio.tick();
     this.recordTracking();
+    this.recordMargins();
     if (radios.length && this.now() - this.savedAtMs >= STATION_SAVE_MS) this.saveRun();
+  }
+  /** The measured margins of the present pass of each craft, once a second. The rate is found from the signal, so the prediction never moves with it. */
+  private recordMargins() {
+    const now = this.now();
+    if (Math.abs(now - this.marginsAtMs) < MARGIN_SAMPLE_MS) return;
+    this.marginsAtMs = now;
+    for (const target of ['sim', 'phone'] as const) {
+      const { radio } = this.t[target], prediction = radio?.prediction();
+      if (!radio || !prediction) continue;
+      const { marginDb } = radio.view();
+      this.margins[target].add(prediction.pass, { utcMs: radio.missionTimeMs, marginDb: marginDb === null ? null : marginDb - this.rateDb(target, prediction), atMs: now });
+    }
+  }
+  /** A lower rate leaves more energy for each bit. */
+  private rateDb(target: 'sim' | 'phone', prediction: LinkPrediction): number {
+    const radio = this.t[target].radio!.view();
+    return radio.marginDb === null ? 0 : 10 * Math.log10(prediction.bitRateBps / radio.bitRateBps);
   }
   private recordTracking() {
     for (const target of ['sim', 'phone'] as const) {
@@ -2097,6 +2121,19 @@ export class Ground implements ReplayHost {
       history: history.slice(-400), sys, device: this.deviceView(id), canCommand: refuseReason === null, refuseReason,
       board: this.boards[id].view((p) => this.positionConnected(p)), polledAtMs: this.polledAt[id], procedures: this.proc.view(id, viewer),
     };
+  }
+
+  /** The margins the ground expects over the current or next pass of a simulated craft. Null without a modeled radio link. */
+  linkPrediction(target: TargetId): LinkPrediction | null {
+    return this.t[target]?.radio?.prediction() ?? null;
+  }
+
+  /** The predicted margins beside the measured ones. The measured ones are in memory only: a restart starts them again. */
+  linkMargin(target: TargetId): LinkMargin {
+    const prediction = this.linkPrediction(target), radio = this.t[target]?.radio;
+    const base = { prediction, nowMs: radio?.missionTimeMs ?? null, serverMs: this.now() };
+    if (!prediction || (target !== 'sim' && target !== 'phone')) return { ...base, rateDb: 0, measured: [] };
+    return { ...base, rateDb: this.rateDb(target, prediction), measured: this.margins[target].of(prediction.pass) };
   }
 
   snapshot(role: Role, port: number, position: ConsolePosition = 'FLIGHT', key?: object): Snapshot {
