@@ -18,6 +18,8 @@ export interface QueueHost {
   link(): CommandLink;
   /** A live state of the spacecraft came in lately on the present connection. Nothing goes out without it. */
   fresh(): boolean;
+  /** Why the link can not take this command now although there is contact, or null. The queue waits for it; a command sent anyway would be refused and stop the queue. */
+  linkWait?(opcode: number, args: CommandRecord['args']): string | null;
   /** When, in time of `clock`, the spacecraft last sent something that belongs to this command, for one that takes long; null when nothing did. */
   progressAt?(rec: CommandRecord): number | null;
   /** Something to log. The snapshot already contains it. */
@@ -236,7 +238,7 @@ export class CommandQueue<C extends CommandHeader> {
   private blocked(head: StoredEntry): string | null {
     const req = this.set.read(head.message);
     const refused = req ? this.commanding.holdRefusal(req.opcode, req.args) ?? this.commanding.refusal(req.opcode, head.role) : null;
-    return refused ?? (this.host.fresh() ? null : 'no fresh state from the spacecraft on this connection yet');
+    return refused ?? (this.host.fresh() ? null : 'no fresh state from the spacecraft on this connection yet') ?? (req && (this.host.linkWait?.(req.opcode, req.args) ?? null));
   }
   private waitingFor(): string | null {
     const head = this.entries[0];
