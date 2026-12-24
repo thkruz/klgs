@@ -1,4 +1,5 @@
-import type { Basis } from '@klgs/station-plan';
+/** Where a value comes from. The same words as in a station plan. */
+export type Basis = 'stated' | 'assumed' | 'not-stated';
 
 export const FORMAT = 'klgs-hardware/1';
 
@@ -75,6 +76,6 @@ export interface Product {
   supplyMilliamps: Fact<{ min: number; max: number }>;
   /** Where the connections come from. Empty when no source describes them. */
   modelSources: string[];
-  /** Its connections, in the format of a model in a station plan. `stationModel` in `read.ts` reads it. */
+  /** Its connections, in the format of a model in a station plan. `stationModel` of `@klgs/station-plan` reads it. */
   model: { kind: string; ports: unknown[]; paths: unknown[] };
 }

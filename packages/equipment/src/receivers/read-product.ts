@@ -1,5 +1,4 @@
-import { readStationPlan, type Model } from '@klgs/station-plan';
-import { FORMAT, type Fact, type Origin, type Product } from './types';
+import { FORMAT, type Fact, type Origin, type Product } from './product';
 
 /** A product that breaks the format. `field` is the place of the wrong value. */
 export class HardwareError extends Error {
@@ -34,6 +33,7 @@ const list = (item: Check): Check => (v, at) => {
   if (!Array.isArray(v) || !v.length) fail(at, 'must be a list with something in it');
   v.forEach((x, i) => item(x, `${at}[${i}]`));
 };
+const listOrNone: Check = (v, at) => { if (!Array.isArray(v)) fail(at, 'must be a list'); };
 const ordered = (low: string, high: string): Check => (v, at) => { if ((v as any)[low] > (v as any)[high]) fail(at, `has ${low} above ${high}`); };
 const both = (...checks: Check[]): Check => (v, at) => checks.forEach((c) => c(v, at));
 const hexId = matches(/^[0-9a-f]{4}$/, 'four hexadecimal digits in lower case');
@@ -44,7 +44,7 @@ const gainStage: Check = (v, at) => {
   record(v, at, typeof v === 'object' && v !== null && 'stepsDb' in v ? { name: text, stepsDb: list(atLeast(0)) } : { name: text, minDb: atLeast(0), maxDb: atLeast(0), stepDb: atLeast(0.01) });
 };
 
-/** Checks a product and returns it. The format is strict, so that a spelling mistake cannot hide a value. */
+/** Checks a product and returns it. The format is strict, so that a spelling mistake cannot hide a value. `stationModel` of `@klgs/station-plan` checks the connections. */
 export function readProduct(v: unknown): Product {
   const sources = new Set(Object.keys(((v as Obj | null)?.sources as Obj | undefined) ?? {}));
   const known: Check = (s, at) => { if (!sources.has(s as string)) fail(at, 'is not in sources'); };
@@ -89,14 +89,7 @@ export function readProduct(v: unknown): Product {
     antennaPower: fact((a, at) => record(a, at, { volts: atLeast(0), maxMilliamps: atLeast(0) })),
     supplyMilliamps: fact(range),
     modelSources: (l, at) => (Array.isArray(l) ? l.forEach((s, i) => known(s, `${at}[${i}]`)) : fail(at, 'must be a list')),
-    model: () => {},
+    model: (m, at) => record(m, at, { kind: text, ports: listOrNone, paths: listOrNone }),
   }) as unknown as Product;
-  stationModel(p);
   return p;
-}
-
-/** The product as a model of a station plan. */
-export function stationModel(product: Product): Model {
-  const plan = readStationPlan({ format: 'klgs-station-plan/1', station: product.id, models: { [product.id]: product.model }, units: [], links: [], open: [], feeds: [], redundancy: [], requiredLinks: [] });
-  return plan.models[product.id]!;
 }

@@ -24,6 +24,17 @@
       "title": "libhackrf, host/libhackrf/src/hackrf.c",
       "url": "https://github.com/greatscottgadgets/hackrf/blob/main/host/libhackrf/src/hackrf.c",
       "read": "2026-12-23"
+    },
+    "revisions": {
+      "title": "HackRF documentation, List of Hardware Revisions",
+      "url": "https://github.com/greatscottgadgets/hackrf/blob/6166455a/docs/source/list_of_hardware_revisions.rst",
+      "revision": "6166455a",
+      "read": "2026-12-23"
+    },
+    "crystal": {
+      "title": "Abracon ABM8 data sheet, Options and Part Identification",
+      "url": "https://abracon.com/Resonators/abm8.pdf",
+      "read": "2026-12-23"
     }
   },
   "usb": {
@@ -131,12 +142,16 @@
       "source": "libhackrf"
     },
     "tuner": {
-      "value": null,
-      "basis": "not-stated"
+      "value": "MAX2837",
+      "basis": "stated",
+      "source": "revisions",
+      "note": "Revision r9 has a MAX2839."
     },
     "clockErrorPpm": {
-      "value": null,
-      "basis": "not-stated"
+      "value": 10,
+      "basis": "stated",
+      "source": "crystal",
+      "note": "At 25 C, for the part ABM8-25.000MHZ-10-D1G-T of the schematic. The temperature adds 15 ppm and the first year 2 ppm."
     }
   },
   "antennaPower": {

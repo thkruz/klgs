@@ -1,13 +1,13 @@
-import hackrfOne from '../products/hackrf-one.json';
-import kerberosSdr from '../products/kerberossdr.json';
-import nesdrMini from '../products/nooelec-nesdr-mini.json';
-import blogV3 from '../products/rtl-sdr-blog-v3.json';
-import blogV4 from '../products/rtl-sdr-blog-v4.json';
-import blogV4Lite from '../products/rtl-sdr-blog-v4l.json';
-import rtl2832u from '../products/rtl2832u-generic.json';
-import type { Product, TuningWay } from './types';
+import hackrfOne from './hackrf-one.json';
+import kerberosSdr from './kerberossdr.json';
+import nesdrMini from './nooelec-nesdr-mini.json';
+import blogV3 from './rtlsdr-blog-v3.json';
+import blogV4 from './rtlsdr-blog-v4.json';
+import blogV4Lite from './rtlsdr-blog-v4l.json';
+import rtl2832u from './rtl2832u-generic.json';
+import type { Product, TuningWay } from './product';
 
-export type * from './types';
+export type * from './product';
 
 /** Every product. The tests read each one with `readProduct`, so nothing checks them again here. */
 export const PRODUCTS = [hackrfOne, blogV3, blogV4, blogV4Lite, nesdrMini, kerberosSdr, rtl2832u] as unknown as readonly Product[];

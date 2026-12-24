@@ -1,6 +1,6 @@
 {
   "format": "klgs-hardware/1",
-  "id": "rtl-sdr-blog-v3",
+  "id": "rtlsdr-blog-v3",
   "name": "RTL-SDR Blog V3",
   "maker": "RTL-SDR Blog",
   "category": "sdr",

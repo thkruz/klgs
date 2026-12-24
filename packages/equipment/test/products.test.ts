@@ -1,17 +1,14 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { KINDS } from '@klgs/station-plan';
 import { describe, expect, it } from 'vitest';
-import { identifyUsb, PRODUCTS, productById, tuningRange } from '../src/index';
-import { HardwareError, readProduct, stationModel } from '../src/read';
-import { receiverCapabilities } from '../src/source';
+import { identifyUsb, PRODUCTS, productById, tuningRange } from '../src/receivers/products';
+import { HardwareError, readProduct } from '../src/receivers/read-product';
 
-const folder = new URL('../products/', import.meta.url);
-const v4 = productById('rtl-sdr-blog-v4')!;
+const folder = new URL('../src/receivers/', import.meta.url);
+const v4 = productById('rtlsdr-blog-v4')!;
 const hackrf = productById('hackrf-one')!;
-const known = Object.values(KINDS).flat() as string[];
 
 describe('the products', () => {
-  const files = readdirSync(folder);
+  const files = readdirSync(folder).filter((f) => f.endsWith('.json'));
   it('are all in the list, under the name of their file', () => {
     expect(PRODUCTS.map((p) => `${p.id}.json`).sort()).toEqual(files.sort());
   });
@@ -19,7 +16,6 @@ describe('the products', () => {
     it(`${file} keeps to the format, and every source is used`, () => {
       const text = readFileSync(new URL(file, folder), 'utf8');
       const product = readProduct(JSON.parse(text));
-      expect(known).toContain(stationModel(product).kind);
       for (const key of Object.keys(product.sources)) expect(product.modelSources.includes(key) || text.includes(`"source": "${key}"`), key).toBe(true);
     });
   it('have one generic product at most for each USB ID, and no two with the same names', () => {
@@ -51,7 +47,8 @@ describe('readProduct', () => {
     expect(wrong((p) => { p.radio.tuning[0].minHz = 2e9; })).toBe('product.radio.tuning[0]');
     expect(wrong((p) => { p.usb.ids[0].vendorId = '0x0bda'; })).toBe('product.usb.ids[0].vendorId');
     expect(() => readProduct(null)).toThrow(HardwareError);
-    expect(() => readProduct({ ...v4, model: { ...v4.model, ports: [{ id: 'SMA', conector: 'SMA' }] } })).toThrow(/conector/);
+    expect(wrong((p) => { p.model.port = []; })).toBe('product.model.port');
+    expect(wrong((p) => { p.model.ports = null; })).toBe('product.model.ports');
   });
 });
 
@@ -59,7 +56,7 @@ describe('identifyUsb', () => {
   const rtl = { vendorId: '0BDA', productId: '2838' };
   it('goes by the names, and never guesses', () => {
     expect(identifyUsb({ ...rtl, manufacturer: 'RTLSDRBlog', product: 'Blog V4' })).toBe(v4);
-    expect(identifyUsb({ ...rtl, manufacturer: 'RTLSDRBlog', product: 'Blog V4L' })?.id).toBe('rtl-sdr-blog-v4l');
+    expect(identifyUsb({ ...rtl, manufacturer: 'RTLSDRBlog', product: 'Blog V4L' })?.id).toBe('rtlsdr-blog-v4l');
     for (const names of [{}, { manufacturer: 'Realtek', product: 'RTL2838UHIDIR' }, { manufacturer: 'Realtek', product: 'Blog V4' }]) expect(identifyUsb({ ...rtl, ...names })?.id).toBe('rtl2832u-generic');
     expect(identifyUsb({ vendorId: '1d50', productId: '6089' })).toBe(hackrf);
     expect(identifyUsb({ vendorId: '1234', productId: '5678' })).toBeNull();
@@ -70,29 +67,12 @@ describe('tuningRange', () => {
   it('counts only the ways the software supports', () => {
     expect(tuningRange(v4, ['tuner', 'upconverter'])).toEqual({ minHz: 500_000, maxHz: 1_766_000_000 });
     expect(tuningRange(v4, ['tuner'])).toEqual({ minHz: 28_800_000, maxHz: 1_766_000_000 });
-    expect(tuningRange(productById('rtl-sdr-blog-v3')!, ['tuner', 'upconverter'])).toEqual({ minHz: 24_000_000, maxHz: 1_766_000_000 });
+    expect(tuningRange(productById('rtlsdr-blog-v3')!, ['tuner', 'upconverter'])).toEqual({ minHz: 24_000_000, maxHz: 1_766_000_000 });
     expect(tuningRange(hackrf, ['direct-sampling'])).toBeNull();
   });
   it('gives nothing over a gap', () => {
     const gap = structuredClone(v4);
     gap.radio!.tuning[1]!.maxHz = 14e6;
     expect(tuningRange(gap, ['tuner', 'upconverter'])).toBeNull();
-  });
-});
-
-describe('receiverCapabilities', () => {
-  const loss = { device: 'none', transport: 'detected', application: 'exact' } as const;
-  it('describes the real and the simulated radio alike', () => {
-    const real = receiverCapabilities(hackrf, { live: true, ways: ['tuner'], lockedStages: ['amp'], loss })!;
-    const simulated = receiverCapabilities(hackrf, { live: false, ways: ['tuner'], lockedStages: ['amp'], loss })!;
-    expect({ ...simulated, live: true, deterministic: false }).toEqual(real);
-    expect(real.tuneRangeHz).toEqual([1e6, 6e9]);
-    expect(real.gainStages.map((s) => [s.name, s.maxDb, s.stepDb, s.locked ?? false])).toEqual([['amp', 11, 11, true], ['lna', 40, 8, false], ['vga', 62, 2, false]]);
-  });
-  it('gives nothing when a needed value is not known', () => {
-    const p = structuredClone(hackrf);
-    p.radio!.sampleRatesHz = { value: null, basis: 'not-stated' };
-    expect(receiverCapabilities(p, { live: true, ways: ['tuner'], loss })).toBeNull();
-    expect(receiverCapabilities(hackrf, { live: true, ways: [], loss })).toBeNull();
   });
 });

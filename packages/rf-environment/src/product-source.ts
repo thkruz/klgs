@@ -1,6 +1,6 @@
-import type { GainStage, LossObservability, ReceiverSourceCapabilities } from '@klgs/rf-environment';
-import type { Product, TuningWay } from './types';
-import { tuningRange } from './index';
+import type { Product, TuningWay } from '@klgs/equipment/receivers/product';
+import { tuningRange } from '@klgs/equipment/receivers/products';
+import type { GainStage, LossObservability, ReceiverSourceCapabilities } from './types.js';
 
 export interface SourceOptions {
   /** False for a simulated one. */
