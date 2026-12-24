@@ -29,6 +29,8 @@ export function rig(saved?: { station: GroundStationSnapshot; random: ReturnType
     for (let i = 0; i < ms / 100; i++) { t += 100; out = update(input); }
     return out;
   };
+  /** One update after `ms`, as with a fast mission clock. */
+  const jump = (ms: number, input: Partial<GroundStationInput> = {}) => { t += ms; return update(input); };
   const save = () => structuredClone({ station: station.snapshot(), random: random.snapshot(), utcMs: startUtcMs + t });
-  return { station, run, update, save };
+  return { station, run, jump, update, save };
 }

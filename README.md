@@ -139,7 +139,7 @@ FLIGHT, COMMS and the instructor can operate the station. The server checks ever
 - The amplifier does not start without a powered converter. When the converter loses its power alone, the amplifier switches off and stays off until somebody switches it on.
 - A broken device is dead. After the repair its switch is where it was. A pedestal with a broken control unit goes to its last commanded position, stays there and takes no command.
 - The dish takes `stow` and `track` and moves also without a spacecraft and in ENGINEERING mode. A track follows the station's own prediction, which needs a schedule with real passes; without one it holds the dish where it is.
-- A stowed dish, or one on its way to or from stow, does not radiate. The output is held back and the switches stay as they are. The transmit chain has the condition `transmit.dish-stow` and the transmit function reads `configured`. A return from stow ends when the dish is within 1 degree of the track (assumed). Normal tracking inhibits nothing.
+- A stowed dish, or one on its way to or from stow, does not radiate. The output is held back and the switches stay as they are. The transmit chain has the condition `transmit.dish-stow` and the transmit function reads `configured`. A return from stow ends when the dish is within 1 degree of the track (assumed), or at once when there is no prediction to come back to. Normal tracking inhibits nothing.
 - The view field `stationEquipment` shows the transmit chain, the site power, the dish and the rain gauge. It shows a dead device but not the reason. The faults and the real rain rate are in `instructor.stationTruth` only.
 
 ## Contact record

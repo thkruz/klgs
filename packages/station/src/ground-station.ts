@@ -161,6 +161,11 @@ export class GroundStation {
     return true;
   }
 
+  /** The host's mission clock was set to another time, for example by the first word of a craft after a restore. The dish drives on from where it is. */
+  clockChanged(): void {
+    this.mount.clockChanged();
+  }
+
   /** False: refused, because the dish has no power or its control unit is broken or still starts up. */
   setDishMode(mode: 'stow' | 'track'): boolean {
     if (this.power.shedLoadOf('pedestal') !== null) return false;

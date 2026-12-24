@@ -6,8 +6,10 @@ import type { StationEquipmentView } from './types';
 const TARGET = 'craft';
 /** Longest step of the servo, ms. */
 const SERVO_STEP_MS = 500;
-/** Over a longer gap, or back in time, the dish is put on the prediction: it was tracking while nobody asked. */
+/** Over a longer gap, or back in time, a dish that tracks is put on the prediction: it was tracking while nobody asked. */
 const MAX_FOLLOW_MS = 10_000;
+/** Of a longer gap, the time that any other dish is driven for. Assumed: enough to reach any position. */
+const MAX_DRIVE_MS = 600_000;
 /** A dish on its way back from stow is on the track again when both axes are this close. Assumed: well inside the beam. */
 const BACK_ON_TRACK_DEG = 1;
 
@@ -28,6 +30,8 @@ export class DishMount {
   /** After a restore the dish is where it was, and drives to the target from there. */
   private isResumed = false;
   private isLeavingStow = false;
+  /** Nothing has moved the dish yet, so its first prediction finds it on the track. */
+  private isAtStart = true;
   /** The control unit is broken: the dish stays where its last command puts it, and takes no other. */
   isFaulted = false;
 
@@ -54,6 +58,7 @@ export class DishMount {
     if (!this.canOperate) return false;
     this.pedestal.stageTrackingMode('stow');
     this.pedestal.apply();
+    this.isAtStart = false;
     return true;
   }
 
@@ -80,16 +85,23 @@ export class DishMount {
 
   /** Drives the dish up to now: to its stow position, or along the prediction. Without one a track holds. */
   update(predict: ((utcMs: number) => Direction) | null, servo: Pick<PedestalInput, 'hasSupply' | 'beamwidthDeg' | 'patternLossDb'>): void {
-    // Before the first prediction the dish has not left the zenith, so there is nothing to drive.
-    if (!predict && this.atMs === null) return;
     const utcMs = this.ctx.clock.nowMs();
     const gapMs = this.atMs === null ? Infinity : utcMs - this.atMs;
-    if (Math.abs(gapMs) > MAX_FOLLOW_MS) {
-      if (this.isResumed) this.restartClock();
-      else if (predict) this.putOnTarget(predict(utcMs));
-      this.atMs = utcMs;
+    if (this.isResumed) {
+      if (Math.abs(gapMs) > MAX_FOLLOW_MS) { this.restartClock(); this.atMs = utcMs; }
+      this.isResumed = false;
+    } else if (this.isAtStart || Math.abs(gapMs) > MAX_FOLLOW_MS) {
+      if (predict && servo.hasSupply !== false && this.putOnTarget(predict(utcMs))) this.atMs = utcMs;
+      else if (Math.abs(gapMs) > MAX_FOLLOW_MS) {
+        // Not on a track: it goes on from where it is, so a lost supply stops it and a stow gets there.
+        const fromMs = Number.isFinite(gapMs) && gapMs > 0 ? Math.max(this.atMs!, utcMs - MAX_DRIVE_MS) : utcMs - SERVO_STEP_MS;
+        if (fromMs !== this.atMs) this.restartClock();
+        this.atMs = fromMs;
+      }
     }
-    this.isResumed = false;
+    if (predict) this.isAtStart = false;
+    // Without a prediction there is no track to come back to: the dish holds and is not on its way.
+    else if (this.pedestal.state.trackingMode === 'program-track') this.isLeavingStow = false;
     // A time slightly behind waits for the clock to catch up.
     while (this.atMs! < utcMs) {
       const frameMs = Math.min(SERVO_STEP_MS, utcMs - this.atMs!);
@@ -106,16 +118,21 @@ export class DishMount {
     if (Math.max(Math.abs(targetAzimuthDeg - azimuthDeg), Math.abs(targetElevationDeg - elevationDeg)) <= BACK_ON_TRACK_DEG) this.isLeavingStow = false;
   }
 
-  /** Only a dish that was able to follow is moved. One that is off, or that somebody parked, stays. */
-  private putOnTarget({ azDeg, elDeg }: Direction): void {
+  /** Only a dish that was able to follow is moved. False: it is off, parked, or on its way back from stow. */
+  private putOnTarget({ azDeg, elDeg }: Direction): boolean {
     const { state, stepTrack } = this.pedestal;
-    if (!(this.canOperate && !state.isAcuFaulted && state.trackingMode === 'program-track')) return;
+    if (!(this.canOperate && !state.isAcuFaulted && state.trackingMode === 'program-track') || this.isLeavingStow) return false;
     const el = Math.max(0, elDeg);
     this.pedestal.restore({
       state: { ...state, azimuthDeg: azDeg, elevationDeg: el, targetAzimuthDeg: azDeg, targetElevationDeg: el, isSlewing: false, isLocked: false, isBeaconLocked: false },
       stepTrack: stepTrack.snapshot(),
     });
-    this.isLeavingStow = false;
+    return true;
+  }
+
+  /** The clock was set to another time: the dish drives on from where it is, as after a restore. */
+  clockChanged(): void {
+    this.isResumed = true;
   }
 
   /** The pedestal would take the time the station was off as time to slew. */
@@ -132,6 +149,7 @@ export class DishMount {
     this.atMs = saved.atMs;
     this.pedestal.restore(saved.pedestal);
     this.isResumed = saved.atMs !== null;
+    this.isAtStart = saved.atMs === null;
     this.isFaulted = saved.isFaulted ?? false;
     this.isLeavingStow = saved.isLeavingStow ?? false;
   }

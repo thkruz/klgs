@@ -37,12 +37,37 @@ describe('the dish without a spacecraft', () => {
     expect(back.dish.elDeg).toBeCloseTo(40, 1); expect(isInhibited(station)).toBe(false);
   });
 
-  it('is not on the track again while there is no prediction', () => {
+  it('is not held for a track that does not exist', () => {
     const { station, run } = running();
     station.setDishMode('stow'); run(60_000, alone);
     station.setDishMode('track'); run(5000, alone);
     expect(station.equipmentView().dish).toMatchObject({ mode: 'track', elDeg: expect.closeTo(90, 1) });
-    expect(isInhibited(station)).toBe(true);
+    expect(isInhibited(station)).toBe(false);
+  });
+
+  it('without power does not go to the first prediction', () => {
+    const { station, run } = rig();
+    station.power.setLoad('Dish drive', false); run(1000, alone);
+    expect(run(20_000, { target: null }).dish.elDeg).toBeCloseTo(90, 1);
+    station.power.setLoad('Dish drive', true);
+    expect(run(90_000, { target: null }).dish.elDeg).toBeCloseTo(40, 1);
+  });
+});
+
+describe('the dish with a fast mission clock, 15 s between two updates', () => {
+  it('stays where it is without power', () => {
+    const { station, run, jump } = running(); const { azDeg } = run(100).dish;
+    station.power.setLoad('Dish drive', false);
+    for (let i = 0; i < 20; i++) jump(15_000);
+    expect(run(0).dish.azDeg).toBeCloseTo(azDeg, 0);
+  });
+
+  it('gets to stow, and back to the track', () => {
+    const { station, jump } = running();
+    station.setDishMode('stow'); for (let i = 0; i < 5; i++) jump(15_000);
+    expect(station.equipmentView().dish).toMatchObject({ mode: 'stow', elDeg: expect.closeTo(90, 1) });
+    station.setDishMode('track'); for (let i = 0; i < 5; i++) jump(15_000);
+    expect(station.equipmentView().dish.elDeg).toBeCloseTo(40, 1); expect(isInhibited(station)).toBe(false);
   });
 });
 

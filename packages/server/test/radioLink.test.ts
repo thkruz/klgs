@@ -200,6 +200,20 @@ describe('the station of a restarted server', () => {
     second.state(second.now());
     expect(second.snap().view!.radio!.dish).toEqual(before.radio!.dish);
   });
+  it('drives a dish on its way back from stow, also when the craft has another time than the server', () => {
+    const first = stopped();
+    first.g.handleMessage('operator', { type: 'station_dish', mode: 'stow' }, 'COMMS');
+    for (let i = 0; i < 60; i++) { first.step(1000); first.state(first.now()); first.g.radioTick(); }
+    first.g.handleMessage('operator', { type: 'station_dish', mode: 'track' }, 'COMMS'); first.g.radioTick(); first.g.close();
+    for (const offMs of [-60_000, 3_600_000]) {
+      const second = make(true, { dir: first.dir, utcMs: first.now() });
+      // One tick on the server's clock, before the craft gives its own time.
+      second.step(250); second.g.radioTick(); second.state(second.now() + offMs); second.g.radioTick();
+      const { dish, transmit } = second.snap('operator').view!.stationEquipment!;
+      expect(dish.elDeg, `${offMs}`).toBeGreaterThan(80); expect(transmit.conditions).toContain('transmit.dish-stow');
+      second.g.close();
+    }
+  });
   it('saves the station every minute, so a killed server loses no more', () => {
     const r = make(); r.state(r.now());
     const runMs = () => JSON.parse(readFileSync(file(r.dir), 'utf8')).stations.sim?.station.runMs;

@@ -66,6 +66,9 @@ export class RadioLink {
   private changedStep = 0;
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
+  /** Restored, and no craft has given its time yet. */
+  private isRestored = false;
+
   /** `saved` puts the station back as it was. Time without a server does not count as running time of the equipment. */
   constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved, private contacts = new ContactRecorder(), config: Readonly<GroundStationConfig> = S_BAND_LEO_STATION) {
     this.random = seededRandom(seed); this.stationRandom = randomStreams(fnv1a(seed));
@@ -74,6 +77,7 @@ export class RadioLink {
     this.station = new GroundStation({ clock: { runMs: this.runMs, nowMs: () => this.missionMs }, random: this.stationRandom }, config, saved?.station);
     // After the devices: some draw a number when they are made.
     if (saved) this.stationRandom.restore(saved.random);
+    this.isRestored = saved !== undefined;
     this.changedStep = this.step();
   }
 
@@ -90,6 +94,9 @@ export class RadioLink {
     if (!state) return false;
     // The receiver meets a craft that was unknown until now in the next step.
     if (!this.truth) this.changedStep = this.step();
+    // Until now a restored station ran on the server's clock, which can be far from the time of the craft.
+    if (this.isRestored) this.station.clockChanged();
+    this.isRestored = false;
     this.truth = { state, at: this.now() }; this.cached = null;
     return true;
   }
