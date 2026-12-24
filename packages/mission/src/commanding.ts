@@ -305,6 +305,8 @@ export class Commanding<C extends CommandHeader> {
     const rec = this.find(commandId);
     // A second copy of the command, or a purge after its confirmation, changes nothing about the first one.
     if (!rec || (rec.link?.state === 'confirmed' && state !== 'confirmed')) return;
+    // That a second copy did not go out takes nothing back either: the first may have reached the craft.
+    if (state === 'not-sent' && rec.sends <= 1 && (rec.link?.state === 'sent' || rec.link?.state === 'unknown')) return;
     rec.link = { state, text, atMs: this.host.now() };
     rec.updatedAtMs = rec.link.atMs;
   }

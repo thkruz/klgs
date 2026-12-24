@@ -616,6 +616,19 @@ describe('SAFE, resets and connections', () => {
     const sent = r.raw.length; r.run(20_000); r.craft.receive = receive;
     expect(r.raw.slice(sent).filter((b) => b[0] === 0xeb)).toEqual([]);
   });
+  it('does not call a command unsent when only its second copy did not go out', () => {
+    const r = rig({ network: true }); r.run(3000);
+    r.craft.receive = () => undefined; r.say(PING); r.run();
+    const { commandId, link: { state } } = newest(r, 'PING'); expect(['sent', 'unknown']).toContain(state);
+    (r.g as any).commanding.sim.transported(commandId, 'not-sent', 'later');
+    expect(newest(r, 'PING').link.state).toBe(state);
+    // A first refusal is final only while the network drops copies.
+    for (const dropCopies of [true, false]) {
+      const q = rig({ network: true }); q.run(3000); q.g.network!.setProtection({ dropCopies });
+      expect(q.say(PING)).toBeNull(); q.cop1('terminate'); q.run();
+      expect(newest(q, 'PING').link.state).toBe(dropCopies ? 'not-sent' : 'unknown');
+    }
+  });
   it('never takes a confirmation back, and sends nothing without a deadline', () => {
     const r = rig(); r.run(3000); r.say(PING); r.run();
     const id = newest(r, 'PING').commandId, inner = (r.g as any), record = inner.commanding.sim;
