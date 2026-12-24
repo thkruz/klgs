@@ -1,0 +1,50 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A36"
+ ],
+ "about": "Receive IF and transmit sample both go to the single analyzer input without a selector.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L058"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "pad-20db",
+     "port": "Output"
+    },
+    "to": {
+     "unit": "spectrum-analyzer",
+     "port": "RF input"
+    },
+    "signalClass": "RF",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "port-used-twice",
+   "severity": "error",
+   "units": [
+    "spectrum-analyzer"
+   ],
+   "ports": [
+    "spectrum-analyzer:RF input"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {}
+  }
+ ]
+}

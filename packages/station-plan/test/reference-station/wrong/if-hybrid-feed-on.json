@@ -1,0 +1,50 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A21"
+ ],
+ "about": "The LNB supply of the IF splitter is switched on and puts DC on the filter chain.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "if-hybrid",
+   "port": "Splitter input",
+   "values": {
+    "dc": {
+     "role": "supplies",
+     "volts": 15
+    }
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "value-unknown",
+   "severity": "info",
+   "units": [
+    "notch-filter"
+   ],
+   "ports": [
+    "notch-filter:Port 2"
+   ],
+   "links": [],
+   "values": {
+    "missing": "paths.dc"
+   }
+  },
+  {
+   "code": "dc-feed-without-load",
+   "severity": "warning",
+   "units": [
+    "if-hybrid"
+   ],
+   "ports": [
+    "if-hybrid:Splitter input"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

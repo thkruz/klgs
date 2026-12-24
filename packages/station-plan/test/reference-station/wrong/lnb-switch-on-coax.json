@@ -1,0 +1,102 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A22",
+  "A23"
+ ],
+ "about": "The feed switch has coax jacks and its cables to the LNB waveguide flanges are typed as coax.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "lnb-plate",
+   "port": "Waveguide A",
+   "values": {
+    "connector": "N",
+    "gender": "female",
+    "signalClass": "RF",
+    "impedanceOhm": 50
+   }
+  },
+  {
+   "op": "setPort",
+   "model": "lnb-plate",
+   "port": "Waveguide B",
+   "values": {
+    "connector": "N",
+    "gender": "female",
+    "signalClass": "RF",
+    "impedanceOhm": 50
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "lnb-plate",
+    "lnb.A"
+   ],
+   "ports": [
+    "lnb.A:Waveguide input"
+   ],
+   "links": [
+    "L041"
+   ],
+   "values": {}
+  },
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "lnb-plate",
+    "lnb.B"
+   ],
+   "ports": [
+    "lnb.B:Waveguide input"
+   ],
+   "links": [
+    "L043"
+   ],
+   "values": {}
+  },
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "lnb-plate",
+    "lnb.A"
+   ],
+   "ports": [
+    "lnb.A:Waveguide input"
+   ],
+   "links": [
+    "L041"
+   ],
+   "values": {
+    "fromClass": "RF",
+    "toClass": "waveguide"
+   }
+  },
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "lnb-plate",
+    "lnb.B"
+   ],
+   "ports": [
+    "lnb.B:Waveguide input"
+   ],
+   "links": [
+    "L043"
+   ],
+   "values": {
+    "fromClass": "RF",
+    "toClass": "waveguide"
+   }
+  }
+ ]
+}

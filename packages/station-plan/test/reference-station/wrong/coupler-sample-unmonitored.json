@@ -1,0 +1,41 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A36"
+ ],
+ "about": "The only transmit sample port is not connected to anything.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L057"
+  }
+ ],
+ "expect": [
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "coupler"
+   ],
+   "ports": [
+    "coupler:Sample port"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "pad-20db"
+   ],
+   "ports": [
+    "pad-20db:Input"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

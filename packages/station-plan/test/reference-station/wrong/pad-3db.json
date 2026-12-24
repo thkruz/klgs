@@ -1,0 +1,64 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A11",
+  "A61"
+ ],
+ "about": "A 3 dB pad sits where 20 dB is needed.",
+ "patch": [
+  {
+   "op": "setPathGain",
+   "model": "pad-drive",
+   "from": "Input",
+   "to": "Output",
+   "gainDb": {
+    "min": -3,
+    "max": -3
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "level-over-limit",
+   "severity": "error",
+   "units": [
+    "upconverter.A",
+    "pad-drive.A",
+    "hpa.A"
+   ],
+   "ports": [
+    "hpa.A:RF input (J7)"
+   ],
+   "links": [
+    "L012"
+   ],
+   "values": {
+    "worstDbm": 25.69,
+    "limitDbm": 15.0,
+    "overDb": 10.69
+   }
+  },
+  {
+   "code": "level-over-limit",
+   "severity": "error",
+   "units": [
+    "upconverter.B",
+    "pad-drive.B",
+    "hpa.B"
+   ],
+   "ports": [
+    "hpa.B:RF input (J7)"
+   ],
+   "links": [
+    "L016"
+   ],
+   "values": {
+    "worstDbm": 25.15,
+    "limitDbm": 15.0,
+    "overDb": 10.15
+   }
+  }
+ ]
+}

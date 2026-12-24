@@ -1,0 +1,74 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A07",
+  "A14"
+ ],
+ "about": "There is no test path from the uplink to the receive side.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L013"
+  },
+  {
+   "op": "removeLink",
+   "id": "L017"
+  },
+  {
+   "op": "removeLink",
+   "id": "L018"
+  }
+ ],
+ "expect": [
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "loop-translator"
+   ],
+   "ports": [
+    "loop-translator:RF input A"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "loop-translator"
+   ],
+   "ports": [
+    "loop-translator:RF input B"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "loop-translator"
+   ],
+   "ports": [
+    "loop-translator:RF output"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "lnb-plate"
+   ],
+   "ports": [
+    "lnb-plate:Test signal input"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

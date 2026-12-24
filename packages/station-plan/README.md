@@ -103,3 +103,7 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 - Switch positions are all tried, whatever `position` says. `switch-cuts-off` is information that names the transmitters and receivers that the set position cuts off from the antenna feed.
 
 `countFindings` counts by code and port, for a comparison with a reviewed list.
+
+## Reference station
+
+`test/reference-station` holds a complete C-band station with 85 units and 197 links, and 52 wrong versions of it as patches. It names no maker or product. Values that no source gives are marked `assumed`. Each patch lists the findings it must give, and the tests compare them.

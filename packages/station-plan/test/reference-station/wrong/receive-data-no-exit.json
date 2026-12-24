@@ -1,0 +1,29 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A30"
+ ],
+ "about": "A receive modem has no network cable, so its packets go nowhere.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L087"
+  }
+ ],
+ "expect": [
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "rx-modem.A"
+   ],
+   "ports": [
+    "rx-modem.A:10/100 Ethernet"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A01"
+ ],
+ "about": "Both LNBs take 4500 to 4800 MHz; the received signal is lower.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "lnb",
+   "port": "Waveguide input",
+   "values": {
+    "frequencyMHz": [
+     4500,
+     4800
+    ]
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "frequency-range-mismatch",
+   "severity": "error",
+   "units": [
+    "lnb.A"
+   ],
+   "ports": [
+    "lnb.A:Waveguide input"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "frequency-range-mismatch",
+   "severity": "error",
+   "units": [
+    "lnb.B"
+   ],
+   "ports": [
+    "lnb.B:Waveguide input"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

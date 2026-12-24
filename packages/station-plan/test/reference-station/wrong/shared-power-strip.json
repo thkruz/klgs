@@ -1,0 +1,50 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [],
+ "about": "Both upconverters are on the same power strip.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L153"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "pdu.A",
+     "port": "Outlet 14"
+    },
+    "to": {
+     "unit": "upconverter.B",
+     "port": "AC power inlet"
+    },
+    "signalClass": "power",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "shared-single-point",
+   "severity": "info",
+   "units": [
+    "upconverter.A",
+    "upconverter.B",
+    "pdu.A"
+   ],
+   "ports": [],
+   "links": [
+    "X1"
+   ],
+   "values": {
+    "feed": "power:pdu.A"
+   }
+  }
+ ]
+}

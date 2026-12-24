@@ -1,0 +1,41 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A20"
+ ],
+ "about": "No separate tap brings the beacon to the antenna controller.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L084"
+  }
+ ],
+ "expect": [
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "acu"
+   ],
+   "ports": [
+    "acu:RF input (J11)"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "pad-match"
+   ],
+   "ports": [
+    "pad-match:Output"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

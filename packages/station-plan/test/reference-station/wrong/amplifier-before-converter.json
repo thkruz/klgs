@@ -1,0 +1,190 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [],
+ "about": "The transmit IF goes into the amplifier pad; the upconverter follows the amplifier.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L010"
+  },
+  {
+   "op": "removeLink",
+   "id": "L011"
+  },
+  {
+   "op": "removeLink",
+   "id": "L019"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "splitter-2way",
+     "port": "Output 1"
+    },
+    "to": {
+     "unit": "pad-drive.A",
+     "port": "Input"
+    },
+    "signalClass": "IF",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X2",
+    "from": {
+     "unit": "hpa.A",
+     "port": "RF output (J8)"
+    },
+    "to": {
+     "unit": "upconverter.A",
+     "port": "IF input"
+    },
+    "signalClass": "waveguide",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": 0,
+    "bidirectional": false,
+    "lossBasis": "assumed"
+   }
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X3",
+    "from": {
+     "unit": "upconverter.A",
+     "port": "RF output"
+    },
+    "to": {
+     "unit": "wg-section-a",
+     "port": "Amplifier end"
+    },
+    "signalClass": "RF",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "chain-order",
+   "severity": "error",
+   "units": [
+    "hpa.A",
+    "upconverter.A"
+   ],
+   "ports": [
+    "hpa.A:RF output (J8)",
+    "upconverter.A:IF input"
+   ],
+   "links": [
+    "X2"
+   ],
+   "values": {
+    "expected": [
+     "upconverter",
+     "high-power-amplifier"
+    ]
+   }
+  },
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "hpa.A",
+    "upconverter.A"
+   ],
+   "ports": [
+    "hpa.A:RF output (J8)",
+    "upconverter.A:IF input"
+   ],
+   "links": [
+    "X2"
+   ],
+   "values": {}
+  },
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.A",
+    "wg-section-a"
+   ],
+   "ports": [
+    "upconverter.A:RF output",
+    "wg-section-a:Amplifier end"
+   ],
+   "links": [
+    "X3"
+   ],
+   "values": {}
+  },
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "hpa.A",
+    "upconverter.A"
+   ],
+   "ports": [
+    "hpa.A:RF output (J8)",
+    "upconverter.A:IF input"
+   ],
+   "links": [
+    "X2"
+   ],
+   "values": {}
+  },
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.A",
+    "wg-section-a"
+   ],
+   "ports": [
+    "upconverter.A:RF output",
+    "wg-section-a:Amplifier end"
+   ],
+   "links": [
+    "X3"
+   ],
+   "values": {}
+  },
+  {
+   "code": "frequency-range-mismatch",
+   "severity": "error",
+   "units": [
+    "hpa.A"
+   ],
+   "ports": [
+    "hpa.A:RF input (J7)"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "chain-order",
+   "severity": "error",
+   "units": [
+    "loop-translator"
+   ],
+   "ports": [
+    "loop-translator:RF input A"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

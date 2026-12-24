@@ -1,0 +1,81 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [],
+ "about": "A 10 MHz output goes into the receive splitter input.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L047"
+  },
+  {
+   "op": "removeLink",
+   "id": "L069"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "ref-switch",
+     "port": "10 MHz out 5"
+    },
+    "to": {
+     "unit": "if-hybrid",
+     "port": "Splitter input"
+    },
+    "signalClass": "10MHz",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "ref-switch",
+    "if-hybrid"
+   ],
+   "ports": [
+    "ref-switch:10 MHz out 5",
+    "if-hybrid:Splitter input"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {
+    "fromClass": "10MHz",
+    "toClass": "IF"
+   }
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "notch-filter"
+   ],
+   "ports": [
+    "notch-filter:Port 2"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "spectrum-analyzer"
+   ],
+   "ports": [
+    "spectrum-analyzer:External reference in"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

@@ -1,0 +1,242 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A10",
+  "A11"
+ ],
+ "about": "The upconverter output is a waveguide flange rated +46 dBm, cabled straight to the N jack of the amplifier input.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "upconverter",
+   "port": "RF output",
+   "values": {
+    "connector": "CPR-137G",
+    "gender": null,
+    "signalClass": "waveguide",
+    "impedanceOhm": null
+   }
+  },
+  {
+   "op": "setPathGain",
+   "model": "upconverter",
+   "from": "IF input",
+   "to": "RF output",
+   "gainDb": {
+    "min": 0,
+    "max": 70
+   },
+   "saturationDbm": 46.0
+  },
+  {
+   "op": "removeLink",
+   "id": "L011"
+  },
+  {
+   "op": "removeLink",
+   "id": "L012"
+  },
+  {
+   "op": "removeLink",
+   "id": "L015"
+  },
+  {
+   "op": "removeLink",
+   "id": "L016"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "upconverter.A",
+     "port": "RF output"
+    },
+    "to": {
+     "unit": "hpa.A",
+     "port": "RF input (J7)"
+    },
+    "signalClass": "waveguide",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": 0,
+    "bidirectional": false,
+    "lossBasis": "assumed"
+   }
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X2",
+    "from": {
+     "unit": "upconverter.B",
+     "port": "RF output"
+    },
+    "to": {
+     "unit": "hpa.B",
+     "port": "RF input (J7)"
+    },
+    "signalClass": "waveguide",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": 0,
+    "bidirectional": false,
+    "lossBasis": "assumed"
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.A",
+    "hpa.A"
+   ],
+   "ports": [
+    "upconverter.A:RF output",
+    "hpa.A:RF input (J7)"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {}
+  },
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.B",
+    "hpa.B"
+   ],
+   "ports": [
+    "upconverter.B:RF output",
+    "hpa.B:RF input (J7)"
+   ],
+   "links": [
+    "X2"
+   ],
+   "values": {}
+  },
+  {
+   "code": "level-over-limit",
+   "severity": "error",
+   "units": [
+    "upconverter.A",
+    "hpa.A"
+   ],
+   "ports": [
+    "hpa.A:RF input (J7)"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {
+    "worstDbm": 46.0,
+    "limitDbm": 15.0,
+    "overDb": 31.0
+   }
+  },
+  {
+   "code": "level-over-limit",
+   "severity": "error",
+   "units": [
+    "upconverter.B",
+    "hpa.B"
+   ],
+   "ports": [
+    "hpa.B:RF input (J7)"
+   ],
+   "links": [
+    "X2"
+   ],
+   "values": {
+    "worstDbm": 46.0,
+    "limitDbm": 15.0,
+    "overDb": 31.0
+   }
+  },
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.A",
+    "hpa.A"
+   ],
+   "ports": [
+    "upconverter.A:RF output",
+    "hpa.A:RF input (J7)"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {}
+  },
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.B",
+    "hpa.B"
+   ],
+   "ports": [
+    "upconverter.B:RF output",
+    "hpa.B:RF input (J7)"
+   ],
+   "links": [
+    "X2"
+   ],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "pad-drive.A"
+   ],
+   "ports": [
+    "pad-drive.A:Input"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "pad-drive.A"
+   ],
+   "ports": [
+    "pad-drive.A:Output"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "pad-drive.B"
+   ],
+   "ports": [
+    "pad-drive.B:Input"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "pad-drive.B"
+   ],
+   "ports": [
+    "pad-drive.B:Output"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

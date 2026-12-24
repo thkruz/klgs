@@ -1,0 +1,64 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A73"
+ ],
+ "about": "Both amplifiers blow into one duct.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L035"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "hpa.B",
+     "port": "Hot air outlet"
+    },
+    "to": {
+     "unit": "exhaust-section-a",
+     "port": "Duct collar, amplifier end"
+    },
+    "signalClass": "air",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "port-used-twice",
+   "severity": "error",
+   "units": [
+    "hpa.A",
+    "hpa.B",
+    "exhaust-section-a"
+   ],
+   "ports": [
+    "exhaust-section-a:Duct collar, amplifier end"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "exhaust-section-b"
+   ],
+   "ports": [
+    "exhaust-section-b:Duct collar, amplifier end"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A18"
+ ],
+ "about": "The backup upconverter gets no 10 MHz.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L071"
+  }
+ ],
+ "expect": [
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "upconverter.B"
+   ],
+   "ports": [
+    "upconverter.B:10 MHz input"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}
