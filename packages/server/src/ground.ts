@@ -1206,8 +1206,9 @@ export class Ground implements ReplayHost {
     // 'cable' is the radio that is not modeled: the ENGINEERING link, or a schedule whose contacts are not real passes.
     if (!s.link || !this.filesOn(s) || (s.radio && !s.radio.isTwoWay)) return false;
     const contact = s.tm.contact();
-    // The craft's own rule (PROTOCOL.md): in ENGINEERING link mode packets flow out of contact too, and its contact flag still follows the schedule.
-    return contact.fresh && (contact.yes || s.tm.linkMode() === 'ENGINEERING');
+    // The craft's own rules (PROTOCOL.md): in ENGINEERING link mode packets flow out of contact too, and its contact flag still
+    // follows the schedule. One that `listensAlways` hears the ground whenever it is heard itself.
+    return contact.fresh && (contact.yes || s.tm.linkMode() === 'ENGINEERING' || s.hello.capabilities.link.listensAlways === true);
   }
   private acceptFilePdu(id: TargetId, bytes: Uint8Array, fromFrame: boolean) {
     // A recording has no transactions.
