@@ -1,7 +1,7 @@
 import type { FindingCode } from './codes';
 import { CODES } from './codes';
 import { isKind } from './kinds';
-import type { Finding, InternalPath, Json, Link, Model, Port, Severity, StationPlan, Unit } from './types';
+import type { Finding, InternalPath, Json, Link, Model, Port, Severity, StationPlan, SupplyKind, Unit } from './types';
 
 /** One port of one unit. */
 export interface PortNode { key: string; unit: Unit; model: Model; port: Port; links: Link[] }
@@ -9,10 +9,12 @@ export interface PortNode { key: string; unit: Unit; model: Model; port: Port; l
 /** A link in the direction its signal takes. */
 export interface Flow { link: Link; from: PortNode; to: PortNode }
 
-const CARRIER = ['IF', 'RF', 'waveguide', '10MHz'];
+const SIGNAL = ['IF', 'RF', 'waveguide'];
+const CARRIER = [...SIGNAL, '10MHz'];
 
 export const isCarrier = (f: Flow) => CARRIER.includes(f.from.port.signalClass ?? f.link.signalClass ?? f.to.port.signalClass ?? '');
 export const isReference = (n: PortNode) => n.port.signalClass === '10MHz';
+export const isSignal = (n: PortNode) => SIGNAL.includes(n.port.signalClass ?? '');
 
 /** The plan with its references resolved. Links with an unknown end are left out. */
 export class Graph {
@@ -38,11 +40,11 @@ export class Graph {
       if (!from || !to) continue;
       this.joints.push({ link, from, to });
       const [a, b] = [from.port.direction, to.port.direction];
-      if (a === b && (a === 'in' || a === 'out')) continue;
-      const flow = a === 'in' || b === 'out' ? { link, from: to, to: from } : { link, from, to };
-      this.addFlow(flow);
+      const ahead = a !== 'in' && b !== 'out', back = a !== 'out' && b !== 'in';
       // The antenna feed both radiates and receives.
-      if (isKind(from.model.kind, 'feed') || isKind(to.model.kind, 'feed')) this.addFlow({ link, from: flow.to, to: flow.from });
+      const both = [from, to].some((n) => isKind(n.model.kind, 'feed')) || (ahead && back && (link.bidirectional || (a === 'bidirectional' && b === 'bidirectional')));
+      if (ahead || (back && both)) this.addFlow({ link, from, to });
+      if (back ? both || !ahead : ahead && both) this.addFlow({ link, from: to, to: from });
     }
   }
 
@@ -57,8 +59,15 @@ export class Graph {
   partners(n: PortNode): PortNode[] {
     return this.joints.flatMap((j) => j.from === n ? [j.to] : j.to === n ? [j.from] : []);
   }
+  /**
+   * Whether a port sends something of its own. A port without an internal path does. A bidirectional port that only
+   * takes a signal into the unit does not, so that nothing is sent back to where it came from.
+   */
+  isSource(n: PortNode): boolean {
+    return isKind(n.model.kind, 'feed') || !n.model.paths.some((p) => p.carries === null && (p.to === n.port.id || p.from === n.port.id));
+  }
   /** Internal paths into a port, for a signal or for one kind of supply. */
-  pathsTo(n: PortNode, carries?: string): { path: InternalPath; from: PortNode }[] {
+  pathsTo(n: PortNode, carries?: SupplyKind): { path: InternalPath; from: PortNode }[] {
     return n.model.paths
       .filter((p) => p.to === n.port.id && (carries === undefined ? p.carries === null : p.carries?.includes(carries)))
       .flatMap((path) => { const from = this.node(n.unit.id, path.from); return from ? [{ path, from }] : []; });
@@ -99,9 +108,9 @@ export class Report {
     this.unknowns.set(key, entry);
   }
 
-  /** Ports with an error of one of these codes. */
-  errorPorts(codes: FindingCode[]): Set<string> {
-    return new Set([...this.found.values()].filter((f) => f.severity === 'error' && codes.includes(f.code)).flatMap((f) => f.ports));
+  /** Ports with a finding of one of these codes. */
+  portsWith(codes: FindingCode[], severities: Severity[] = ['error']): Set<string> {
+    return new Set([...this.found.values()].filter((f) => severities.includes(f.severity) && codes.includes(f.code)).flatMap((f) => f.ports));
   }
 
   list(): Finding<FindingCode>[] {

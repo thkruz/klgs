@@ -2,23 +2,41 @@ import { dbToLinearPower, linearPowerToDb } from '@klgs/equipment/db';
 import { isCarrier, type Flow, type Graph, type PortNode, type Report } from './graph';
 import { isKind } from './kinds';
 import { classConflict, isRfIntoIf } from './mating';
-import type { InternalPath, Link, Range } from './types';
+import type { FindingCode } from './codes';
+import type { Basis, InternalPath, Link, Range, Severity, Unit } from './types';
 
 /** A value that is not known and keeps a level from being known. */
 export interface Cause { node: PortNode; missing: string; link?: Link }
-export interface AssumedValue { port: string; value: string; basis: string; [key: string]: string }
+/** A value that is not stated by a source, with the port, unit or link it belongs to. */
+export type AssumedValue = Record<string, string>;
+export type Protection = 'outputLimitDbm' | 'tripDbm';
+
+/** The value as a list, empty when a source states it. */
+export const unlessStated = (place: Record<string, string>, value: string, basis: Basis | undefined): AssumedValue[] =>
+  basis === 'stated' ? [] : [{ ...place, value, basis: basis ?? 'not-stated' }];
+
+/** The frequencies of one source. */
+export interface Band {
+  source: string;
+  /** All that the source can send, or null when that is not known. */
+  range: Range | null;
+  /** What the source is set to send, or null when the plan does not say. */
+  inUse: Range | null;
+}
 
 /**
  * What can arrive at or leave a port, all carriers together, dBm.
  * The upper values are limits: every stage at its highest gain, and an unknown loss of a passive part or cable counted as zero.
  */
 export interface Signal {
-  /** `broken`: an error is reported upstream, so the frequencies say nothing more. */
-  range: Range | null | 'broken';
+  /** A band is left out after an error with its frequencies is reported. */
+  bands: Band[];
   /** Highest level with no output limit and no trip. */
   free: number | null;
   /** Highest level that the output limits allow. */
   limited: number | null;
+  /** Highest level that the trips allow. */
+  tripped: number | null;
   /** Highest level before every protection has acted. */
   reach: number | null;
   /** Lowest level: every stage at its lowest gain and one source on. */
@@ -27,40 +45,46 @@ export interface Signal {
   minCauses: Cause[];
   /** The last amplifier passed, or several after a combiner. */
   amplifiers: string[];
-  reliesOn: string[];
+  protections: Protection[];
   /** Units passed since the stage that sets the highest level. */
   via: string[];
+  /** Assumed values behind the highest level, behind the protections and behind the lowest level. */
   assumed: AssumedValue[];
+  assumedProtection: AssumedValue[];
+  assumedLow: AssumedValue[];
   lossCountedAsZero: string[];
 }
 
-const union = <T>(lists: T[][]) => [...new Set(lists.flat())];
+/** The members of all lists, each once. */
+export const union = <T>(lists: T[][]): T[] => [...new Map(lists.flat().map((x) => [typeof x === 'string' ? x : JSON.stringify(x), x])).values()];
 
-function merge(signals: Signal[], level: Pick<Signal, 'free' | 'limited' | 'reach'>): Signal {
-  const ranges = signals.map((s) => s.range).filter((r) => r !== 'broken');
-  const known = ranges.filter((r) => r !== null);
+type Level = 'free' | 'limited' | 'tripped' | 'reach';
+
+function merge(signals: Signal[], level: Pick<Signal, Level>): Signal {
   const lows = signals.map((s) => s.min);
   return {
     ...level,
-    range: !ranges.length ? 'broken' : known.length < ranges.length ? null : [Math.min(...known.map((r) => r[0])), Math.max(...known.map((r) => r[1]))],
+    bands: union(signals.map((s) => s.bands)),
     min: lows.includes(null) ? null : Math.min(...lows as number[]),
-    maxCauses: union(signals.map((s) => s.maxCauses)),
-    minCauses: union(signals.map((s) => s.minCauses)),
+    maxCauses: [...new Set(signals.flatMap((s) => s.maxCauses))],
+    minCauses: [...new Set(signals.flatMap((s) => s.minCauses))],
     amplifiers: union(signals.map((s) => s.amplifiers)),
-    reliesOn: union(signals.map((s) => s.reliesOn)),
+    protections: union(signals.map((s) => s.protections)),
     via: union(signals.map((s) => s.via)),
-    assumed: [...new Map(signals.flatMap((s) => s.assumed).map((a) => [JSON.stringify(a), a])).values()],
+    assumed: union(signals.map((s) => s.assumed)),
+    assumedProtection: union(signals.map((s) => s.assumedProtection)),
+    assumedLow: union(signals.map((s) => s.assumedLow)),
     lossCountedAsZero: union(signals.map((s) => s.lossCountedAsZero)),
   };
 }
 
 function combine(signals: Signal[], how: (levels: number[]) => number): Signal {
   if (signals.length === 1) return signals[0]!;
-  const of = (key: 'free' | 'limited' | 'reach') => {
+  const of = (key: Level) => {
     const levels = signals.map((s) => s[key]);
     return levels.includes(null) ? null : how(levels as number[]);
   };
-  return merge(signals, { free: of('free'), limited: of('limited'), reach: of('reach') });
+  return merge(signals, { free: of('free'), limited: of('limited'), tripped: of('tripped'), reach: of('reach') });
 }
 
 /** Signals that are present together: their average powers add. */
@@ -69,19 +93,24 @@ const together = (signals: Signal[]) => combine(signals, (l) => linearPowerToDb(
 const oneOf = (signals: Signal[]) => combine(signals, (l) => Math.max(...l));
 
 export const isInside = (r: Range, port: Range) => r[0] >= port[0] && r[1] <= port[1];
+/** The common part. Two ranges that only touch have none. */
 function overlap(a: Range, b: Range): Range | null {
   const r: Range = [Math.max(a[0], b[0]), Math.min(a[1], b[1])];
-  return r[0] <= r[1] ? r : null;
+  return r[0] < r[1] ? r : null;
 }
+const hull = (ranges: Range[]): [number, number] => [Math.min(...ranges.map((r) => r[0])), Math.max(...ranges.map((r) => r[1]))];
 
 /** The oscillator frequency in use, or `wrong` when the model does not offer it. */
 export function oscillator(n: PortNode): number | null | 'wrong' {
   const { loMHz, loOptionsMHz } = n.model;
-  const set = n.unit.settings.loMHz as number | null | undefined;
+  const set = n.unit.settings.loMHz;
   if (set === null || set === undefined) return loMHz ?? (loOptionsMHz?.length === 1 ? loOptionsMHz[0]! : null);
   const offered = loOptionsMHz ?? (loMHz === null ? null : [loMHz]);
   return offered && !offered.includes(set) ? 'wrong' : set;
 }
+
+/** The output limit of an amplifier as far as it acts. */
+export const outputLimit = (unit: Unit): number | null => unit.settings.levelControl === false ? null : unit.settings.outputLimitDbm ?? null;
 
 /** Follows every signal through the station. Each port has a signal that arrives by its links and one that leaves by them. */
 export class Signals {
@@ -98,7 +127,7 @@ export class Signals {
       const parts = flows.flatMap((f) => { const s = this.outOf(f.from); return s ? [this.throughLink(f, s)] : []; });
       if (!parts.length) return undefined;
       const s = together(parts);
-      return { ...s, range: this.accepted(n, s, flows) };
+      return { ...s, bands: this.accepted(n, s.bands, flows) };
     });
   }
 
@@ -106,7 +135,7 @@ export class Signals {
   outOf(n: PortNode): Signal | undefined {
     return this.once(this.leaving, 'out', n, () => {
       const paths = this.graph.pathsTo(n);
-      if (!paths.length) return this.source(n);
+      if (!paths.length) return this.graph.isSource(n) ? this.source(n) : undefined;
       const amplifier = isKind(n.model.kind, 'amplifier');
       const parts = paths.flatMap(({ path, from }) => {
         // An amplifier can give its full power whatever the plan says about its input.
@@ -134,8 +163,8 @@ export class Signals {
 
   private nothingKnown(n: PortNode): Signal {
     return {
-      range: 'broken', free: null, limited: null, reach: null, min: null, maxCauses: [], minCauses: [],
-      amplifiers: [], reliesOn: [], via: [n.unit.id], assumed: [], lossCountedAsZero: [],
+      bands: [], free: null, limited: null, tripped: null, reach: null, min: null, maxCauses: [], minCauses: [],
+      amplifiers: [], protections: [], via: [n.unit.id], assumed: [], assumedProtection: [], assumedLow: [], lossCountedAsZero: [],
     };
   }
 
@@ -143,38 +172,60 @@ export class Signals {
     const { levelDbm, frequencyMHz } = n.port;
     const max = levelDbm?.max ?? null, min = levelDbm?.min ?? null;
     if (frequencyMHz === null) this.report.unknown(n, 'frequencyMHz');
+    const set = n.port.signalClass === '10MHz' ? null : n.unit.settings.frequencyMHz ?? null;
+    // A setting outside the range is reported with the settings. It can also belong to another port of the unit.
+    const inUse = set && (frequencyMHz === null || isInside(set, frequencyMHz)) ? set : null;
+    const known = (value: 'max' | 'min') => levelDbm?.[value] == null ? [] : unlessStated({ port: n.key }, `levelDbm.${value}`, levelDbm.basis);
     const s: Signal = {
-      ...this.nothingKnown(n), range: frequencyMHz, free: max, limited: max, reach: max, min,
+      ...this.nothingKnown(n), bands: [{ source: n.key, range: frequencyMHz, inUse }], free: max, limited: max, tripped: max, reach: max, min,
       maxCauses: max === null ? [{ node: n, missing: 'levelDbm.max' }] : [],
       minCauses: min === null ? [{ node: n, missing: 'levelDbm.min' }] : [],
-      assumed: max !== null && levelDbm!.basis !== 'stated' ? [{ port: n.key, value: 'levelDbm.max', basis: levelDbm!.basis }] : [],
+      assumed: known('max'), assumedLow: known('min'),
     };
     return isKind(n.model.kind, 'amplifier') ? this.protect(n, s) : s;
   }
 
   private throughLink(f: Flow, s: Signal): Signal {
     const loss = f.link.lossDb;
+    const assumed = loss === null ? [] : unlessStated({ link: f.link.id }, 'lossDb', f.link.lossBasis);
     const less = (v: number | null) => v === null ? null : v - (loss ?? 0);
     const out = classConflict(f) || isRfIntoIf(f.from.port, f.to.port) || (s.amplifiers.length && isKind(f.to.model.kind, 'upconverter'));
     return {
-      ...s, range: out ? 'broken' : s.range,
-      free: less(s.free), limited: less(s.limited), reach: less(s.reach),
+      ...s, bands: out ? [] : s.bands,
+      free: less(s.free), limited: less(s.limited), tripped: less(s.tripped), reach: less(s.reach),
       min: loss === null ? null : less(s.min),
       minCauses: loss === null ? [...s.minCauses, { node: f.to, missing: 'lossDb', link: f.link }] : s.minCauses,
+      assumed: union([s.assumed, assumed]), assumedLow: union([s.assumedLow, assumed]),
       lossCountedAsZero: loss === null ? [...s.lossCountedAsZero, `link ${f.link.id}`] : s.lossCountedAsZero,
     };
   }
 
   /** Checks the frequencies that arrive at a port and returns those that go on. */
-  private accepted(n: PortNode, s: Signal, flows: Flow[]): Signal['range'] {
+  private accepted(n: PortNode, bands: Band[], flows: Flow[]): Band[] {
+    return this.fitting(n, bands, flows.map((f) => f.link), (b) => ['frequency-range-mismatch', b.inUse ? 'info' : 'warning']);
+  }
+
+  /** The bands cut to the range of a port. Those that do not fit at all are reported and left out. */
+  private fitting(n: PortNode, bands: Band[], links: Link[], partly: (b: Band) => [FindingCode, Severity]): Band[] {
     const port = n.port.frequencyMHz;
-    if (s.range === 'broken') return 'broken';
-    if (port === null) { this.report.unknown(n, 'frequencyMHz'); return s.range; }
-    if (s.range === null) return port;
-    if (isInside(s.range, port)) return s.range;
-    const both = overlap(s.range, port);
-    this.report.add('frequency-range-mismatch', 'error', [n], flows.map((f) => f.link), { signalMHz: [...s.range], portMHz: [...port], overlapMHz: both && [...both] });
-    return both ?? 'broken';
+    if (port === null) { if (bands.length) this.report.unknown(n, 'frequencyMHz'); return bands; }
+    const wrong = new Map<string, Band[]>();
+    const note = (b: Band, code: FindingCode, severity: Severity) => { const k = `${code} ${severity}`; wrong.set(k, [...wrong.get(k) ?? [], b]); };
+    const kept = bands.flatMap((b): Band[] => {
+      const common = b.range && (isInside(b.range, port) ? b.range : overlap(b.range, port));
+      if ((b.inUse && !isInside(b.inUse, port)) || (b.range && !common)) { note(b, 'frequency-range-mismatch', 'error'); return []; }
+      if (b.range && common !== b.range) note(b, ...partly(b));
+      return [{ ...b, range: common ?? port }];
+    });
+    for (const [key, of] of wrong) {
+      const [code, severity] = key.split(' ') as [FindingCode, Severity];
+      const ranges = of.flatMap((b) => b.range ? [b.range] : []), used = of.flatMap((b) => b.inUse ? [b.inUse] : []);
+      const signal = hull(ranges.length ? ranges : used), both = overlap(signal, port);
+      this.report.add(code, severity, [n], links, {
+        signalMHz: signal, portMHz: [...port], overlapMHz: both && [...both], sources: of.map((b) => b.source), ...(used.length > 0 && { inUseMHz: hull(used) }),
+      });
+    }
+    return kept;
   }
 
   private throughPath(n: PortNode, path: InternalPath, s: Signal): Signal {
@@ -188,66 +239,65 @@ export class Signals {
     };
     const free = raise(s.free);
     const atMost = most !== null && free === most;
-    const mostBasis = path.saturationDbm !== null ? path.basis.saturationDbm ?? 'not-stated' : n.port.levelDbm?.basis ?? 'not-stated';
+    const cap = path.saturationDbm !== null ? unlessStated({ port: n.key }, 'saturationDbm', path.basis.saturationDbm) : unlessStated({ port: n.key }, 'levelDbm.max', n.port.levelDbm?.basis);
+    const gainBasis = gain === null ? [] : unlessStated({ port: n.key }, 'gainDb', path.basis.gainDb);
     const noGain: Cause[] = gain === null ? [{ node: n, missing: 'gainDb' }] : [];
     const lowest = s.min === null || gain === null ? null : s.min + gain.min;
     const out: Signal = {
       ...s,
-      range: this.passed(n, path, s.range),
-      free, limited: raise(s.limited), reach: raise(s.reach),
+      bands: this.passed(n, path, s.bands),
+      free, limited: raise(s.limited), tripped: raise(s.tripped), reach: raise(s.reach),
       min: lowest === null || most === null ? lowest : Math.min(lowest, most),
       maxCauses: free !== null ? [] : [...s.maxCauses, ...(passive ? [] : noGain)],
       minCauses: [...s.minCauses, ...noGain],
       via: atMost ? [n.unit.id] : union([s.via, [n.unit.id]]),
-      assumed: !atMost ? s.assumed : mostBasis === 'stated' ? [] : [{ port: n.key, value: path.saturationDbm !== null ? 'saturationDbm' : 'levelDbm.max', basis: mostBasis }],
+      assumed: atMost ? cap : union([s.assumed, gainBasis]), assumedLow: union([s.assumedLow, gainBasis]),
       lossCountedAsZero: atMost ? [] : passive && gain === null ? [...s.lossCountedAsZero, `${n.unit.id}:${path.from} to ${path.to}`] : s.lossCountedAsZero,
     };
     return isKind(n.model.kind, 'amplifier') ? this.protect(n, out) : out;
   }
 
-  /** Applies the output limit and the trip of an amplifier. When both exist the limit can fail, and the trip then acts. */
+  /**
+   * Applies the output limit and the trip of an amplifier. The limit is the upper stop of the level control, so it does
+   * nothing when that is off. When both exist the limit can fail, and the trip then acts.
+   */
   private protect(n: PortNode, s: Signal): Signal {
-    const limit = n.unit.settings.outputLimitDbm as number | null | undefined ?? null;
-    const trip = n.unit.settings.tripDbm as number | null | undefined ?? null;
+    const limit = outputLimit(n.unit), trip = n.unit.settings.tripDbm ?? null;
+    const protections: Protection[] = [...(limit === null ? [] : ['outputLimitDbm' as const]), ...(trip === null ? [] : ['tripDbm' as const])];
     const cap = (v: number | null, at: number | null) => at === null ? v : v === null ? at : Math.min(v, at);
     return {
-      ...s, limited: cap(s.free, limit), reach: cap(s.free, trip ?? limit), min: s.min === null ? null : cap(s.min, limit),
-      amplifiers: [n.unit.id],
-      reliesOn: [...(limit === null ? [] : ['outputLimitDbm']), ...(trip === null ? [] : ['tripDbm'])],
+      ...s, limited: cap(s.free, limit), tripped: cap(s.free, trip), reach: cap(s.free, trip ?? limit), min: s.min === null ? null : cap(s.min, limit),
+      amplifiers: [n.unit.id], protections,
+      assumedProtection: protections.flatMap((p) => unlessStated({ unit: n.unit.id }, p, n.unit.settingsBasis[p])),
     };
   }
 
   /** The frequencies after an internal path: converted, and cut to what the output passes. */
-  private passed(n: PortNode, path: InternalPath, r: Signal['range']): Signal['range'] {
-    if (r === 'broken' || r === null) return r === null ? n.port.frequencyMHz : r;
-    const port = n.port.frequencyMHz;
-    const converted = this.converted(n, path, r);
-    if (converted === 'broken') return 'broken';
-    if (converted === null || port === null) return converted ?? port;
-    if (isInside(converted, port)) return converted;
-    const both = overlap(converted, port);
-    this.report.add(both ? 'frequency-range-clipped' : 'frequency-range-mismatch', both ? 'info' : 'error', [n], [], {
-      signalMHz: [...converted], portMHz: [...port], overlapMHz: both && [...both],
-    });
-    return both ?? 'broken';
+  private passed(n: PortNode, path: InternalPath, bands: Band[]): Band[] {
+    if (!bands.length) return [];
+    const convert = this.conversion(n, path);
+    if (convert === 'wrong') return [];
+    const out = bands.map((b): Band => ({ ...b, range: b.range && convert && convert(b.range), inUse: b.inUse && convert && convert(b.inUse) }));
+    return this.fitting(n, out, [], () => ['frequency-range-clipped', 'info']);
   }
 
-  private converted(n: PortNode, path: InternalPath, r: Range): Signal['range'] {
+  /** What a path does to frequencies: null when that is not known, `wrong` for an oscillator setting that is reported elsewhere. */
+  private conversion(n: PortNode, path: InternalPath): ((r: Range) => Range) | null | 'wrong' {
     const { kind, offsetMHz, inverting } = n.model;
     if (isKind(kind, 'translator')) {
       if (offsetMHz === null) { this.report.unknown(n, 'offsetMHz'); return null; }
-      return [r[0] - offsetMHz, r[1] - offsetMHz];
+      return (r) => [r[0] - offsetMHz, r[1] - offsetMHz];
     }
     const up = isKind(kind, 'upconverter');
     const from = this.graph.node(n.unit.id, path.from)!;
     // A monitor port of a converter can give the input again.
-    if (!(up || isKind(kind, 'downconverter')) || (from.port.signalClass === 'IF') === (n.port.signalClass === 'IF')) return r;
+    if (!(up || isKind(kind, 'downconverter')) || (from.port.signalClass === 'IF') === (n.port.signalClass === 'IF')) return (r) => r;
     const lo = oscillator(n);
-    if (lo === 'wrong') return 'broken';
+    if (lo === 'wrong') return 'wrong';
     if (lo === null) this.report.unknown(n, 'loMHz');
     if (inverting === null) this.report.unknown(n, 'inverting');
     if (lo === null || inverting === null) return null;
-    if (inverting) return [lo - r[1], lo - r[0]];
-    return up ? [lo + r[0], lo + r[1]] : [r[0] - lo, r[1] - lo];
+    if (inverting) return (r) => [lo - r[1], lo - r[0]];
+    return up ? (r) => [lo + r[0], lo + r[1]] : (r) => [r[0] - lo, r[1] - lo];
   }
 }

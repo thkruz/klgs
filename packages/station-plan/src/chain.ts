@@ -1,8 +1,8 @@
 import type { FindingCode } from './codes';
-import { isCarrier, isReference, type Graph, type PortNode, type Report } from './graph';
-import { isKind } from './kinds';
+import { isCarrier, isSignal, type Graph, type PortNode, type Report } from './graph';
+import { isKind, isKnownKind } from './kinds';
 import { feedingPorts } from './supplies';
-import type { Json, StationPlan } from './types';
+import type { Json, Severity, StationPlan } from './types';
 
 /** Port keys with the side of the port: `in` for what arrives by a link, `out` for what leaves by one. */
 type Edges = Map<string, string[]>;
@@ -36,8 +36,6 @@ function signalChain(graph: Graph): Chain {
   return { forward, back, key, port: (k) => names.get(k)! };
 }
 
-const isSignal = (n: PortNode) => !isReference(n) && ['IF', 'RF', 'waveguide'].includes(n.port.signalClass ?? '');
-
 /** The ports where the transmit and receive chains start and end. */
 function chainEnds(graph: Graph) {
   const modems = graph.units.filter((u) => isKind(u.model.kind, 'modem'));
@@ -46,37 +44,86 @@ function chainEnds(graph: Graph) {
     modems,
     transmitters: modems.map((u) => linked(u.nodes, 'out')).filter((l) => l.length),
     receivers: modems.flatMap((u) => linked(u.nodes, 'in')),
+    /** Linked inputs of the other units that do something with a signal. */
+    inputs: graph.units.filter((u) => !isKind(u.model.kind, 'modem') && !isKind(u.model.kind, 'passive')).flatMap((u) => linked(u.nodes, 'in')),
     feeds: graph.units.filter((u) => isKind(u.model.kind, 'feed')).flatMap((u) => u.nodes),
   };
 }
 
+/** A passive part without a path to a port gives nothing there, so it is not a source. */
+const sends = (graph: Graph, n: PortNode) => n.port.direction !== 'in' && graph.isSource(n) && !isKind(n.model.kind, 'passive') || isKind(n.model.kind, 'feed');
+
 /** A break that one of these codes already explains is not reported again. */
 const BREAKS: FindingCode[] = ['unknown-end', 'required-port-open', 'signal-class-mismatch', 'output-to-output', 'input-to-input', 'port-used-twice', 'chain-order'];
 
-/** Every transmitter reaches the feed, and the feed reaches every receiver. */
-export function checkPaths(graph: Graph, report: Report): void {
+/** Every transmitter reaches the feed, the feed reaches every receiver, and every input of an active unit gets a signal. */
+export function checkPaths(graph: Graph, declaredOpen: Set<string>, report: Report): void {
   const { forward, back, key, port } = signalChain(graph);
-  const { modems, transmitters, receivers, feeds } = chainEnds(graph);
-  const explained = report.errorPorts(BREAKS);
-  const missing = (from: PortNode[], seen: Set<string>, values: Record<string, Json>) => {
-    if (![...seen].some((k) => explained.has(port(k)))) report.add('no-path', 'error', from, [], values);
+  const { modems, transmitters, receivers, inputs, feeds } = chainEnds(graph);
+  const explained = report.portsWith(BREAKS);
+  const missing = (from: PortNode[], seen: Set<string>, values: Record<string, Json>, severity: Severity = 'error') => {
+    if (![...seen].some((k) => explained.has(port(k)))) report.add('no-path', severity, from, [], values);
   };
+  /** An input where a signal is used up, such as that of an analyzer or a load. */
+  const sinks = new Set(graph.units.filter((u) => !isKind(u.model.kind, 'passive') || u.model.kind === 'load')
+    .flatMap((u) => u.nodes).filter((n) => !n.model.paths.some((p) => p.carries === null && p.from === n.port.id)).map((n) => key(n, 'in')));
+
   for (const ports of transmitters) {
-    const seen = reach(forward, ports.map((n) => key(n, 'out')));
-    if (!feeds.some((f) => seen.has(key(f, 'in')))) missing(ports, seen, { from: 'transmitter', to: 'antenna-feed' });
+    const ways = ports.map((n) => ({ n, seen: reach(forward, [key(n, 'out')]) }));
+    const transmits = (seen: Set<string>) => feeds.some((f) => seen.has(key(f, 'in')));
+    const works = ways.some((w) => transmits(w.seen));
+    for (const { n, seen } of ways) {
+      // Next to an output that transmits, a second one can be a monitor for test equipment.
+      if (!transmits(seen) && !(works && [...seen].some((k) => sinks.has(k)))) missing([n], seen, { from: 'transmitter', to: 'antenna-feed' });
+    }
   }
   for (const n of receivers) {
     const seen = reach(back, [key(n, 'in')]);
     if (!feeds.some((f) => seen.has(key(f, 'out')))) missing([n], seen, { from: 'antenna-feed', to: 'receiver' });
   }
+
+  const sources = new Set([...graph.nodes.values()].filter((n) => sends(graph, n)).map((n) => key(n, 'out')));
+  const silent = inputs.map((n) => ({ n, at: key(n, 'in'), seen: reach(back, [key(n, 'in')]) })).filter((i) => ![...i.seen].some((k) => sources.has(k)));
+  const wrongLink = report.portsWith(['dc-into-port']);
+  for (const i of silent) {
+    // A supply line on a signal input is one mistake, not two.
+    if (wrongLink.has(i.n.key)) continue;
+    // Only the first input after the break is reported.
+    if (!silent.some((o) => i.seen.has(o.at) && !o.seen.has(i.at))) missing([i.n], i.seen, { from: 'source', to: 'input' });
+  }
+
   for (const u of modems) {
     const ports = u.nodes.filter(isSignal);
-    if (u.unit.settings.role === 'spare' || !ports.length || ports.some((n) => n.links.length)) continue;
-    missing(ports, new Set(ports.map((n) => key(n, 'in'))), { from: 'modem', to: 'antenna-feed' });
+    if (u.unit.settings.role === 'spare') continue;
+    const linked = ports.some((n) => n.links.length);
+    // A modem that only transmits or only receives can be right, so its unlinked side is a warning.
+    for (const side of linked ? (['out', 'in'] as const).map((d) => ports.filter((n) => n.port.direction === d)) : [ports]) {
+      const open = side.filter((n) => !declaredOpen.has(n.key));
+      if (!open.length || side.some((n) => n.links.length)) continue;
+      missing(open, new Set(open.map((n) => key(n, 'in'))), { from: 'modem', to: 'antenna-feed' }, linked ? 'warning' : 'error');
+    }
   }
+
   const signalUnits = graph.units.filter((u) => u.nodes.some((n) => isSignal(n) && n.links.length));
-  for (const u of signalUnits) if (u.model.kind === null) report.add('value-unknown', 'info', [], [], { missing: 'kind' }, [u.unit.id]);
+  for (const u of signalUnits) {
+    if (u.model.kind === null) report.add('value-unknown', 'info', [], [], { missing: 'kind' }, [u.unit.id]);
+    // A name that the check does not know can hide what the unit is, for example an amplifier.
+    else if (!isKnownKind(u.model.kind)) report.add('value-unknown', 'warning', [], [], { missing: 'kind', kind: u.model.kind }, [u.unit.id]);
+  }
   if (signalUnits.length && !modems.length) report.add('value-unknown', 'info', [], [], { missing: 'modem' });
+}
+
+/** Ports without a link that the plan does not declare open, unless another finding says so already. */
+export function checkOpenPorts(graph: Graph, declaredOpen: Set<string>, report: Report): void {
+  const { back, key } = signalChain(graph);
+  const explained = report.portsWith(['required-port-open', 'no-path', 'dc-supply-missing', 'reference-missing'], ['error', 'warning']);
+  const sources = new Set([...graph.nodes.values()].filter((n) => sends(graph, n)).map((n) => key(n, 'out')));
+  for (const n of graph.nodes.values()) {
+    if (n.links.length || declaredOpen.has(n.key) || explained.has(n.key)) continue;
+    const { signalClass, direction } = n.port;
+    const radiates = (signalClass === 'RF' || signalClass === 'waveguide') && direction !== null && direction !== 'in' && [...reach(back, [key(n, 'out')])].some((k) => sources.has(k));
+    report.add('port-open', radiates ? 'warning' : 'info', [n], [], { carriesSignal: radiates });
+  }
 }
 
 /** Units that supply other units: power and 10 MHz by class, DC and 10 MHz also by the roles of the ports. */

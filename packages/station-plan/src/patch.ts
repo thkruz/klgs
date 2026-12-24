@@ -1,7 +1,12 @@
-import { checkFormat, list, object, readStationPlan, StationPlanError, text } from './read';
+import { checkFormat, id, list, object, readStationPlan, record, StationPlanError, text } from './read';
 import type { StationPlan } from './types';
 
 const fail = (field: string, reason: string): never => { throw new StationPlanError(field, reason); };
+
+/** The fields of every operation. `setPathGain` also takes the values of a path. */
+const FIELDS: Record<string, string[]> = {
+  removeLink: ['id'], removeUnit: ['id'], addLink: ['link'], addUnit: ['unit'], addModel: ['model', 'data'], setPort: ['model', 'port', 'values'], setUnit: ['unit', 'settings'],
+};
 
 /**
  * Applies a patch file, `{ format, kind: 'patch', patch: [{ op, ... }] }`, and returns a new plan. The given plan stays as it is.
@@ -15,6 +20,7 @@ export function applyPatch(plan: StationPlan, patchFile: unknown): StationPlan {
 
   list(file.patch, 'patch', object).forEach((o, i) => {
     const at = `patch[${i}]`;
+    if (typeof o.op === 'string' && Object.hasOwn(FIELDS, o.op)) record(o, at, 'op', ...FIELDS[o.op]!);
     const name = (key: string) => text(o[key], `${at}.${key}`);
     const find = <T>(from: T[], key: string, test: (x: T) => boolean): T => from.find(test) ?? fail(`${at}.${key}`, `"${name(key)}" does not exist`);
     const remove = <T extends { id: string }>(from: T[]) => { from.splice(from.indexOf(find(from, 'id', (x) => x.id === name('id'))), 1); };
@@ -25,6 +31,7 @@ export function applyPatch(plan: StationPlan, patchFile: unknown): StationPlan {
       case 'addLink': next.links.push(object(o.link, `${at}.link`) as never); break;
       case 'addUnit': next.units.push(object(o.unit, `${at}.unit`) as never); break;
       case 'addModel':
+        id(o.model, `${at}.model`);
         if (Object.hasOwn(next.models, name('model'))) fail(`${at}.model`, `"${name('model')}" exists already`);
         next.models[name('model')] = object(o.data, `${at}.data`) as never;
         break;

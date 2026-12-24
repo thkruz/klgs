@@ -1,10 +1,10 @@
 import type { FindingCode } from './codes';
-import { checkPaths, checkRedundancy } from './chain';
+import { checkOpenPorts, checkPaths, checkRedundancy } from './chain';
 import { Graph, Report } from './graph';
 import { checkSignals } from './levels';
 import { checkMating, checkPorts } from './mating';
 import { findUnknownReferences, type UnknownReference } from './read';
-import { checkSettings } from './settings';
+import { checkModels, checkSettings } from './settings';
 import { Signals } from './signals';
 import { checkSupplies } from './supplies';
 import type { Finding, StationPlan } from './types';
@@ -15,13 +15,16 @@ export type StationFinding = Finding<FindingCode>;
 export function checkStation(plan: StationPlan): StationFinding[] {
   const graph = new Graph(plan);
   const report = new Report();
+  const declaredOpen = new Set(plan.open.filter((o) => o.declared).map((o) => `${o.unit}:${o.port}`));
   checkReferences(plan, graph, report);
   checkMating(graph, report);
   checkPorts(graph, report);
+  checkModels(graph, report);
   checkSettings(graph, report);
   checkSignals(graph, new Signals(graph, report), report);
   checkSupplies(graph, report);
-  checkPaths(graph, report);
+  checkPaths(graph, declaredOpen, report);
+  checkOpenPorts(graph, declaredOpen, report);
   checkRedundancy(plan, graph, report);
   return report.list();
 }

@@ -2,7 +2,9 @@ export const FORMAT = 'klgs-station-plan/1';
 
 /** Where a number comes from. A null number is always unknown, whatever its basis. */
 export type Basis = 'stated' | 'assumed' | 'not-stated';
-export type SignalClass = string;
+/** Every signal class. The reader refuses any other, because the checks would pass over it. */
+export const SIGNAL_CLASSES = ['IF', 'RF', 'waveguide', '10MHz', 'power', 'ground', 'serial', 'network', 'usb', 'video', 'fiber', 'control', 'air'] as const;
+export type SignalClass = typeof SIGNAL_CLASSES[number];
 export type Direction = 'in' | 'out' | 'bidirectional';
 export type Gender = 'male' | 'female';
 /** Lower and upper end. */
@@ -20,7 +22,7 @@ export interface PowerRating {
 export interface LevelRange { min: number | null; max: number | null; nominal: number | null; basis: Basis }
 
 export interface DcRole {
-  /** `blocks` takes a DC voltage without harm, `forbidden` does not. */
+  /** `supplies` is a feed that is switched on. `blocks` takes a DC voltage without harm and stops it, `forbidden` does not take it. */
   role: 'supplies' | 'needs' | 'blocks' | 'forbidden';
   volts: number | null;
   minV: number | null;
@@ -48,7 +50,10 @@ export interface Port {
   required: boolean;
   /** More than one link on this port is right, for example at a ground bar. */
   multipleLinks: boolean;
+  notes?: unknown;
 }
+
+export type SupplyKind = 'dc' | '10MHz';
 
 export interface InternalPath {
   from: string;
@@ -57,13 +62,17 @@ export interface InternalPath {
   gainDb: { min: number; max: number } | null;
   /** The switch position that makes this path. Paths without one always exist. */
   position: string | null;
-  /** Set when the path carries only a supply: `10MHz`, `dc`. */
-  carries: string[] | null;
+  /** Set when the path carries only a supply and no signal. */
+  carries: SupplyKind[] | null;
+  /** What a signal path does with DC, in both directions. Null is not known. */
+  dc: 'passes' | 'blocks' | null;
   /** The four output powers stay separate. Only saturation is the most a stage can give. */
   ratedOutputDbm: number | null;
   p1dbDbm: number | null;
   saturationDbm: number | null;
-  basis: Record<string, Basis>;
+  /** Where `gainDb`, `ratedOutputDbm`, `p1dbDbm` and `saturationDbm` come from. */
+  basis: Partial<Record<string, Basis>>;
+  notes?: unknown;
 }
 
 export interface Model {
@@ -77,17 +86,36 @@ export interface Model {
   inverting: boolean | null;
   /** A translator puts out its input minus this. */
   offsetMHz: number | null;
+  notes?: unknown;
 }
 
-export type Settings = Record<string, string | number | boolean | null>;
+export interface Settings {
+  gainDb?: number | null;
+  loMHz?: number | null;
+  powerDbm?: number | null;
+  /** The frequencies that a source uses out of those it can make. */
+  frequencyMHz?: Range | null;
+  position?: string | null;
+  role?: string | null;
+  /** The upper stop of the level control of an amplifier. */
+  outputLimitDbm?: number | null;
+  /** The output power at which an amplifier switches itself off. */
+  tripDbm?: number | null;
+  /** False when the level control is off, so that the output limit does not act. */
+  levelControl?: boolean | null;
+}
 
 export interface Unit {
   id: string;
   model: string;
-  /** The check reads gainDb, loMHz, powerDbm, position, role, outputLimitDbm and tripDbm. */
   settings: Settings;
+  /** Where a setting comes from. Without an entry it is not stated. */
+  settingsBasis: Partial<Record<string, Basis>>;
   /** Ports this unit needs on top of those its model requires. */
   requiredPorts: string[];
+  /** True when the unit, for example a test loop, has to work while the output of the amplifier is off. */
+  mustWorkWithAmplifierOff: boolean;
+  notes?: unknown;
 }
 
 export interface PortRef { unit: string; port: string }
@@ -101,10 +129,13 @@ export interface Link {
   cable: string | null;
   lengthM: number | null;
   lossDb: number | null;
+  lossBasis: Basis;
+  /** The link carries signals both ways. Two bidirectional ports always do. */
   bidirectional: boolean;
   /** Connectors on the ends of the cable. */
   connectors: { from: string | null; to: string | null };
   genders: { from: Gender | null; to: Gender | null };
+  notes?: unknown;
 }
 
 export interface Feed { id: string; kind: string; source: string; consumers: string[]; links: string[] }
@@ -120,6 +151,7 @@ export interface StationPlan {
   open: (PortRef & { declared: boolean })[];
   feeds: Feed[];
   redundancy: Redundancy[];
+  notes?: unknown;
 }
 
 export type Severity = 'error' | 'warning' | 'info';

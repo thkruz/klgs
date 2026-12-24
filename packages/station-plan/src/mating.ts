@@ -1,11 +1,11 @@
-import { connectorsMate, usualCableGender } from './connectors';
+import { connectorsMate, nameGivesGender, usualCableGender } from './connectors';
 import type { Flow, Graph, PortNode, Report } from './graph';
-import type { Port } from './types';
+import type { Port, SignalClass } from './types';
 
 const WITHOUT_GENDER = ['waveguide', 'air', 'ground'];
 const COAX = ['IF', 'RF', '10MHz'];
 
-const takes = (a: Port, signal: string) => a.signalClass === signal || a.acceptsAlso.includes(signal);
+const takes = (a: Port, signal: SignalClass) => a.signalClass === signal || a.acceptsAlso.includes(signal);
 
 /** True for a signal at RF that goes into a port for the intermediate frequency. */
 export function isRfIntoIf(from: Port, to: Port): boolean {
@@ -58,7 +58,7 @@ function checkConnectors({ link, from, to }: Flow, report: Report): void {
     if (mate === false) report.add('connector-mismatch', 'error', [from, to], [link], { connectors: [a.connector, b.connector] });
     // Two names that are not standard ones may still be a pair.
     if (mate === null) report.unknown(from, 'connectorsMate', link, to);
-    if (mate === false || [from, to].some((n) => isGuide(n) || WITHOUT_GENDER.includes(n.port.signalClass ?? ''))) return;
+    if (mate === false || nameGivesGender(a.connector) || [from, to].some((n) => isGuide(n) || WITHOUT_GENDER.includes(n.port.signalClass ?? ''))) return;
     for (const n of [from, to]) if (n.port.gender === null) report.unknown(n, 'gender');
     if (a.gender !== null && a.gender === b.gender) report.add('gender-mismatch', 'error', [from, to], [link], { genders: [a.gender, b.gender] });
     return;
@@ -75,7 +75,7 @@ function checkConnectors({ link, from, to }: Flow, report: Report): void {
     const mate = connectorsMate(n.port.connector, cable);
     if (mate === false) { report.add('connector-mismatch', 'error', [from, to], [link], { at: n.key, connectors: [n.port.connector, cable] }); continue; }
     if (mate === null) { report.unknown(n, 'connectorsMate', link); continue; }
-    if (isGuide(n) || WITHOUT_GENDER.includes(n.port.signalClass ?? '')) continue;
+    if (isGuide(n) || nameGivesGender(cable) || WITHOUT_GENDER.includes(n.port.signalClass ?? '')) continue;
     const gender = link.genders[end] ?? usualCableGender(cable);
     if (n.port.gender === null) report.unknown(n, 'gender');
     if (gender === null) report.unknown(n, 'cableGender', link);
@@ -85,7 +85,7 @@ function checkConnectors({ link, from, to }: Flow, report: Report): void {
   }
 }
 
-/** Ports that are left open or have too many links. */
+/** Ports that need a link and have none, or that have too many links. */
 export function checkPorts(graph: Graph, report: Report): void {
   for (const n of graph.nodes.values()) {
     if (n.links.length === 0 && (n.port.required || n.unit.requiredPorts.includes(n.port.id))) report.add('required-port-open', 'error', [n], []);

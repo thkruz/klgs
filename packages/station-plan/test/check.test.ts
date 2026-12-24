@@ -1,22 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { checkStation, CODES, countFindings, readStationPlan, type FindingCode, type StationFinding } from '../src/index';
-import { addLink, check, description, hilltop, removeLink, setGain, setPort, setUnit, watt } from './hilltop';
+import { checkStation, CODES, countFindings, readStationPlan, type FindingCode } from '../src/index';
+import { added, addLink, at, check, description, errors, hilltop, only, place, removeLink, setGain, setPort, setUnit, warnings, watt } from './hilltop';
 
 type Patch = Parameters<typeof check>[number];
-const at = (severity: string, findings: StationFinding[]) => findings.filter((f) => f.severity === severity);
-const place = (f: StationFinding) => `${f.code} ${(f.ports.length ? f.ports : f.units).join(', ')}`;
-const errors = (...patch: Patch[]) => at('error', check(...patch)).map(place);
-const warnings = (...patch: Patch[]) => at('warning', check(...patch)).map(place);
-/** The findings of a wrong station that the healthy one does not have. */
-const added = (...patch: Patch[]) => {
-  const before = new Set(check().map((f) => JSON.stringify(f)));
-  return check(...patch).filter((f) => !before.has(JSON.stringify(f)));
-};
-const only = (code: FindingCode, findings: StationFinding[]) => {
-  const found = findings.filter((f) => f.code === code);
-  expect(found).toHaveLength(1);
-  return found[0]!;
-};
 
 it('finds no error, no warning and nothing unknown in a healthy station', () => {
   expect(check().filter((f) => f.severity !== 'info')).toEqual([]);
@@ -41,7 +27,9 @@ const wrong: [FindingCode, string, Patch[], string[]][] = [
   ['no-path', 'a transmitter that ends at the combiner', [removeLink('T3')], ['modem 1:TX']],
   ['no-path', 'receivers without a signal', [removeLink('R2')], ['modem 1:RX', 'modem 2:RX']],
   ['frequency-range-mismatch', 'a converter that makes frequencies its output does not pass', [{ op: 'setPort', model: 'front end', port: 'OUT', values: { frequencyMHz: [2000, 2500] } }], ['front end:OUT']],
-  ['frequency-range-mismatch', 'an input that takes only a part', [setPort('splitter', 'IN', { frequencyMHz: [950, 1200] })], ['splitter:IN']],
+  ['frequency-range-mismatch', 'an input for other frequencies', [setPort('splitter', 'IN', { frequencyMHz: [1500, 1800] })], ['splitter:IN']],
+  ['impossible-value', 'a passive part with gain', [setGain('guide', 'A', 'B', { gainDb: { min: 0.5, max: 0.5 } })], ['run:B']],
+  ['impossible-value', 'a saturation power below the rated output', [setGain('amplifier', 'IN', 'OUT', { ratedOutputDbm: 54 })], ['amplifier:OUT']],
   ['level-over-limit', 'an input that takes less than arrives', [setPort('amplifier', 'IN', { damageDbm: 5, levelDbm: { min: -30, max: 5, basis: 'stated' } })], ['amplifier:IN']],
   ['level-below-need', 'an input that needs more than can arrive', [setPort('modem', 'RX', { levelDbm: { min: -25, max: 0, basis: 'stated' } })], ['modem 1:RX', 'modem 2:RX']],
   ['rating-below-amplifier', 'a rating with no protection', [setUnit('amplifier', { outputLimitDbm: null, tripDbm: null }), setPort('dish', 'FEED', { powerRating: watt(150) })], ['dish:FEED']],
@@ -64,6 +52,7 @@ describe('wrong stations', () => {
     plan.models.clock.ports.push(input);
     plan.models.clock.paths = ['1', '2', '3', '4'].map((to) => ({ from: 'IN', to, gainDb: { min: 0, max: 0 } }));
     const found = checkStation(readStationPlan(plan)).filter((f) => f.severity === 'error').map(place);
+    expect(found.shift()).toBe('reference-missing clock:IN');
     expect(found).toEqual(['converter 1:REF', 'converter 2:REF', 'modem 1:REF', 'modem 2:REF'].map((p) => `reference-missing ${p}, clock:IN`));
   });
 
@@ -82,7 +71,7 @@ describe('wrong stations', () => {
 
   it('has a wrong station for every code that can be an error', () => {
     const covered = new Set<string>([...wrong.map(([code]) => code), 'reference-missing', 'chain-order']);
-    const infos = ['frequency-range-clipped', 'shared-single-point', 'rating-unknown', 'value-unknown'];
+    const infos = ['port-open', 'frequency-range-clipped', 'trip-below-limit', 'dc-feed-without-load', 'shared-single-point', 'assumed-value', 'rating-unknown', 'value-unknown'];
     expect(Object.keys(CODES).filter((c) => !covered.has(c))).toEqual(infos);
   });
 });
@@ -180,8 +169,8 @@ describe('unknown values', () => {
     ['gender', setPort('injector', 'IF', { gender: null }), 'injector:IF'],
     ['impedanceOhm', setPort('injector', 'IF', { impedanceOhm: null }), 'injector:IF'],
     ['frequencyMHz', setPort('splitter', 'IN', { frequencyMHz: null }), 'splitter:IN'],
-    ['dc.volts', setPort('injector', 'LNB', { dc: { role: 'supplies' } }), 'injector:LNB'],
-    ['levelDbm.min', setPort('front end', 'IN', { levelDbm: null }), 'front end:IN'],
+    ['dc.volts', setPort('supply', 'OUT', { dc: { role: 'supplies' } }), 'supply:OUT'],
+    ['levelDbm.min', setPort('front end', 'IN', { levelDbm: null, damageBasis: 'stated' }), 'front end:IN'],
     ['gainDb', setGain('splitter', 'IN', 'OUT 1', { gainDb: null }), 'splitter:OUT 1'],
   ])('%s', (missing, patch, port) => {
     const found = added(patch as Patch);
@@ -193,7 +182,10 @@ describe('unknown values', () => {
     const open = setPort('splitter', 'IN', { dc: null });
     expect(added(open)).toEqual([]);
     const found = added(open, setPort('injector', 'IF', { dc: { role: 'supplies', volts: 18 } }));
-    expect(found).toMatchObject([{ code: 'value-unknown', severity: 'info', ports: ['splitter:IN'], values: { missing: 'dc' } }]);
+    expect(found).toMatchObject([
+      { code: 'dc-feed-without-load', severity: 'warning', ports: ['injector:IF', 'splitter:IN'], links: ['R2'], values: { volts: 18 } },
+      { code: 'value-unknown', severity: 'info', ports: ['splitter:IN'], values: { missing: 'dc' } },
+    ]);
   });
 
   it('counts an unknown loss as zero for the high end and says so', () => {

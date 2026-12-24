@@ -1,14 +1,18 @@
-/** The model kinds that the check treats in a special way. Any other kind is an active unit without conversion. */
+/** The model kinds that the check knows. It reports any other kind, because it cannot tell what such a unit does to a signal. */
 export const KINDS = {
   /** Without gain, so an unknown loss still gives an upper limit for the level. */
-  passive: ['pad', 'waveguide', 'filter', 'switch', 'transfer-switch', 'coupler', 'splitter', 'combiner', 'diplexer', 'load', 'antenna-feed'],
+  passive: ['pad', 'waveguide', 'filter', 'switch', 'transfer-switch', 'coupler', 'splitter', 'combiner', 'diplexer', 'bias-tee', 'load', 'antenna-feed'],
   upconverter: ['upconverter'],
   downconverter: ['downconverter', 'lnb'],
   translator: ['translator'],
   amplifier: ['high-power-amplifier'],
   modem: ['modem'],
   feed: ['antenna-feed'],
+  /** Active units that leave the frequency as it is and need no rule of their own. */
+  other: ['agc', 'line-amplifier', 'low-noise-amplifier', 'active-splitter', 'receiver', 'spectrum-analyzer', 'reference', 'reference-source', 'reference-switch', 'antenna'],
 } as const satisfies Record<string, readonly string[]>;
+
+export const isKnownKind = (kind: string): boolean => Object.values(KINDS).some((kinds) => (kinds as readonly string[]).includes(kind));
 
 export function isKind(kind: string | null, group: keyof typeof KINDS): boolean {
   return kind !== null && (KINDS[group] as readonly string[]).includes(kind);
