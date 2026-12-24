@@ -4,7 +4,8 @@ import { cascadeNoise, noiseFigureDbToTemperatureK } from 'rftk';
 import { linkCarrier } from './link';
 import type { ReceiveChainView, StationEquipmentView } from './types';
 
-const STEPS_PER_SECOND = 60;
+/** Steps that the station's equipment runs in a second. */
+export const STEPS_PER_SECOND = 60;
 /** Most steps run for one gap. Older time only moves the clock, so warm-up and lock timers still see it. */
 export const MAX_CATCH_UP_STEPS = 300;
 /** Devices whose conditions concern receive. */

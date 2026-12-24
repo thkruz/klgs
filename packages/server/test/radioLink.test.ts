@@ -374,6 +374,8 @@ describe('the station functions in a ground session', () => {
 
   it('writes nothing for the first reading of a start', () => {
     const r = make(); r.step(r.pass().mid - r.now()); r.g.radioTick();
+    expect(r.snap().view).not.toHaveProperty('resources');
+    fly(r, 2);
     expect(r.snap().view!.resources).toHaveLength(5);
     expect(changes(r)).toEqual([]);
   });
@@ -384,8 +386,9 @@ describe('the station functions in a ground session', () => {
     const second = make(true, { dir: first.dir, utcMs: first.now() });
     expect(second.g.missionId).toBe(first.g.missionId);
     second.state(second.now()); second.g.radioTick();
-    expect(stat(second, XMIT)).toBe('interrupted');
+    expect(second.snap().view).not.toHaveProperty('resources');
     fly(second, 10);
+    expect(stat(second, XMIT)).toBe('interrupted');
     expect(changes(second)).toEqual(before);
     expect(after(second, () => fault(second, 'hpa', false))).toEqual([change(second, XMIT, 'operational')]);
   });
@@ -420,6 +423,37 @@ describe('the station functions in a ground session', () => {
       for (const f of seen.view!.resources!) expect(Object.keys(f).sort()).toEqual(['conditions', 'name', 'realizedBy', 'stat']);
       expect(JSON.stringify([seen.view!.resources, seen.view!.sys, added.map((e) => e.detail)])).not.toMatch(/fault|instructor|broke|resource_status/i);
     }
+  });
+
+  it('reads no failure from a switch that the equipment has not run with', () => {
+    for (const ms of [0, 1, 5, 10, 17, 40]) {
+      const r = inPass(); after(r, () => tell(r, { type: 'station_switch', device: 'mute', on: true })); expect(stat(r, XMIT)).toBe('configured');
+      const n = changes(r).length;
+      tell(r, { type: 'station_switch', device: 'mute', on: false }); r.step(ms); r.snap('operator');
+      expect(stat(r, XMIT)).not.toBe('interrupted'); fly(r, 2);
+      expect(changes(r).slice(n).map((e) => e.detail.value)).toEqual(['operational']);
+    }
+  });
+
+  it('writes nothing between the hello of a craft and its first state, after a restore and in a pass', () => {
+    for (const gapMs of [0, 5, 250, 3000]) {
+      const first = inPass(); tell(first, { type: 'schedule_send' }); fly(first, 1);
+      const before = changes(first);
+      const lost = { send: () => undefined, close: () => undefined }; first.g.flightConnected('sim', lost); first.g.flightText('sim', JSON.stringify(hello));
+      const ticks = (r: Rig) => { r.g.radioTick(); r.step(gapMs); r.g.radioTick(); r.state(r.now()); r.g.radioTick(); r.step(5); r.g.radioTick(); };
+      ticks(first); expect(changes(first)).toEqual(before); expect(stat(first, RCPT)).toBe('operational');
+      first.g.close();
+      const second = make(true, { dir: first.dir, utcMs: first.now() }); expect(second.g.missionId).toBe(first.g.missionId);
+      ticks(second); fly(second, 5);
+      expect(changes(second)).toEqual(before); expect(stat(second, RCPT)).toBe('operational');
+    }
+  });
+
+  it('gives no functions while the link is a cable', () => {
+    const r = inPass(), before = changes(r);
+    r.step(1000); r.state(r.now(), { linkMode: 'ENGINEERING' }); r.g.radioTick(); fault(r, 'pedestal', true); r.step(1000); r.g.radioTick();
+    expect(r.snap('operator').view).toHaveProperty('stationEquipment'); expect(r.snap('operator').view).not.toHaveProperty('resources');
+    expect(changes(r)).toEqual(before);
   });
 
   it('gives no functions without a modeled station', () => {

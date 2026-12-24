@@ -115,9 +115,12 @@ Where this departs from CCSDS:
 - The status of the receive function does not use the expected start and end of a pass.
 - An antenna that drives back to the track, or waits for the target at the end of its elevation travel, already reads `operational`. The view has no lock reading.
 - An amplifier that warms up is not shown. The station has no warm-up today.
+- An antenna in a mode that the view does not name, such as step track, reads `halted`. A reference that is switched off on its own reads `configured`. The server uses neither.
+- The event is called `statusChange`. The model has a name of its own for each type, such as `ccsds401CarrierXmitResourceStatChange`.
+- A carrier at the detection limit can switch the receive function a few times at the start or end of a pass.
 - Only a change of status gives an event. A change that starts and ends between two readings is missed.
 
-The server reads the functions after each step of a modeled station. It writes each change to the session's `events.jsonl` as `resource_status`, with the target and `{ name: { type, instance }, event: 'statusChange', value, runMs, utcMs }` as its detail. `runMs` is the running time of the station's equipment. `utcMs` is UTC: the spacecraft's clock while the dish follows it, otherwise the server's. The event names no cause. The first reading after a start or a restore writes nothing, and a replay writes nothing. The console event log, the replay markers and the CSV downloads leave these events out. The view field `resources` has the present status of each function, next to `stationEquipment`. A replay view does not have it.
+The server reads the functions after each step of a modeled station. It writes each change to the session's `events.jsonl` as `resource_status`, with the target and `{ name: { type, instance }, event: 'statusChange', value, runMs, utcMs }` as its detail. `runMs` is the running time of the station's equipment. `utcMs` is UTC: the spacecraft's clock while the dish follows it, otherwise the server's. The event names no cause. The first reading after a start or a restore writes nothing, and a replay writes nothing. So the record has no starting status, and what changed while the server was down is missing. After a switch the server reads again only when the equipment has run with it. The console event log, the replay markers and the CSV downloads leave these events out. The view field `resources` has the last reading of each function, next to `stationEquipment`. It is missing in a replay, before the first reading, and while the link is a cable (`ENGINEERING` mode or a schedule without real passes): the dish does not move then.
 
 ### Operating the station
 

@@ -90,6 +90,15 @@ describe('the station functions', () => {
     expect(Object.keys(found).sort()).toEqual(['conditions', 'name', 'realizedBy', 'stat']);
   });
 
+  it('has an antenna that is interrupted at its azimuth limit', () => {
+    const seen = observeStation(running().station);
+    const stat = () => readResources(seen).find((x) => x.name.type === 'Antenna')!.stat;
+    expect(stat()).toBe('operational');
+    // The first station's dish turns without a limit, so the reading is made by hand.
+    seen.equipment.dish.conditions = ['pedestal.azimuth-limit'];
+    expect(stat()).toBe('interrupted');
+  });
+
   it('has a transmit function that is interrupted by a high-power trip', () => {
     const seen = observeStation(running().station);
     // The first station has no trip level, so the reading is made by hand.

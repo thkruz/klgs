@@ -438,7 +438,7 @@ export interface View {
   receiveChain: ReceiveChainView | null;
   /** Transmit chain, site power, dish and rain gauge. Absent while no radio is modeled. */
   stationEquipment?: StationEquipmentView;
-  /** The station's functions and their status, read from what the equipment views show. Absent while no radio is modeled. */
+  /** The station's functions and their status, read from what the equipment views show. Absent while no radio is modeled, on a cable, and before the first reading. */
   resources?: ResourceView[];
   /** The last 50 contacts, newest first. Absent while no radio is modeled. */
   contacts?: ContactRecord[];
