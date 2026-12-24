@@ -1,5 +1,7 @@
 /** Types shared between the server and the console (browser). JSON only. */
 import type { ContactRecord, ReceiveChainView, StationEquipmentView, StationFault, StationSwitch, StationTruthView, StationView } from '@klgs/station/types';
+import type { ResourceView } from '@klgs/station/resources/types';
+export type { ResourceStat, ResourceType, ResourceView } from '@klgs/station/resources/types';
 export type { ContactRecord, ReceiveChainView, StationEquipmentView, StationFault, StationSwitch, StationTruthView } from '@klgs/station/types';
 import type { ProcedureView, RunAction } from './procedures/types';
 export type TargetId = 'sim' | 'phone' | 'bench' | 'hackrf' | 'replay';
@@ -436,6 +438,8 @@ export interface View {
   receiveChain: ReceiveChainView | null;
   /** Transmit chain, site power, dish and rain gauge. Absent while no radio is modeled. */
   stationEquipment?: StationEquipmentView;
+  /** The station's functions and their status, read from what the equipment views show. Absent while no radio is modeled. */
+  resources?: ResourceView[];
   /** The last 50 contacts, newest first. Absent while no radio is modeled. */
   contacts?: ContactRecord[];
   /** Null while the craft sends no thermal block (KLSAT-1 never does). */

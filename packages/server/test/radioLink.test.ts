@@ -335,3 +335,94 @@ describe('the ground station under control', () => {
     expect(second.snap().view!.stationEquipment).toMatchObject({ transmit: { converter: { muted: true } }, power: { mainsAvailable: false, generator: 'starting' } });
   });
 });
+
+describe('the station functions in a ground session', () => {
+  const T0 = Date.UTC(2026, 11, 19, 6);
+  const XMIT = 'Ccsds401SpaceLinkCarrierXmit'; const RCPT = 'Ccsds401SpaceLinkCarrierRcpt';
+  type Rig = ReturnType<typeof make>;
+  const fly = (r: Rig, seconds: number) => { for (let i = 0; i < seconds; i++) { r.step(1000); r.state(r.now()); r.hk(); r.g.radioTick(); } };
+  /** In the middle of a pass with all functions settled. */
+  const inPass = () => { const r = make(); r.step(r.pass().mid - r.now()); fly(r, 60); return r; };
+  const logged = (r: Rig): any[] => readFileSync(join(r.dir, r.g.missionId, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const changes = (r: Rig) => logged(r).filter((e) => e.kind === 'resource_status');
+  /** What `act` and one second after it add to the record. */
+  const after = (r: Rig, act: () => unknown, seconds = 1) => { const n = changes(r).length; act(); fly(r, seconds); return changes(r).slice(n); };
+  const change = (r: Rig, type: string, value: string) => ({
+    t: r.now(), kind: 'resource_status', target: 'sim', detail: { name: { type, instance: 1 }, event: 'statusChange', value, runMs: r.now() - T0, utcMs: r.now() },
+  });
+  const tell = (r: Rig, m: object) => expect(r.g.handleMessage('instructor', m as never)).toBeNull();
+  const fault = (r: Rig, name: string, active: boolean) => tell(r, { type: 'station_fault', fault: name, active });
+  const stat = (r: Rig, type: string) => r.snap('operator').view!.resources!.find((x) => x.name.type === type)!.stat;
+
+  it('records the amplifier that breaks and is repaired, with both clocks', () => {
+    const r = inPass();
+    let added = after(r, () => fault(r, 'hpa', true));
+    expect(added).toEqual([change(r, XMIT, 'interrupted')]);
+    added = after(r, () => fault(r, 'hpa', false));
+    expect(added).toEqual([change(r, XMIT, 'operational')]);
+  });
+
+  it('records that the amplifier stays off after a fault of the converter until it is switched on', () => {
+    const r = inPass();
+    expect(after(r, () => fault(r, 'buc', true))).toEqual([change(r, XMIT, 'interrupted')]);
+    expect(after(r, () => fault(r, 'buc', false))).toEqual([change(r, XMIT, 'halted')]);
+    // It is ready before it sends.
+    const added = after(r, () => tell(r, { type: 'station_switch', device: 'hpa', on: true }), 10);
+    const at = (secondsAgo: number, value: string) => ({ ...change(r, XMIT, value), t: r.now() - secondsAgo * 1000, detail: { ...change(r, XMIT, value).detail, runMs: r.now() - secondsAgo * 1000 - T0, utcMs: r.now() - secondsAgo * 1000 } });
+    expect(added).toEqual([at(9, 'configured'), at(6, 'operational')]);
+  });
+
+  it('writes nothing for the first reading of a start', () => {
+    const r = make(); r.step(r.pass().mid - r.now()); r.g.radioTick();
+    expect(r.snap().view!.resources).toHaveLength(5);
+    expect(changes(r)).toEqual([]);
+  });
+
+  it('writes nothing for a restore', () => {
+    const first = inPass(); tell(first, { type: 'schedule_send' }); fault(first, 'hpa', true); fly(first, 1); first.g.close();
+    const before = changes(first);
+    const second = make(true, { dir: first.dir, utcMs: first.now() });
+    expect(second.g.missionId).toBe(first.g.missionId);
+    second.state(second.now()); second.g.radioTick();
+    expect(stat(second, XMIT)).toBe('interrupted');
+    fly(second, 10);
+    expect(changes(second)).toEqual(before);
+    expect(after(second, () => fault(second, 'hpa', false))).toEqual([change(second, XMIT, 'operational')]);
+  });
+
+  it('writes nothing for a replay, whose view has no functions', async () => {
+    const r = inPass();
+    const own = [...after(r, () => fault(r, 'lnb', true)), ...after(r, () => fault(r, 'lnb', false), 10)];
+    expect(own.map((e) => e.detail.value)).toEqual(['interrupted', 'configured', 'operational']);
+    const before = changes(r);
+    const key = {}; const id = r.g.missionId;
+    expect(await r.g.handleReplay('instructor', 'FLIGHT', { type: 'replay_open', session: id } as never, key)).toBeNull();
+    for (const ms of [r.now(), T0]) {
+      await r.g.handleReplay('instructor', 'FLIGHT', { type: 'replay_seek', ms } as never, key);
+      r.g.radioTick();
+      const view = r.g.snapshot('instructor', 0, 'FLIGHT', key).view!;
+      expect(view.target).toBe('replay');
+      expect(view).not.toHaveProperty('resources');
+    }
+    expect(changes(r)).toEqual(before);
+    r.g.replay.close();
+  });
+
+  it('shows a broken LNB as a status, and gives no operator the fault or its cause', () => {
+    const r = inPass();
+    expect(stat(r, RCPT)).toBe('operational');
+    const added = after(r, () => fault(r, 'lnb', true));
+    expect(stat(r, RCPT)).toBe('interrupted');
+    // The whole record: no cause, and no mark of the instructor.
+    expect(added).toEqual([change(r, RCPT, 'interrupted')]);
+    for (const position of ['FLIGHT', 'EPS', 'COMMS', 'PAYLOAD', 'CYBER', 'ANALYSIS', 'WALL'] as const) {
+      const seen = r.g.snapshot('operator', 0, position);
+      for (const f of seen.view!.resources!) expect(Object.keys(f).sort()).toEqual(['conditions', 'name', 'realizedBy', 'stat']);
+      expect(JSON.stringify([seen.view!.resources, seen.view!.sys, added.map((e) => e.detail)])).not.toMatch(/fault|instructor|broke|resource_status/i);
+    }
+  });
+
+  it('gives no functions without a modeled station', () => {
+    expect(make(false).snap().view).not.toHaveProperty('resources');
+  });
+});

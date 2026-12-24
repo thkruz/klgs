@@ -5,8 +5,8 @@ import type { ScheduleMeta } from '@klgs/passes';
 import { bpskSymbolErrorRate } from '@klgs/link-coding';
 import { DEFAULT_GROUND_RADIO, advance, directionBudget, frameChance, geometry, linkState, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
-import { ContactRecorder, GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
-import type { GroundStationConfig, GroundStationOutput, GroundStationSnapshot } from '@klgs/station';
+import { ContactRecorder, GroundStation, S_BAND_LEO_STATION, observeStation, readResources, resourceEvents } from '@klgs/station';
+import type { GroundStationConfig, GroundStationOutput, GroundStationSnapshot, ResourceEvent, ResourceView } from '@klgs/station';
 import type { LinkTruthView, RadioView } from '@klgs/mission/api';
 import type { PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
 import { wattsToDbw } from 'rftk';
@@ -54,6 +54,10 @@ export class RadioLink {
   get missionTimeMs() { return this.missionMs; }
   /** Extra noise from outside the station model, in dB of lost Eb/N0. */
   private noiseDb = { down: 0, up: 0 };
+  /** The statuses after the last step. Not saved, so the first step after a start or a restore gives no event. */
+  private reading: ResourceView[] | null = null;
+  /** Gets each change of status of a station function. */
+  onResource?: (event: ResourceEvent) => void;
   /** The craft uses coded frames, so symbols get lost and not whole packets. */
   framed = false;
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
@@ -95,6 +99,8 @@ export class RadioLink {
     const tuned = { uplinkHz: uplink.frequencyHz, downlinkHz: downlink.frequencyHz };
     if (!this.truth || this.truth.state.linkMode !== 'MISSION' || meta.generator !== 'ootk-live') {
       this.station.update({ ...tuned, predict: null, target: null });
+      // No clock of the craft here, so the server's UTC.
+      this.compare(at);
       return null;
     }
     const key = JSON.stringify(meta.station);
@@ -120,7 +126,22 @@ export class RadioLink {
     this.contacts.update({
       nowMs: craft.utcMs, runMs: this.runMs(), signal: station.hasSignal ? reading : null, dishElevationDeg: station.dish.elDeg, passes: predictedPasses(meta),
     });
+    this.compare(craft.utcMs);
     return { craft, geometry: g, link, station: { ...station, downlink: reading }, up };
+  }
+
+  /** `runMs` is the running time of the station's equipment, which goes on over a restart. `utcMs` is UTC: the craft's clock in a mission. */
+  private compare(utcMs: number) {
+    const now = readResources(observeStation(this.station));
+    const events = resourceEvents(this.reading, now, { runMs: this.runMs(), utcMs });
+    this.reading = now;
+    for (const event of events) this.onResource?.(event);
+  }
+
+  /** The station's functions as the operator's views show them. */
+  resources(): ResourceView[] {
+    this.current();
+    return readResources(observeStation(this.station));
   }
 
   /** Brings the station up to now. */

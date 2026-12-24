@@ -10,10 +10,12 @@ function antenna({ equipment: { power, dish } }: StationObservation): ResourceSt
   return dish.conditions.includes('pedestal.not-operational') ? 'configured' : 'operational';
 }
 
-function transmit({ equipment: { transmit: { converter, amplifier } } }: StationObservation): ResourceStat {
+function transmit({ equipment: { transmit: { converter, amplifier, conditions } } }: StationObservation): ResourceStat {
   const units = [converter, amplifier];
   if (units.some((u) => u.switchedOn && !u.powered)) return 'interrupted';
   if (units.some((u) => !u.switchedOn)) return 'halted';
+  // The trip takes the output off, so without this it would read as ready.
+  if (conditions.includes('hpa.high-power-trip')) return 'interrupted';
   if (converter.muted || !converter.referenceLocked || !amplifier.outputEnabled) return 'configured';
   return amplifier.outputDbm === null ? 'interrupted' : 'operational';
 }

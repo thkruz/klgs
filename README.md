@@ -103,7 +103,7 @@ The station also reads as five functions, following the CCSDS Functional Resourc
 | Function | `halted` | `interrupted` | `configured` | `operational` |
 | --- | --- | --- | --- | --- |
 | `Antenna` | stowed, manual or another mode than track | no plant power, or the control unit reports a fault or its azimuth limit | the control unit starts up | on the track |
-| `Ccsds401SpaceLinkCarrierXmit` | converter or amplifier switched off | switched on without power, or ready with no output | muted, without reference lock or with the output off | sends a carrier |
+| `Ccsds401SpaceLinkCarrierXmit` | converter or amplifier switched off | switched on without power, a high-power trip, or ready with no output | muted, without reference lock or with the output off | sends a carrier |
 | `Ccsds401SpaceLinkCarrierRcpt` | not used | the LNB has no power | no carrier | carrier received |
 | `klgsFreqReference` | warming up | no plant power | not disciplined: holdover or acquiring | disciplined to GNSS |
 | `klgsSitePower` | not used | nothing feeds the equipment | not used | mains, generator or battery feeds it |
@@ -116,6 +116,8 @@ Where this departs from CCSDS:
 - An antenna that drives back to the track, or waits for the target at the end of its elevation travel, already reads `operational`. The view has no lock reading.
 - An amplifier that warms up is not shown. The station has no warm-up today.
 - Only a change of status gives an event. A change that starts and ends between two readings is missed.
+
+The server reads the functions after each step of a modeled station. It writes each change to the session's `events.jsonl` as `resource_status`, with the target and `{ name: { type, instance }, event: 'statusChange', value, runMs, utcMs }` as its detail. `runMs` is the running time of the station's equipment. `utcMs` is UTC: the spacecraft's clock while the dish follows it, otherwise the server's. The event names no cause. The first reading after a start or a restore writes nothing, and a replay writes nothing. The console event log, the replay markers and the CSV downloads leave these events out. The view field `resources` has the present status of each function, next to `stationEquipment`. A replay view does not have it.
 
 ### Operating the station
 

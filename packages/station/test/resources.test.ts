@@ -90,6 +90,15 @@ describe('the station functions', () => {
     expect(Object.keys(found).sort()).toEqual(['conditions', 'name', 'realizedBy', 'stat']);
   });
 
+  it('has a transmit function that is interrupted by a high-power trip', () => {
+    const seen = observeStation(running().station);
+    // The first station has no trip level, so the reading is made by hand.
+    seen.equipment.transmit.amplifier.outputEnabled = false;
+    seen.equipment.transmit.amplifier.outputDbm = null;
+    seen.equipment.transmit.conditions.push('hpa.high-power-trip');
+    expect(readResources(seen).find((r) => r.name.type === XMIT)!.stat).toBe('interrupted');
+  });
+
   it('changes nothing in the station', () => {
     const { station, run } = running();
     station.setFault('mains', true);
