@@ -185,6 +185,9 @@ export class RadioLink {
     return craft ? { craft, ...this.relay!.at(this.craft, craft, { down: 0, up: this.upNoiseDb }) } : null;
   }
 
+  /** The signal takes the radio path, not a cable. The ground knows its own connection, also while it hears nothing. */
+  get isOnRadio(): boolean { return this.current() !== null; }
+
   /** How long a frame that leaves now is on its way, in ms of the clock of the session. Only the long way over a relay counts. */
   get delayMs(): number { const r = this.relayed(); return r ? r.delayMs / Math.max(1, r.craft.rate) : 0; }
 
