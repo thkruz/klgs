@@ -1,7 +1,9 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { WHITE_SANDS_STATION } from '@klgs/passes';
+import { parseRelay } from '@klgs/space-link';
+import type { Relay } from '@klgs/space-link';
 import { startServer } from './app';
 import type { HostRoutes } from './app';
 import type { NetworkExtras } from './commandNetwork';
@@ -22,6 +24,8 @@ export interface RunOptions {
   routes?: HostRoutes;
   /** Programs and a listener for the simulated ground network. They matter only when KLSAT_NETWORK=1. */
   networkExtras?: NetworkExtras;
+  /** Relay spacecraft. A file named by KLGS_RELAYS comes first. */
+  relays?: Relay[];
 }
 
 /** Ground sites that KLGS_SITES can add to the first one. */
@@ -32,6 +36,19 @@ function siteList(names = ''): GroundSite[] {
     if (!site) { console.error(`KLGS_SITES: there is no site "${name}". Known: ${SITES.map((s) => s.id).join(', ')}.`); process.exit(1); }
     return site;
   });
+}
+
+/** The relay spacecraft of a file: one description or a list of them. */
+export function relaysOf(file: string): Relay[] {
+  const read: unknown = JSON.parse(readFileSync(file, 'utf8')), all = (Array.isArray(read) ? read : [read]).map(parseRelay);
+  const bad = all.findIndex((r) => !r);
+  if (bad >= 0) throw new Error(`relay ${bad + 1} is not a complete description`);
+  if (new Set(all.map((r) => r!.id)).size < all.length) throw new Error('two relays have the same id');
+  return all as Relay[];
+}
+function relayList(file: string | undefined): Relay[] | undefined {
+  if (!file) return undefined;
+  try { return relaysOf(file); } catch (e) { console.error(`KLGS_RELAYS: ${(e as Error).message}`); process.exit(1); }
 }
 
 /** Starts the ground server from the environment and stops it on SIGINT or SIGTERM. */
@@ -50,7 +67,7 @@ export async function run(opts: RunOptions = {}) {
     // (also needs KLSAT_SCHEDULE_FILE when its mission.json lacks the schedule)
     newSession: env.KLSAT_NEW_SESSION === '1', listenS: env.KLSAT_LISTEN_S ? Number(env.KLSAT_LISTEN_S) : undefined,
     resumeSession: env.KLSAT_RESUME_SESSION || undefined, network: env.KLSAT_NETWORK === '1', routes: opts.routes, networkExtras: opts.networkExtras,
-    furtherSites: siteList(env.KLGS_SITES),
+    furtherSites: siteList(env.KLGS_SITES), relays: relayList(env.KLGS_RELAYS) ?? opts.relays,
   }).catch((e: unknown) => {
     // The text says what to do; a stack would hide it.
     if (!(e instanceof StartError)) throw e;

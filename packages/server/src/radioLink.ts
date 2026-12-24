@@ -2,19 +2,23 @@ import { bpskSymbolErrorRate } from '@klgs/link-coding';
 import { FIRST_SITE_ID } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
 import { advance, frameChance, parseCraftState, seededRandom } from '@klgs/space-link';
-import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
+import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState, Relay } from '@klgs/space-link';
 import { CONTACTS_KEPT, ContactRecorder, S_BAND_LEO_STATION } from '@klgs/station';
 import type { ContactRecorderSnapshot, GroundStation, GroundStationConfig, GroundStationOutput, LinkPrediction, ResourceEvent, ResourceView, SiteSaved } from '@klgs/station';
-import type { LinkTruthView, RadioView, SiteView } from '@klgs/mission/api';
+import type { LinkTruthView, RadioView, RelayView, SiteView } from '@klgs/mission/api';
 import type { ContactRecord, PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
 import { GroundSites } from './groundSites';
 import type { GroundSiteState } from './groundSites';
 import { CODED_UPLINK_EBN0_DB, SitePath } from './sitePath';
+import { RelayPath } from './relayPath';
+import { TM_FRAME_LENGTH } from './spaceLink';
 
 export type LinkDirection = 'down' | 'up';
 
 /** The link changes slowly, so one budget serves a burst of frames. */
 const REUSE_MS = 100;
+/** The usual timers allow for frames up to this long. */
+const SLOW_FRAME_MS = 250;
 /** Information bits per channel symbol of the two codes: Reed-Solomon (255,223) down, BCH (63,56) up. */
 const CODE_RATE = { down: 223 / 255, up: 56 / 64 } as const;
 
@@ -25,6 +29,8 @@ export interface FurtherSite { id: string; config: Readonly<GroundStationConfig>
 export type RadioSaved = SiteSaved & {
   /** id of the selected site, with several sites */
   selected?: string;
+  /** id of the relay spacecraft in use */
+  relay?: string;
   sites?: Record<string, SiteSaved & { contacts: ContactRecorderSnapshot }>;
 };
 
@@ -73,6 +79,9 @@ export class RadioLink {
   /** The first site, then the further ones. */
   private readonly units: Unit[];
   private selection = 0;
+  private readonly relays: RelayPath[];
+  /** The relay spacecraft in use. The sites go on receiving, and none of them transmits to this craft. */
+  private relay: RelayPath | null = null;
   private truth: { state: CraftState; at: number } | null = null;
   private cached: { at: number; version: number; now: (Now | null)[] } | null = null;
   private random: () => number;
@@ -106,7 +115,7 @@ export class RadioLink {
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
   /** `saved` puts the stations back as they were. Time without a server does not count as running time of the equipment. */
-  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved, contacts = new ContactRecorder(), config: Readonly<GroundStationConfig> = S_BAND_LEO_STATION, further: readonly FurtherSite[] = [], shared?: SharedSites) {
+  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved, contacts = new ContactRecorder(), config: Readonly<GroundStationConfig> = S_BAND_LEO_STATION, further: readonly FurtherSite[] = [], shared?: SharedSites, relays: readonly Relay[] = []) {
     this.random = seededRandom(seed);
     this.firstId = meta().sites?.[0]?.id ?? FIRST_SITE_ID;
     this.sites = shared?.sites ?? new GroundSites(seed, now, [{ id: this.firstId, config }, ...further], saved);
@@ -117,6 +126,8 @@ export class RadioLink {
     }));
     this.selection = Math.max(0, this.units.findIndex((u) => u.id === saved?.selected));
     this.sites.join(this.name);
+    this.relays = relays.map((r) => new RelayPath(r));
+    this.relay = this.relays.find((r) => r.relay.id === saved?.relay) ?? null;
   }
 
   /** The craft has no modeled link any more. Its dishes go to one that waits. */
@@ -125,8 +136,9 @@ export class RadioLink {
   /** With one site the saved state has the form it always had. */
   snapshot(): RadioSaved {
     const { sites, ...first } = this.sites.snapshot();
-    if (!sites) return first;
-    return { ...first, selected: this.units[this.selection]!.id, sites: Object.fromEntries(this.units.slice(1).map((u) => [u.id, { ...sites[u.id]!, contacts: u.contacts.snapshot() }])) };
+    const relay = this.relay ? { relay: this.relay.relay.id } : {};
+    if (!sites) return { ...first, ...relay };
+    return { ...first, ...relay, selected: this.units[this.selection]!.id, sites: Object.fromEntries(this.units.slice(1).map((u) => [u.id, { ...sites[u.id]!, contacts: u.contacts.snapshot() }])) };
   }
 
   /** The dish of a site follows this craft from now on. Another one that it followed waits. */
@@ -156,6 +168,50 @@ export class RadioLink {
     const i = this.units.findIndex((u) => u.id === id);
     if (i < 0 || !this.place(i)) throw new RangeError(`unknown site ${id}`);
     this.selection = i;
+  }
+
+  /** Sends and receives through a relay spacecraft from the next frame on, or with null through the selected site again. */
+  selectRelay(id: string | null) {
+    const relay = this.relays.find((r) => r.relay.id === id) ?? null;
+    if (id !== null && !relay) throw new RangeError(`unknown relay ${id}`);
+    this.relay = relay;
+  }
+
+  /** The craft now and the path to it over the relay in use. Null without a relay in use and on a cable. */
+  private relayed() {
+    const craft = this.relay && this.current()?.craft;
+    return craft ? { craft, ...this.relay!.at(this.craft, craft, { down: 0, up: this.upNoiseDb }) } : null;
+  }
+
+  /** How long a frame that leaves now is on its way, in ms of the clock of the session. Only the long way over a relay counts. */
+  get delayMs(): number { const r = this.relayed(); return r ? r.delayMs / Math.max(1, r.craft.rate) : 0; }
+
+  /**
+   * What an answer takes beyond the usual time, in ms of the clock of the session: the way there and back, and on a slow
+   * downlink the frame in progress and the one with the answer. The radio sends at its bit rate in real seconds at any mission rate.
+   */
+  get answerDelayMs(): number {
+    const craft = this.current()?.craft; if (!craft) return 0;
+    const frameMs = (TM_FRAME_LENGTH * 8000) / (craft.downlinkBitRateBps ?? this.craft.downlink.bitRateBps);
+    return 2 * this.delayMs + (frameMs > SLOW_FRAME_MS ? 2 * frameMs : 0);
+  }
+
+  /**
+   * Every relay spacecraft as the ground can know it. Empty on a cable. `isLowRate`: the craft last reported its low downlink
+   * rate, which the prediction uses until a signal gives the rate itself.
+   */
+  relayViews(isLowRate = false): RelayView[] {
+    if (!this.relays.length || !this.current()) return [];
+    const place = this.place(0); if (!place) return [];
+    const { sat } = this.units[0]!.path.orbit(place.station), utcMs = this.missionTimeMs, now = this.relayed();
+    return this.relays.map((path) => {
+      const inUse = path === this.relay, received = inUse ? now?.down ?? null : null;
+      const bitRateBps = (received && now!.craft.downlinkBitRateBps) || (isLowRate && this.craft.downlink.lowBitRateBps) || this.craft.downlink.bitRateBps;
+      return {
+        id: path.relay.id, name: path.relay.name, inUse, ...path.expected(this.craft, sat, utcMs, bitRateBps, this.framed),
+        state: !received ? 'none' : received.marginDb >= 0 ? 'locked' : 'weak', ebN0Db: received?.ebN0Db ?? null, marginDb: received?.marginDb ?? null,
+      };
+    });
   }
 
   /** A new connection: the craft sends its state again right after the hello. */
@@ -286,10 +342,11 @@ export class RadioLink {
     let chance: number;
     if (direction === 'up') {
       if (!now) return true;
-      this.unit.contacts.frameSent();
-      chance = frameChance(now.up);
+      if (!this.relay) this.unit.contacts.frameSent();
+      chance = frameChance(this.relay ? this.relayed()!.up : now.up);
     } else {
-      const chances = this.all().flatMap((n) => (n ? [frameChance(n.station.downlink)] : []));
+      const relayed = this.relayed();
+      const chances = [...this.all().flatMap((n) => (n ? [frameChance(n.station.downlink)] : [])), ...(relayed ? [frameChance(relayed.down)] : [])];
       if (!chances.length) return true;
       // The noise of the sites is independent, so a frame is lost only when every site loses it. One draw; one site as it is.
       chance = chances.length === 1 ? chances[0]! : 1 - chances.reduce((lost, p) => lost * (1 - p), 1);
@@ -315,16 +372,18 @@ export class RadioLink {
     this.cached = null;
   }
 
-  private symbolErrors(budget: Direction | GroundStationOutput['downlink'], direction: LinkDirection): number {
+  private symbolErrors(budget: Pick<Direction, 'ebN0Db'> | null, direction: LinkDirection): number {
     return budget ? bpskSymbolErrorRate(budget.ebN0Db, CODE_RATE[direction]) : 0.5;
   }
 
   /** The chance that one channel symbol is wrong: null on a cable, 0.5 (nothing arrives) without a signal. */
   symbolErrorRate(direction: 'down' | 'up'): number | null {
     const now = this.current();
-    if (direction === 'up') return now && this.symbolErrors(now.up, 'up');
+    const relayed = this.relayed();
+    if (direction === 'up') return now && this.symbolErrors(relayed ? relayed.up : now.up, 'up');
     // The best site's. This ignores the small gain of combining what several sites receive.
     const rates = this.all().flatMap((n) => (n ? [this.symbolErrors(n.station.hasSignal ? n.station.downlink : null, 'down')] : []));
+    if (relayed) rates.push(this.symbolErrors(relayed.down, 'down'));
     return rates.length ? Math.min(...rates) : null;
   }
 
@@ -332,20 +391,28 @@ export class RadioLink {
   count(direction: 'down' | 'up', arrived: boolean) {
     const sites = direction === 'up' ? [this.current()] : this.all();
     if (!sites.some(Boolean)) return;
-    if (direction === 'up') this.unit.contacts.frameSent();
+    if (direction === 'up' && !this.relay) this.unit.contacts.frameSent();
     this.counts[direction][arrived ? 'arrived' : 'lost']++;
   }
 
   /**
    * Records a received frame in one contact record only, as the ground keeps one copy: that of the selected site if it has
-   * a signal, else of the site that receives best. `lost` as in `ContactRecorder.frameReceived`.
+   * a signal, else of the site that receives best. What came only through a relay is in none: with one in use, a site
+   * whose signal is too weak to read gets no frame. `lost` as in `ContactRecorder.frameReceived`.
    */
   frameReceived(stream: number, lost: number) {
-    const margins = this.all().map((n) => (n?.station.hasSignal ? n.station.downlink?.marginDb ?? null : null));
+    const margins = this.all().map((n) => {
+      const marginDb = n?.station.hasSignal ? n.station.downlink?.marginDb ?? null : null;
+      return this.relay && marginDb !== null && marginDb < 0 ? null : marginDb;
+    });
+    if (this.relay && margins.every((m) => m === null) && this.current()) return;
     const best = margins[this.index] !== null ? this.index
       : margins.reduce<number>((found, m, i) => (m !== null && (margins[found] === null || m > margins[found]!) ? i : found), this.index);
     this.units[best]!.contacts.frameReceived(stream, lost);
   }
+
+  /** Counts a command in the contact record of the selected site. One that goes through a relay is in none. */
+  commandSent(commandId: number) { if (!this.relay || !this.current()) this.unit.contacts.commandSent(commandId); }
 
   /** What the ground station itself can know. */
   view(): RadioView { return this.radioView(this.current()); }
@@ -369,8 +436,12 @@ export class RadioLink {
   /**
    * Whether the ground can expect an answer from the craft: the selected site has a signal or a cable, or another site has a
    * signal while the craft is in a pass of the selected one, whose dish follows it and whose amplifier gives power.
+   * With a relay in use: the relay or a site can read the craft.
    */
   get isTwoWay(): boolean {
+    const relayed = this.relayed();
+    // Commands go through the relay, and the answer may come back through it or straight to any site.
+    if (relayed) return (relayed.down !== null && relayed.down.marginDb >= 0) || (this.isInView && this.siteViews().some((v) => v.state === 'locked'));
     if (this.current() && !this.holds(this.index)) return false;
     const isUp = (state: RadioView['state']) => state === 'locked' || state === 'cable';
     if (isUp(this.view().state)) return true;
@@ -378,8 +449,12 @@ export class RadioLink {
     return !!pass && this.equipment().transmit.amplifier.outputDbm !== null && this.missionTimeMs >= pass.aosMs && views.some((v) => isUp(v.state));
   }
 
-  /** The selected site can point at the craft now: its dish follows it, and the orbit that the ground expects is above the mask. False on a cable. */
+  /**
+   * The selected site can point at the craft now: its dish follows it, and the orbit that the ground expects is above the mask.
+   * With a relay in use: by that orbit the relay sees it. False on a cable.
+   */
   get isInView(): boolean {
+    if (this.relay) return this.relayViews().some((r) => r.inUse && r.isInView);
     if (!this.current() || !this.holds(this.index)) return false;
     const place = this.place(this.index);
     return !!place && this.unit.path.orbit(place.station).look(this.missionTimeMs).contact;
@@ -399,9 +474,13 @@ export class RadioLink {
 
   /** What really happens, for the instructor. */
   truthView(): LinkTruthView {
-    const now = this.current();
+    const now = this.current(), relayed = this.relayed();
     return {
       counts: structuredClone(this.counts),
+      ...(relayed ? { relay: {
+        id: this.relay!.relay.id, isBehindEarth: relayed.geometry.isBehindEarth, isInView: relayed.geometry.isInView, rangeKm: relayed.geometry.rangeKm, antenna: relayed.antenna,
+        downMarginDb: relayed.down?.marginDb ?? null, upMarginDb: relayed.up && (this.framed ? relayed.up.ebN0Db - CODED_UPLINK_EBN0_DB : relayed.up.marginDb),
+      } } : {}),
       now: now && {
         transmitting: now.craft.transmitting, azDeg: now.geometry.azDeg, elDeg: now.geometry.elDeg, rangeKm: now.geometry.rangeKm,
         pointingErrorDeg: now.station.pointingErrorDeg, antenna: now.link.antenna,

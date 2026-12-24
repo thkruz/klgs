@@ -14,6 +14,7 @@ import type { NetworkExtras } from './commandNetwork';
 import { GROUND_TICK_MS, acceptFlight, tickGround } from './flightLink';
 import { Ground } from './ground';
 import type { FlightLink, GroundSite } from './ground';
+import type { Relay } from '@klgs/space-link';
 import { namedKeys } from './linkKeys';
 import type { LinkKeySets } from './linkKeys';
 import { takeLock } from './runLock';
@@ -56,6 +57,8 @@ export interface ServerOptions {
   networkExtras?: NetworkExtras;
   /** more ground sites, see GroundOptions */
   furtherSites?: GroundSite[];
+  /** relay spacecraft, see GroundOptions */
+  relays?: Relay[];
   routes?: HostRoutes;
 }
 
@@ -116,7 +119,7 @@ async function start(opts: ServerOptions, linkKeys: LinkKeySets): Promise<Runnin
     devToken: opts.devToken ?? process.env.KLSAT_DEV_TOKEN ?? undefined,
     port: opts.port ?? 8787, hosts: opts.hosts ?? ['localhost', ...hostAddresses()],
     frameStaleMs: opts.frameStaleMs, autoListMinMs: opts.autoListMinMs,  liveSchedule: opts.liveSchedule, ootkVersion, newSession: opts.newSession, listenS: opts.listenS, resumeSession: opts.resumeSession, network: opts.network ? commandNetwork(opts.networkExtras) : undefined,
-    furtherSites: opts.furtherSites, scheduleFile: process.env.KLSAT_SCHEDULE_FILE, limitsOverride: process.env.KLSAT_LIMITS_OVERRIDE,
+    furtherSites: opts.furtherSites, relays: opts.relays, scheduleFile: process.env.KLSAT_SCHEDULE_FILE, limitsOverride: process.env.KLSAT_LIMITS_OVERRIDE,
   });
 
   await ground.restoreHistory();

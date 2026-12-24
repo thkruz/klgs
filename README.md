@@ -185,6 +185,19 @@ One control center can use several sites for one spacecraft. All of them follow 
 - `contacts` has the contacts of all sites, and each says its `site`. Their numbers do not repeat between sites.
 - Tracking data, the margin log and the link prediction are those of the selected site.
 
+## Relay spacecraft
+
+A spacecraft in geostationary orbit can repeat the signals between a ground terminal and a spacecraft that no site sees. It decodes and stores nothing. `Relay` in `packages/space-link` describes one, and the host option `relays` of a ground session lists them. For the server, `KLGS_RELAYS` names a JSON file with one description or a list. There is none by default.
+
+- `relayGeometry` gives the hop between relay and craft: distance, Doppler shift, the angle off the direction to Earth's center, Earth between the two, and the field of view of the relay's antenna. The atmosphere is left out.
+- `relayLinkState` gives the budget in both directions. The noise of the hop to the ground terminal adds to that of the hop to the craft. The relay sends to the craft with the same power whatever it receives, and its antenna is taken as pointed exactly.
+- The ground terminal is not one of the sites. It has its own equipment, which is not modeled, and it takes the Doppler shift out of the signal to the craft.
+- The message `station_relay` sends and receives through a relay, or with `null` through the selected site again (FLIGHT, COMMS or the instructor). Meanwhile no site transmits to the craft, and those that see it go on receiving. The selected site keeps `radiates: true`.
+- The view field `relays` has what the ground can know: the time in view and the budget that it expects, from its own orbit prediction for a craft that points to nadir, and what the terminal receives.
+- Coded frames in both directions wait for the time that the signal is on its way, about a quarter of a second. T1 and the loss of signal allow for the way there and back. With a downlink frame of more than 250 ms, over a relay or not, they also allow for two frames.
+- What comes only through a relay is in no contact record, and tracking data and the margin log stay those of the sites.
+- A telemetry rate that works at a site can be far too fast for a relay: 40,000 km cost some 30 dB more than 1500 km.
+
 ## Contact record
 
 `ContactRecorder` in `packages/station` writes down each contact. The run file keeps the last 50. The view field `contacts` has the last 10, newest first. A record that still runs has `open: true`.

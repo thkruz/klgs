@@ -420,6 +420,29 @@ export interface SiteView {
   pass: { aosMs: number; losMs: number; maxElevationDeg: number } | null;
 }
 
+/** A relay spacecraft, as far as the ground can know it. */
+export interface RelayView {
+  id: string; name: string;
+  /** Commands go through this relay and not through a ground site, and its ground terminal receives. */
+  inUse: boolean;
+  /** The relay can see the craft now by the ground's own orbit prediction. */
+  isInView: boolean;
+  /** The present or next time in view, from the ground's own orbit prediction. Times are mission time in UTC. Null when none comes soon. */
+  window: { fromMs: number; toMs: number } | null;
+  /** What the ground terminal reads from its receiver. Without a signal, and while the relay is not in use, the state is `none`. */
+  state: 'none' | 'weak' | 'locked';
+  ebN0Db: number | null; marginDb: number | null;
+  /** One way: ground terminal, relay, craft. Null while the relay cannot see the craft. */
+  delayMs: number | null;
+  /**
+   * What the ground expects now for a craft that points to nadir, at the bit rate `bitRateBps` from the craft: the one
+   * that it receives, else the one that the craft last reported, else the usual one. Null while the relay cannot see the
+   * craft. C/N0 in dB-Hz for the hop between relay and craft, the hop between ground terminal and relay, and both together.
+   */
+  expected: { bitRateBps: number; forward: RelayBudgetView; return: RelayBudgetView } | null;
+}
+export interface RelayBudgetView { craftHopCn0DbHz: number; feederCn0DbHz: number; cn0DbHz: number; marginDb: number }
+
 /** The next passes for which two spacecraft need one dish. */
 export interface DishPlanView {
   /** False while the spacecraft are at different mission times. Their passes cannot be compared then, and `conflicts` is empty. */
@@ -456,6 +479,8 @@ export interface LinkTruthView {
     antenna: { index: number; offAxisDeg: number; gainDbi: number };
     downMarginDb: number | null; upMarginDb: number | null;
   } | null;
+  /** The path through the relay in use. Absent without one. Margins are null while the relay cannot see the craft or no signal passes. */
+  relay?: { id: string; isBehindEarth: boolean; isInView: boolean; rangeKm: number; antenna: { index: number; offAxisDeg: number; gainDbi: number }; downMarginDb: number | null; upMarginDb: number | null };
 }
 
 /** How long ago the ground received a reading, and whether that is too long ago to take it for the present state. */
@@ -472,6 +497,8 @@ export interface View {
   resources?: ResourceView[];
   /** Every ground site. Absent with one site and one spacecraft. */
   sites?: SiteView[];
+  /** Every relay spacecraft. Absent without one, on a cable and while no radio is modeled. */
+  relays?: RelayView[];
   /** Absent while only one spacecraft has a modeled radio. */
   dishPlan?: DishPlanView;
   /** The last 50 contacts, newest first. Absent while no radio is modeled. */
@@ -775,6 +802,8 @@ export type ClientMessage =
   | { type: 'station_load'; load: string; on: boolean; target?: 'sim' | 'phone' }
   /** Hand over to another ground site: it transmits from now on, and the station views and commands are about it (FLIGHT, COMMS or the instructor). */
   | { type: 'station_select'; site: string; target?: 'sim' | 'phone' }
+  /** Sends and receives through this relay spacecraft from now on, or with null through the selected ground site again. */
+  | { type: 'station_relay'; relay: string | null; target?: 'sim' | 'phone' }
   /** The dish of a site follows this spacecraft from now on; another one that it followed waits (FLIGHT, COMMS or the instructor). */
   | { type: 'station_assign'; site: string; target?: 'sim' | 'phone' }
   /** Break or repair a part of the ground station, and start or stop a shower over it (instructor). */

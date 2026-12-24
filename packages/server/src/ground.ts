@@ -46,7 +46,7 @@ import nexus5Device from '@klgs/mission-klsat/profiles/devices/lg-nexus-5.json';
 import simulatorDevice from '@klgs/mission-klsat/profiles/devices/simulator.json';
 import systemsProfile from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/systems.json';
 import { parseCraftRadio } from '@klgs/space-link';
-import type { CraftRadio } from '@klgs/space-link';
+import type { CraftRadio, Relay } from '@klgs/space-link';
 import { missionTimeMs, orbitDirections } from './directions';
 import type { PositionSample } from './directions';
 import { missingRanges } from './imageRanges';
@@ -115,7 +115,7 @@ const DEVICES: DeviceProfile[] = [genericDevice, nexus5Device, simulatorDevice].
 checkProfiles(DEVICES);
 const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
 /** The messages that act on the modeled ground station. */
-type StationMessage = Extract<ClientMessage, { type: 'station_switch' | 'station_dish' | 'station_load' | 'station_select' | 'station_assign' | 'station_fault' | 'station_rain' }>;
+type StationMessage = Extract<ClientMessage, { type: 'station_switch' | 'station_dish' | 'station_load' | 'station_select' | 'station_relay' | 'station_assign' | 'station_fault' | 'station_rain' }>;
 const byTarget = <T>(create: (id: TargetId) => T): Record<TargetId, T> => ({
   sim: create('sim'), phone: create('phone'), replay: create('replay'), bench: create('bench'), hackrf: create('hackrf'),
 });
@@ -160,6 +160,8 @@ export interface GroundOptions {
   network?: NetworkFactory;
   /** more ground sites that follow the spacecraft and can take over its passes (default none) */
   furtherSites?: GroundSite[];
+  /** relay spacecraft through which commands and telemetry can go (default none) */
+  relays?: Relay[];
   /** orbits of spacecraft that do not fly the usual one, by the id that a craft gives in its hello */
   orbits?: Record<string, [string, string]>;
 }
@@ -749,7 +751,7 @@ export class Ground implements ReplayHost {
     });
     const link: SpaceLink = new SpaceLink({
       scid, save, now: () => this.now(), clock: this.clock, random: this.opts.random ?? Math.random, protection: security, saved: saved?.link,
-      channel: { symbolErrorRate: (direction) => s.radio?.symbolErrorRate(direction) ?? null, count: (direction, arrived) => s.radio?.count(direction, arrived) },
+      channel: { symbolErrorRate: (direction) => s.radio?.symbolErrorRate(direction) ?? null, count: (direction, arrived) => s.radio?.count(direction, arrived), answerDelayMs: () => s.radio?.answerDelayMs ?? 0 },
       deliver: (packet) => {
         if (packet.length > 6 && (((packet[0] & 7) << 8) | packet[1]) === PROCEDURE_APID) security.receive(packet);
         else this.acceptPacket(id, packet, true);
@@ -987,7 +989,7 @@ export class Ground implements ReplayHost {
     const other = this.t[s.id === 'sim' ? 'phone' : 'sim'];
     const make = (saved?: RadioSaved) => {
       const sites = this.sites ?? makeSites(saved ?? other.radioSaved);
-      const made = new RadioLink(craft, seed, meta, now, saved, s.contacts, undefined, undefined, { sites, craft: s.id, tle: () => this.orbitOf(s.id) });
+      const made = new RadioLink(craft, seed, meta, now, saved, s.contacts, undefined, undefined, { sites, craft: s.id, tle: () => this.orbitOf(s.id) }, this.opts.relays);
       this.sites = sites;
       return made;
     };
@@ -1018,30 +1020,36 @@ export class Ground implements ReplayHost {
       socket?.send(JSON.stringify({ type: 'paired', missionId: this.missionId, playbackAck: true, ...(framed ? { link: 1 } : {}), ...(this.filesOn(s) ? { files: 1 } : {}) }));
       if (this.filesOn(s)) this.files.of(id as FileTarget).craft(m.capabilities.files.entity);
       else if (id === 'sim' || id === 'phone') this.files.of(id).noFiles();
-      if (framed && socket) s.space!.link.connected((bytes) => socket.send(bytes));
+      if (framed && socket) s.space!.link.connected((bytes) => this.travel(s, 'up', () => { if (s.link === socket) socket.send(bytes); }));
       if (this.selected === null && id !== 'replay') this.selected = id;
       if (this.autoSend) this.sendSchedule(id);
     } else if (m.type === 'sim_state') {
       // Simulator truth: never an event, so it reaches neither the log files nor an operator.
       if (s.radio && !s.radio.stateMessage(m)) this.event('bad_control', id, 'sim_state');
-    } else if ((m.type === 'contact_request' || m.type === 'sleep_notice') && s.radio && !s.radio.passes('down')) {
-      return;
+    } else if (m.type === 'contact_request' || m.type === 'sleep_notice') {
+      const { link } = s;
+      if (s.radio?.passes('down') ?? true) this.travel(s, 'down', () => { if (s.link === link) this.contactMessage(id, m); });
     } else if (m.type === 'link_reset_ack') {
       if (!s.space?.security.resetAnswer(m)) this.event('bad_control', id, 'link_reset_ack');
     } else if (m.type === 'schedule_ack') {
       if (s.scheduleSent) s.scheduleSent.ackAtMs = this.now();
       this.event('schedule_ack', id, m);
       this.saveRun();
-    } else if (m.type === 'contact_request') {
+    } else this.event('control', id, m);
+  }
+  /** What the craft says about a contact, once it is here. It takes as long as the frames, so it stays behind those sent before it. */
+  private contactMessage(id: TargetId, m: any) {
+    const s = this.t[id];
+    if (m.type === 'contact_request') {
       const r = answerContact(s.hold, this.procedureRunning(id), this.now(), this.consolePos.size > 0 ? this.opts.listenS ?? LISTEN_S : 0);
       this.event('contact_request', id);
       this.applyHold(s, r);
-    } else if (m.type === 'sleep_notice') {
-      s.sleeping = true;
-      s.radioOffUntilMs = m.radioOff === true && Number.isFinite(m.wakeInS) ? this.now() + m.wakeInS * 1000 : null;
-      if (s.hold.untilMs !== null) { s.hold = { ...s.hold, untilMs: null, procedure: false }; this.saveRun(); }
-      this.event('craft_sleeping', id, { reason: String(m.reason).slice(0, 20), radioOff: m.radioOff === true, wakeInS: m.wakeInS ?? null });
-    } else this.event('control', id, m);
+      return;
+    }
+    s.sleeping = true;
+    s.radioOffUntilMs = m.radioOff === true && Number.isFinite(m.wakeInS) ? this.now() + m.wakeInS * 1000 : null;
+    if (s.hold.untilMs !== null) { s.hold = { ...s.hold, untilMs: null, procedure: false }; this.saveRun(); }
+    this.event('craft_sleeping', id, { reason: String(m.reason).slice(0, 20), radioOff: m.radioOff === true, wakeInS: m.wakeInS ?? null });
   }
 
   // ---------- contact handshake (hold.ts) ----------
@@ -1054,7 +1062,10 @@ export class Ground implements ReplayHost {
     s.hold = r.state;
     if (r.send && s.link) {
       const { link } = s, { send } = r, go = () => {
-        const j = JSON.stringify(send); if (s.radio?.passes('up') ?? true) link.send(j); this.ifaces.tx(s.id, j.length, false);
+        const j = JSON.stringify(send);
+        // Behind the commands that are still on their way.
+        if (s.radio?.passes('up') ?? true) this.travel(s, 'up', () => { if (s.link === link) link.send(j); });
+        this.ifaces.tx(s.id, j.length, false);
         this.event('contact_instruction', s.id, { action: send.action, holdS: 'holdS' in send ? send.holdS : undefined, procedure: r.state.procedure || undefined });
       };
       this.releases.delete(s.id);
@@ -1160,11 +1171,27 @@ export class Ground implements ReplayHost {
     return tm?.mode === s.id && tm.ready && tm.ageMs !== null && tm.ageMs < this.frameStaleMs;
   }
 
+  /** Hands over a frame at once, or after its time on the long way over a relay. Frames of one direction keep their order. */
+  private travel(s: TargetState, direction: LinkDirection, arrive: () => void) {
+    const line = (this.lines[`${s.id} ${direction}`] ??= { waiting: 0, lastMs: 0 });
+    const now = performance.now(), dueMs = Math.max(now + (s.radio?.delayMs ?? 0), line.waiting ? line.lastMs : 0);
+    if (dueMs <= now && !line.waiting) return arrive();
+    line.waiting++; line.lastMs = dueMs;
+    const timer = setTimeout(() => { line.waiting--; arrive(); }, Math.ceil(dueMs - now));
+    (timer as { unref?: () => void }).unref?.();
+  }
+  private readonly lines: Record<string, { waiting: number; lastMs: number }> = {};
   flightBinary(id: TargetId, bytes: Uint8Array) {
     const { framed, space } = this.t[id];
     if (framed && space && isCadu(bytes)) {
-      space.link.receive(bytes);
-      this.repairLink(id as SentTarget);
+      // The path counts as it is when the craft sends, also when the frame is on its way for a while.
+      const { link, radio } = this.t[id], rate = radio?.symbolErrorRate('down') ?? null;
+      this.travel(this.t[id], 'down', () => {
+        // A frame that was still on its way when the connection changed belongs to none.
+        if (this.t[id].link !== link || this.t[id].space !== space) return;
+        space.link.receive(bytes, rate);
+        this.repairLink(id as SentTarget);
+      });
     } else this.acceptPacket(id, bytes, false);
   }
   // ---------- pictures by CFDP (pictureFiles.ts) ----------
@@ -1433,7 +1460,7 @@ export class Ground implements ReplayHost {
       prepare: (cmd, rec) => { if (cmd.opcode === OPCODE.GET_IMAGE) this.askForMissing(this.t[id], cmd, rec); },
       send: (bytes, cmd) => {
         const s = this.t[id];
-        if (!INSTRUCTOR_OPS.has(cmd.opcode) && !this.commanding[id].find(cmd.commandId)?.auto) (s.radio?.contactRecorder ?? s.contacts).commandSent(cmd.commandId);
+        if (!INSTRUCTOR_OPS.has(cmd.opcode) && !this.commanding[id].find(cmd.commandId)?.auto) (s.radio ?? s.contacts).commandSent(cmd.commandId);
         if (id === 'sim' || id === 'phone') {
           this.linkDeadlines.set(cmd.commandId, this.clock() + NO_RESPONSE_MS);
           for (const [old, until] of this.linkDeadlines) if (until < this.clock()) this.linkDeadlines.delete(old);
@@ -1722,7 +1749,7 @@ export class Ground implements ReplayHost {
 
   // ---------- equipment of the modeled ground station ----------
   private isStationMessage(m: ClientMessage): m is StationMessage {
-    return m.type === 'station_switch' || m.type === 'station_dish' || m.type === 'station_load' || m.type === 'station_select' || m.type === 'station_assign' || m.type === 'station_fault' || m.type === 'station_rain';
+    return m.type === 'station_switch' || m.type === 'station_dish' || m.type === 'station_load' || m.type === 'station_select' || m.type === 'station_relay' || m.type === 'station_assign' || m.type === 'station_fault' || m.type === 'station_rain';
   }
   private handleStation(role: Role, position: ConsolePosition, m: StationMessage, isReplay: boolean): string | null {
     const isInstructorOnly = m.type === 'station_fault' || m.type === 'station_rain';
@@ -1760,6 +1787,9 @@ export class Ground implements ReplayHost {
       case 'station_select':
         if (typeof m.site !== 'string') return bad;
         try { radio.selectSite(m.site); return null; } catch (e) { if (e instanceof RangeError) return 'there is no such ground site'; throw e; }
+      case 'station_relay':
+        if (m.relay !== null && typeof m.relay !== 'string') return bad;
+        try { radio.selectRelay(m.relay); return null; } catch (e) { if (e instanceof RangeError) return 'there is no such relay spacecraft'; throw e; }
       case 'station_assign':
         if (typeof m.site !== 'string') return bad;
         try { radio.assignSite(m.site); return null; } catch (e) { if (e instanceof RangeError) return 'there is no such ground site'; throw e; }
@@ -2232,7 +2262,7 @@ export class Ground implements ReplayHost {
     const images = [...chunked.filter((c) => !byFile.some((f) => f.imageId === c.imageId)), ...byFile].sort((a, b) => a.imageId - b.imageId);
     const pb = s.tm.recorded;
     const refuseReason = this.commanding[s.id].refusal(OPCODE.PING, 'operator');
-    const functions = s.radio?.resources(), dishPlan = this.dishPlan();
+    const functions = s.radio?.resources(), dishPlan = this.dishPlan(), equipment = equipmentOf(craftStatus?.equipment), relays = s.radio?.relayViews(equipment?.downlinkRate === 'LOW');
     return {
       target: id, sourceLabel: id === 'bench' ? 'SIM RX' : id === 'hackrf' ? 'HACKRF' : id === 'sim' ? 'SIM' : id === 'replay' ? 'REPLAY' : 'PHONE', connected: this.connected(s), build: s.hello?.build ?? null,
       mode: hk ? name('mode', hk.mode) : null, linkMode: hk ? name('linkMode', hk.linkMode) : null,
@@ -2240,9 +2270,9 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
-      sensorSources: sources, autonomy, equipment: equipmentOf(craftStatus?.equipment), thermal,
+      sensorSources: sources, autonomy, equipment, thermal,
       readingAges: { sensorSources: sources && s.tm.age('sensors', now), autonomy: autonomy && statusAge, thermal: thermal && statusAge },
-      radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio && (this.opts.furtherSites?.length || dishPlan) ? { sites: s.radio.siteViews() } : {}), ...(s.radio && dishPlan ? { dishPlan } : {}), ...(s.radio ? { stationEquipment: s.radio.equipment(), ...(functions ? { resources: functions } : {}) } : {}), ...(s.radio || s.radioSaved ? { contacts: this.contactsOf(s, CONTACTS_SHOWN) } : {}),
+      radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio && (this.opts.furtherSites?.length || dishPlan) ? { sites: s.radio.siteViews() } : {}), ...(relays?.length ? { relays } : {}), ...(s.radio && dishPlan ? { dishPlan } : {}), ...(s.radio ? { stationEquipment: s.radio.equipment(), ...(functions ? { resources: functions } : {}) } : {}), ...(s.radio || s.radioSaved ? { contacts: this.contactsOf(s, CONTACTS_SHOWN) } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => (viewer.role === 'instructor' ? c.opcode !== OPCODE.SET_FAULT : c.channel !== 'instructor')), now),
