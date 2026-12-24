@@ -20,6 +20,9 @@ export const nameGivesGender = (name: string): boolean => iec(plain(name)) !== u
 /** One name for each connector. Flanges of one size mate whatever their face: flat (F), grooved (G) or not said. */
 const plain = (name: string) => name.trim().replace(/^(WR|CPR)-?(\d+)[FG]?$/, '$1-$2').replace(/^(IEC C\d+|BS 1363 (?:plug|socket))\b.*$/, '$1');
 
+/** Whether this is a name of a connector that the check knows. */
+export const isKnownConnector = (name: string): boolean => [COAX, STANDARD].some((names) => names.test(plain(name)));
+
 /** True or false when it is certain, null when the names do not settle it. */
 export function connectorsMate(a: string, b: string): boolean | null {
   const [x, y] = [plain(a), plain(b)];

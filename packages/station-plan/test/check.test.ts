@@ -74,7 +74,7 @@ describe('wrong stations', () => {
       'power-into-analyzer', 'dc-over-current', 'rating-time-limited',
       // Shown in mains.test.ts.
       'mains-voltage-mismatch', 'ups-over-load']);
-    const infos = ['open-port-linked', 'port-open', 'setting-without-effect', 'switch-cuts-off', 'frequency-range-clipped', 'trip-below-limit', 'dc-feed-without-load', 'shared-single-point', 'assumed-value', 'rating-unknown', 'value-unknown'];
+    const infos = ['open-port-linked', 'port-open', 'setting-without-effect', 'switch-cuts-off', 'frequency-range-clipped', 'trip-below-limit', 'cable-not-listed', 'dc-feed-without-load', 'shared-single-point', 'assumed-value', 'rating-unknown', 'value-unknown'];
     expect(Object.keys(CODES).filter((c) => !covered.has(c))).toEqual(infos);
   });
 });

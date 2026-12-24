@@ -111,6 +111,10 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 
 `findUnknownReferences` lists names that do not exist. `applyPatch` makes a changed copy of a plan, for example to try a wrong connection. A patch that removes a link also removes the link and its consumer from `feeds`, so a removed supply cable is found only when its port is `required`, states what it needs, or is in `requiredLinks`.
 
+### Cable assemblies
+
+[`src/assemblies.ts`](src/assemblies.ts) lists the cables that the check knows: the connector at each end, the signal classes it carries, and a public page or `assumed`. A link with a cable that is not in the list gives the warning `cable-not-listed`. There is no finding when the connector at an end is not stated or has a name that the check does not know, or the link is `direct`, waveguide, air or ground.
+
 ## How the check judges
 
 - **Levels** are checked at both ends of every adjustment. The high end has every stage at its highest gain and every source on. The low end has the lowest gain and one source on. Inputs of a switch are counted one at a time, over all positions. Signals that need different positions of the same switch are never added, also where they meet behind it.
@@ -138,6 +142,7 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 - Leakage from transmit into receive is not checked, for example through a diplexer into the LNB.
 - Mains is checked only at ports with `mains`: a supply input without it is not looked at. The frequency and the phases of the mains are not checked, and an input with a voltage selector states one range.
 - Mains power load is checked only behind a UPS: a breaker, an outlet or a strip elsewhere has no load check. A unit with outlets and no `watts` is taken to use nothing itself.
+- The cable list is short, so `cable-not-listed` says only that the list has no such cable. It does not judge plug or socket, the cable type, its length or its current rating, and `link.cable` is not read. Most entries are `assumed`.
 - Noise, intermodulation and cable length are not checked.
 - A strong neighbor carrier is not compared with the wanted one. Only the total level at a port is checked.
 - The level of a 10 MHz reference is checked only between ports of its own, not when it shares a cable with a signal.
