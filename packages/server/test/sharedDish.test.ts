@@ -57,7 +57,7 @@ function rig(options: Partial<GroundOptions> = {}, earlier?: { dir: string; real
     get realMs() { return real; },
     setClock(id: Id, utcMs: number) { clocks[id] = { utcMs, atMs: real, rate: 1 }; },
     /** Both craft go to this mission time, at rate 1. */
-    timeTo(utcMs: number, target: Id = 'sim') { g.handleMessage('instructor', { type: 'target_select', target } as never, 'FLIGHT' as never); expect(say({ type: 'time_set', utcMs, rate: 1 }, 'FLIGHT', 'instructor')).toBeNull(); report(); },
+    timeTo(utcMs: number, target: Id = 'sim') { g.handleMessage('instructor', { type: 'select', target } as never, 'FLIGHT' as never); expect(say({ type: 'time_set', utcMs, rate: 1 }, 'FLIGHT', 'instructor')).toBeNull(); report(); },
     run(seconds: number, each?: () => void) { for (let i = 0; i < seconds; i++) { real += 1000; report(); each?.(); } },
   };
 }
@@ -89,6 +89,20 @@ describe('two spacecraft and one dish', () => {
     expect(r.uploads.phone.at(-1)).toMatchObject({ rate: r.uploads.sim[0].rate, tle: BEHIND });
     expect(r.uploads.sim).toHaveLength(1);
     expect(r.view('sim').dishPlan.isSameTime).toBe(true);
+  });
+
+  it('gives a craft with an orbit of its own that orbit with its first schedule, and the usual one to the other', () => {
+    const r = rig(); r.connect('phone'); expect(r.g.sendSchedule('phone')).toBe(true); r.report();
+    const sent = r.uploads.phone[0], pass = (r.g as any).t.phone.scheduleSent.meta.passes.find((p: any) => p.aosS > 60);
+    expect(r.uploads.phone).toHaveLength(1);
+    expect(sent.tle).toEqual(BEHIND);
+    expect(sent.keepState).toBeUndefined();
+    // The craft rises at the start of the listed pass; the usual orbit is somewhere else then.
+    const rises = (m: OrbitModel) => [-15, 15].map((s) => m.look(sent.startUtcMs + (pass.aosS + s) * 1000).contact);
+    expect(rises(models.phone)).toEqual([false, true]);
+    expect(rises(models.sim)).not.toEqual([false, true]);
+    const alone = rig(); alone.connect('sim'); alone.g.sendSchedule('sim');
+    expect(alone.uploads.sim[0].tle).toEqual(KLSAT_TLE);
   });
 
   it('takes both craft along when the instructor sets the time', () => {
