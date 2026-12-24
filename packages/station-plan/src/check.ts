@@ -1,8 +1,8 @@
 import type { FindingCode } from './codes';
-import { checkOpenPorts, checkPaths, checkRedundancy } from './chain';
+import { checkFeeds, checkOpenPorts, checkPaths, checkRedundancy, checkSwitches } from './chain';
 import { Graph, Report } from './graph';
 import { checkSignals } from './levels';
-import { checkMating, checkPorts } from './mating';
+import { checkMating, checkPorts, checkRequiredLinks } from './mating';
 import { findUnknownReferences, type UnknownReference } from './read';
 import { checkModels, checkSettings } from './settings';
 import { Signals } from './signals';
@@ -18,12 +18,15 @@ export function checkStation(plan: StationPlan): StationFinding[] {
   const declaredOpen = new Set(plan.open.filter((o) => o.declared).map((o) => `${o.unit}:${o.port}`));
   checkReferences(plan, graph, report);
   checkMating(graph, report);
-  checkPorts(graph, report);
+  checkPorts(graph, new Set(plan.open.map((o) => `${o.unit}:${o.port}`)), report);
+  checkRequiredLinks(graph, plan.requiredLinks, report);
   checkModels(graph, report);
   checkSettings(graph, report);
   checkSignals(graph, new Signals(graph, report), report);
   checkSupplies(graph, report);
   checkPaths(graph, declaredOpen, report);
+  checkFeeds(plan, report);
+  checkSwitches(graph, report);
   checkOpenPorts(graph, declaredOpen, report);
   checkRedundancy(plan, graph, report);
   return report.list();

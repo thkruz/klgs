@@ -44,17 +44,40 @@ What happens inside a unit belongs to its paths:
 - A signal path has `dc: "passes"` or `dc: "blocks"`, for both directions. Without it, the check says that it cannot tell. Leave the `dc` of the ports on a path that passes DC at null.
 - A path with `carries: ["dc"]` or `carries: ["10MHz"]` carries only that supply and no signal, in the direction it is written.
 
-A supply starts at a port that supplies it. It does not start in a passive part, or in a unit that needs the same supply at another port.
+A supply starts at a port that supplies it. It does not start in a passive part. When a unit supplies something at one port and needs the same supply at another, the check takes the second as the origin of the first.
+
+The `ref10MHz` of a port is `needs`, `supplies` or `none`. Null means that nobody has looked, so a port that needs a reference from there gets `value-unknown` and not an error. This matters when the reference goes over the coax of a signal. For a filter or a splitter in such a line, say what it does: write a second path with `carries: ["10MHz"]` beside the signal path when the reference goes through, or `ref10MHz: "none"` on its output when it does not.
+
+One missing supply gives one finding, at its cause. `values.neededAt` names the other ports that lose their supply for it.
+
+### Converters and fiber
+
+- A `block-upconverter` is an upconverter with its power amplifier built in. It converts, and the output limit and the trip act on it.
+- A signal goes through a fiber when the unit at its start has a path from a signal port to the fiber port, for example a `fiber-converter`. A network fiber has no such path and is left out. The levels on the fiber are not checked. The signal output after the fiber needs its own `levelDbm`.
+
+### Links that must be there
+
+A port with several links can lose one of them without a finding. `requiredLinks` lists pairs of ports that a link must join, in either direction, and says why. Without the link, `required-link-missing` is an error. In a patch, the operation is `addRequiredLink`.
+
+```json
+"requiredLinks": [
+  { "from": { "unit": "test load", "port": "HOT" }, "to": { "unit": "amplifier 2", "port": "INHIBIT" },
+    "reason": "Amplifier 2 must switch off when the test load is too hot." }
+]
+```
 
 ### Settings with an effect on the check
 
 - `frequencyMHz` is the range in use of a source, for example of a modem.
 - `outputLimitDbm` is the upper stop of the level control of an amplifier. With `levelControl: false` it does not act.
 - `tripDbm` is the output power at which the amplifier switches itself off.
-- `role: "spare"` marks a modem that may be without links.
+- `role: "spare"` marks a unit that may be without links. With no link at all it needs no supply and no required link. With one link, it is checked like any other unit.
+- `position` is the position that a switch is set to.
 - `mustWorkWithAmplifierOff: true` on a unit, beside its settings, says that it has to work while the amplifier gives no output. A test loop is an example.
 
-An entry in `open` with `declared: true` says that a port is left open on purpose.
+A setting that does nothing on a unit of its kind, for example an output limit on a waveguide, gives the warning `setting-without-effect`.
+
+An entry in `open` with `declared: true` says that a port is left open on purpose. When such a port has a link, that is a warning.
 
 `findUnknownReferences` lists names that do not exist. `applyPatch` makes a changed copy of a plan, for example to try a wrong connection.
 
@@ -62,12 +85,13 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 
 - **Levels** are checked at both ends of every adjustment. The high end has every stage at its highest gain and every source on. The low end has the lowest gain and one source on. Inputs of a switch are counted one at a time, over all positions.
 - **A stage stops at its saturation power.** Without one, it stops at the highest output level of the port.
-- **Power after an amplifier** is compared with the rating of each part. A rating below the output limit, or below the trip, is an error. When only the limit or the trip keeps the power below the rating, the finding is a warning. `values.reliesOn` names the protections that act at or below the rating, so a limit above the rating is not in it. When an amplifier has both, the check assumes that the limit can fail and the trip then acts. A trip above a rating is therefore an error also when the limit is below the rating. A trip below the limit is a warning, because the amplifier then trips in normal use.
-- **Frequencies** that a port does not take are an error when none fits, or when the range in use does not fit. When the ranges only overlap, the finding is a warning, and only information when the range in use is stated and fits.
+- **Power after an amplifier** is compared with the rating of each part. A rating below the output limit, or below the trip, is an error. When only the limit or the trip keeps the power below the rating, the finding is a warning. `values.reliesOn` names the protections that act at or below the rating, so a limit above the rating is not in it. When an amplifier has both, the check assumes that the limit can fail and the trip then acts. A trip above a rating is therefore an error also when the limit is below the rating. A trip below the limit is a warning, because the amplifier then trips in normal use. Without a limit, the trip is compared with the lowest output.
+- **Frequencies** that a port does not take are an error when none fits, or when the range in use does not fit. When the ranges only overlap, the finding is a warning, and only information when the range in use is stated and fits. The same holds for the output of a converter. A filter may cut frequencies off, so that is information.
 - **A test loop after the amplifier** is a warning, because it is dead while the amplifier is off. It is an error when the loop must work then. Each input is judged alone.
 - **A DC feed that is on** and reaches no port that needs it is a warning. When it reaches a port that forbids DC, that is an error.
 - **Ports without a link** are listed unless they are declared open. An RF or waveguide output with a signal is a warning.
-- **An unknown value is never taken as good.** `value-unknown` and `rating-unknown` name the port and the missing value, once for each. An unknown loss counts as zero for the high end, and `values.lossCountedAsZero` lists it.
+- **An unknown value is never taken as good.** `value-unknown` and `rating-unknown` name the port and the missing value, once for each. For an active input, the highest level at which it works (`levelDbm.max`) is asked for also when its damage level is known.
+- **An unknown loss** counts as zero for the high end, and `values.lossCountedAsZero` lists it. A level that is too high only because of that is a warning. To get an error instead, state a `gainDb` with a `max` of 0, or a `lossDb` of 0, with the basis `assumed`.
 - **An assumed value stays visible.** A finding about a level lists the values behind it that are assumed or not stated: gain, loss, saturation, source level, limit and trip. When a check passes on such values, `assumed-value` names them, once for each port.
 - **Cable ends are plugs** on coaxial and network cables unless the link says otherwise.
 
@@ -75,6 +99,7 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 
 - Leakage from transmit into receive is not checked, for example through a diplexer into the LNB.
 - Noise, intermodulation, mains power load and cable length are not checked.
-- Switch positions are all tried. The `position` setting is only checked against the positions of the model.
+- Mains and other power loads without a way back to a power source are not found, for example an outlet strip that is not plugged in.
+- Switch positions are all tried, whatever `position` says. `switch-cuts-off` is information that names the transmitters and receivers that the set position cuts off from the antenna feed.
 
 `countFindings` counts by code and port, for a comparison with a reviewed list.

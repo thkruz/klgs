@@ -45,7 +45,8 @@ export interface Port {
   damageDbm: number | null;
   damageBasis: Basis;
   dc: DcRole | null;
-  ref10MHz: 'supplies' | 'needs' | null;
+  /** `none` neither gives nor needs a reference. Null is not known. */
+  ref10MHz: 'supplies' | 'needs' | 'none' | null;
   powerRating: PowerRating | null;
   required: boolean;
   /** More than one link on this port is right, for example at a ground bar. */
@@ -139,6 +140,8 @@ export interface Link {
 }
 
 export interface Feed { id: string; kind: string; source: string; consumers: string[]; links: string[] }
+/** Two ports that a link must join, in either direction, and why. */
+export interface RequiredLink { from: PortRef; to: PortRef; reason: string }
 export interface Redundancy { role: string; primary: string; backup: string }
 
 export interface StationPlan {
@@ -151,6 +154,7 @@ export interface StationPlan {
   open: (PortRef & { declared: boolean })[];
   feeds: Feed[];
   redundancy: Redundancy[];
+  requiredLinks: RequiredLink[];
   notes?: unknown;
 }
 

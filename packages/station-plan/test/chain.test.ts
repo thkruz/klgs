@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { addLink, added, addModel, addUnit, check, checkChanged, coax, errors, gain, guide, hilltop, level, line, lines, notInHealthy, only, removeLink, setPort, setUnit, watt } from './hilltop';
-import { checkStation } from '../src/index';
+import { addLink, added, addModel, addUnit, check, checkChanged, coax, errors, gain, guide, hilltop, level, line, lines, notInHealthy, only, removeLink, setGain, setPort, setUnit, watt } from './hilltop';
+import { applyPatch, checkStation, FORMAT } from '../src/index';
 
 type Loose = Record<string, any>;
 /** The errors and warnings of a changed station. */
 const changed = (change: (d: Loose) => void) => checkChanged(change).filter((f) => f.severity !== 'info').map(line);
-const drop = (d: Loose, ...ids: string[]) => { d.links = d.links.filter((l: { id: string }) => !ids.includes(l.id)); };
+const drop = (d: Loose, ...ids: string[]) => {
+  d.links = d.links.filter((l: { id: string }) => !ids.includes(l.id));
+  for (const f of d.feeds) f.links = f.links.filter((id: string) => !ids.includes(id));
+};
 const open = (d: Loose, ...ports: string[]) => { d.open = ports.map((p) => { const [unit, port] = p.split(':'); return { unit, port, declared: true }; }); };
 
 describe('modems', () => {
@@ -111,4 +114,97 @@ it('leaves a station without signals alone', () => {
   const found = checkStation({ ...hilltop(), units: [], links: [], redundancy: [], feeds: [] });
   expect(found).toEqual([]);
   expect(added(setUnit('modem 1', { role: 'main' }), setPort('modem', 'TX', { notes: 'free text' }))).toEqual([]);
+});
+
+describe('feeds and redundancy', () => {
+  it('name units and links that exist', () => {
+    const wrong = checkChanged((d) => { Object.assign(d.feeds[0], { source: 'clok', consumers: ['modem 9'], links: ['C1', 'C9'] }); });
+    expect(wrong.filter((f) => f.code === 'unknown-end').map((f) => [f.severity, f.values.name]).sort()).toEqual([['error', 'C9'], ['error', 'clok'], ['error', 'modem 9']]);
+  });
+
+  it('agree with the links of the plan', () => {
+    const feed = (values: object) => checkChanged((d) => { Object.assign(d.feeds[0], values); }).filter((f) => f.severity === 'error');
+    expect(feed({ consumers: ['modem 1', 'modem 2', 'converter 1', 'converter 2'] })).toEqual([]);
+    expect(feed({ consumers: ['modem 1', 'combiner'] })).toMatchObject([{ code: 'feed-mismatch', units: ['clock', 'combiner'], values: { feed: 'reference', wrong: 'consumers' } }]);
+    expect(feed({ links: ['C1', 'C2', 'C3', 'C4', 'R2'] })).toMatchObject([{ code: 'feed-mismatch', links: ['R2'], values: { wrong: 'links' } }]);
+    expect(feed({ source: 'supply', links: ['C1'] })).toMatchObject([{ code: 'feed-mismatch', links: ['C1'] }]);
+  });
+
+  it('do not repeat a missing cable, and a patch can replace a cable', () => {
+    const plan = hilltop();
+    plan.feeds[0]!.consumers = ['modem 1'];
+    const run = (...patch: object[]) => checkStation(applyPatch(plan, { format: FORMAT, kind: 'patch', patch })).filter((f) => f.severity === 'error').map(line);
+    expect(run(removeLink('C1'))).toEqual(['error required-port-open modem 1:REF']);
+    expect(checkChanged((d) => { d.feeds[0].consumers = ['modem 1']; drop(d, 'C1'); }).filter((f) => f.severity === 'error').map(line)).toEqual(['error required-port-open modem 1:REF']);
+    expect(run(removeLink('C1'), addLink('C9', 'clock:1', 'modem 1:REF', '10MHz'))).toEqual([]);
+    // The new cable comes from a second clock, which the feed does not know.
+    expect(run(removeLink('C1'), addUnit('clock 2', 'clock'), addLink('C9', 'clock 2:1', 'modem 1:REF', '10MHz'))).toEqual([]);
+    expect(run(removeLink('C1'), addLink('C1', 'clock:1', 'modem 1:REF', '10MHz'))).toEqual([]);
+  });
+
+  it('need two units for a pair', () => {
+    const pair = checkChanged((d) => { d.redundancy[0].backup = 'modem 1'; });
+    expect(only('backup-is-primary', pair)).toMatchObject({ severity: 'error', units: ['modem 1'], values: { role: 'modem' } });
+  });
+});
+
+describe('the position of a switch', () => {
+  /** A switch after the amplifier, to the antenna or to a load. */
+  const station = (position?: string) => notInHealthy(checkChanged((d) => {
+    drop(d, 'W1');
+    const up = [14000, 14500], rated = { powerRating: watt(300) };
+    d.models.changeover = { kind: 'switch', ports: [guide('IN', 'in', up, rated), guide('ANTENNA', 'out', up), guide('LOAD', 'out', up)],
+      paths: [gain('IN', 'ANTENNA', 0, 0, { position: 'antenna' }), gain('IN', 'LOAD', 0, 0, { position: 'load' })] };
+    d.models.load = { kind: 'load', ports: [guide('IN', 'in', up, rated)] };
+    d.units.push({ id: 'changeover', model: 'changeover', settings: position ? { position } : {} }, { id: 'load', model: 'load' });
+    d.links.push(addLink('S1', 'amplifier:OUT', 'changeover:IN', 'waveguide', 0).link, addLink('S2', 'changeover:ANTENNA', 'run:A', 'waveguide', 0).link, addLink('S3', 'changeover:LOAD', 'load:IN', 'waveguide', 0).link);
+  })).filter((f) => f.code !== 'shared-single-point');
+
+  it('is information when it cuts a transmitter off', () => {
+    expect(station()).toEqual([]);
+    expect(station('antenna')).toEqual([]);
+    expect(station('load')).toMatchObject([{ code: 'switch-cuts-off', severity: 'info', units: ['changeover', 'modem 1', 'modem 2'], ports: ['modem 1:TX', 'modem 2:TX'], values: { positions: { changeover: 'load' } } }]);
+  });
+
+  it('is information when it cuts a receiver or one input off', () => {
+    const inputs = [setGain('combiner', 'IN 1', 'OUT', { position: '1' }), setGain('combiner', 'IN 2', 'OUT', { position: '2' }), setUnit('combiner', { position: '1' })];
+    expect(added(...inputs).filter((f) => f.code === 'switch-cuts-off')).toMatchObject([{ units: ['combiner', 'modem 2'], ports: ['modem 2:TX'] }]);
+    const outputs = [setGain('splitter', 'IN', 'OUT 1', { position: '1' }), setGain('splitter', 'IN', 'OUT 2', { position: '2' }), setUnit('splitter', { position: '2' })];
+    expect(added(...outputs).filter((f) => f.code === 'switch-cuts-off')).toMatchObject([{ units: ['splitter', 'modem 1'], ports: ['modem 1:RX'] }]);
+  });
+});
+
+describe('a signal over fiber', () => {
+  const fiber = (id: string, direction: string) => ({ id, direction, signalClass: 'fiber', connector: 'SC/APC', gender: 'female', dc: { role: 'forbidden' } });
+  /** The transmit line of modem 1 goes over a fiber. `more` changes the station after that. */
+  const over = (more: (d: Loose) => void = () => {}) => notInHealthy(checkChanged((d) => {
+    drop(d, 'T1');
+    d.models['to fiber'] = { kind: 'fiber-converter', ports: [coax('IN', 'in', 'IF', [950, 1450], { levelDbm: level(-40, 0), damageDbm: 10, damageBasis: 'stated' }), fiber('LIGHT', 'out')], paths: [{ from: 'IN', to: 'LIGHT', dc: 'blocks' }] };
+    d.models['from fiber'] = { kind: 'fiber-converter', ports: [fiber('LIGHT', 'in'), coax('OUT', 'out', 'IF', [950, 1450], { levelDbm: level(-22, -12) })], paths: [{ from: 'LIGHT', to: 'OUT', dc: 'blocks' }] };
+    d.units.push({ id: 'sender', model: 'to fiber' }, { id: 'receiver', model: 'from fiber' });
+    d.links.push(addLink('F1', 'modem 1:TX', 'sender:IN', 'IF').link, addLink('F3', 'receiver:OUT', 'converter 1:IF', 'IF').link,
+      { ...addLink('F2', 'sender:LIGHT', 'receiver:LIGHT', 'fiber', null, 'SC/APC').link, cable: 'fiber', genders: { from: 'male', to: 'male' } });
+    more(d);
+  }));
+
+  it('goes on when the units state the path', () => {
+    expect(over().map(line)).toEqual([]);
+    expect(over((d) => { d.models['from fiber'].paths = []; }).map(line)).toContain('error no-path modem 1:TX');
+  });
+
+  it('keeps its frequency and takes its level from the output after the fiber', () => {
+    const f = over((d) => { d.units[0].settings.frequencyMHz = [1000, 1036]; d.models.mixer.ports[0].frequencyMHz = [1100, 1450]; });
+    expect(f.filter((x) => x.severity === 'error').map(line)).toEqual(['error frequency-range-mismatch converter 1:IF']);
+    expect(only('level-over-limit', over((d) => { d.models['from fiber'].ports[1].levelDbm = level(-22, 20); }))).toMatchObject({ severity: 'error', ports: ['converter 1:IF'], values: { worstDbm: 19 } });
+    expect(over((d) => { d.models['from fiber'].ports[1].levelDbm = null; }).map(line)).toContain('info value-unknown levelDbm.max receiver:OUT');
+  });
+
+  it('is not there on a network fiber', () => {
+    const network = notInHealthy(checkChanged((d) => {
+      d.models.router = { kind: 'network-switch', ports: [fiber('A', 'bidirectional'), fiber('B', 'bidirectional')] };
+      d.units.push({ id: 'router 1', model: 'router' }, { id: 'router 2', model: 'router' });
+      d.links.push({ ...addLink('N1', 'router 1:A', 'router 2:A', 'fiber', null, 'SC/APC').link, cable: 'fiber', genders: { from: 'male', to: 'male' } });
+    }));
+    expect(network.map(line)).toEqual(['info port-open router 1:B', 'info port-open router 2:B']);
+  });
 });

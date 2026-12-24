@@ -52,8 +52,7 @@ describe('wrong stations', () => {
     plan.models.clock.ports.push(input);
     plan.models.clock.paths = ['1', '2', '3', '4'].map((to) => ({ from: 'IN', to, gainDb: { min: 0, max: 0 } }));
     const found = checkStation(readStationPlan(plan)).filter((f) => f.severity === 'error').map(place);
-    expect(found.shift()).toBe('reference-missing clock:IN');
-    expect(found).toEqual(['converter 1:REF', 'converter 2:REF', 'modem 1:REF', 'modem 2:REF'].map((p) => `reference-missing ${p}, clock:IN`));
+    expect(found).toEqual(['reference-missing clock:IN, converter 1:REF, converter 2:REF, modem 1:REF, modem 2:REF']);
   });
 
   it('chain-order: RF into an IF input', () => {
@@ -70,8 +69,8 @@ describe('wrong stations', () => {
   });
 
   it('has a wrong station for every code that can be an error', () => {
-    const covered = new Set<string>([...wrong.map(([code]) => code), 'reference-missing', 'chain-order']);
-    const infos = ['port-open', 'frequency-range-clipped', 'trip-below-limit', 'dc-feed-without-load', 'shared-single-point', 'assumed-value', 'rating-unknown', 'value-unknown'];
+    const covered = new Set<string>([...wrong.map(([code]) => code), 'reference-missing', 'chain-order', 'feed-mismatch', 'backup-is-primary', 'required-link-missing']);
+    const infos = ['open-port-linked', 'port-open', 'setting-without-effect', 'switch-cuts-off', 'frequency-range-clipped', 'trip-below-limit', 'dc-feed-without-load', 'shared-single-point', 'assumed-value', 'rating-unknown', 'value-unknown'];
     expect(Object.keys(CODES).filter((c) => !covered.has(c))).toEqual(infos);
   });
 });
@@ -170,7 +169,8 @@ describe('unknown values', () => {
     ['impedanceOhm', setPort('injector', 'IF', { impedanceOhm: null }), 'injector:IF'],
     ['frequencyMHz', setPort('splitter', 'IN', { frequencyMHz: null }), 'splitter:IN'],
     ['dc.volts', setPort('supply', 'OUT', { dc: { role: 'supplies' } }), 'supply:OUT'],
-    ['levelDbm.min', setPort('front end', 'IN', { levelDbm: null, damageBasis: 'stated' }), 'front end:IN'],
+    ['levelDbm.min', setPort('front end', 'IN', { levelDbm: { min: null, max: -40, basis: 'stated' } }), 'front end:IN'],
+    ['levelDbm.max', setPort('front end', 'IN', { levelDbm: { min: -110, max: null, basis: 'stated' }, damageBasis: 'stated' }), 'front end:IN'],
     ['gainDb', setGain('splitter', 'IN', 'OUT 1', { gainDb: null }), 'splitter:OUT 1'],
   ])('%s', (missing, patch, port) => {
     const found = added(patch as Patch);

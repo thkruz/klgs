@@ -1,6 +1,6 @@
 import { connectorsMate, nameGivesGender, usualCableGender } from './connectors';
 import type { Flow, Graph, PortNode, Report } from './graph';
-import type { Port, SignalClass } from './types';
+import type { Port, RequiredLink, SignalClass } from './types';
 
 const WITHOUT_GENDER = ['waveguide', 'air', 'ground'];
 const COAX = ['IF', 'RF', '10MHz'];
@@ -31,6 +31,10 @@ export function checkMating(graph: Graph, report: Report): void {
 
     const conflict = classConflict(joint);
     if (conflict) report.add('signal-class-mismatch', 'error', ends, [link], { fromClass: conflict[0], toClass: conflict[1] });
+    // The two ports go together, but the link is not for what either of them carries.
+    else if (link.signalClass !== null && from.port.signalClass !== null && to.port.signalClass !== null && !ends.some((n) => takes(n.port, link.signalClass!))) {
+      report.add('signal-class-mismatch', 'error', ends, [link], { fromClass: from.port.signalClass, toClass: to.port.signalClass, linkClass: link.signalClass });
+    }
 
     if (from.port.direction === to.port.direction) {
       if (from.port.direction === 'out') report.add('output-to-output', 'error', ends, [link]);
@@ -85,10 +89,20 @@ function checkConnectors({ link, from, to }: Flow, report: Report): void {
   }
 }
 
-/** Ports that need a link and have none, or that have too many links. */
-export function checkPorts(graph: Graph, report: Report): void {
+/** Links that the plan says must be there. A name that does not exist has its own finding. */
+export function checkRequiredLinks(graph: Graph, required: RequiredLink[], report: Report): void {
+  for (const r of required) {
+    const from = graph.node(r.from.unit, r.from.port), to = graph.node(r.to.unit, r.to.port);
+    if (!from || !to || graph.joints.some((j) => (j.from === from && j.to === to) || (j.from === to && j.to === from))) continue;
+    report.add('required-link-missing', 'error', [from, to], [], { reason: r.reason });
+  }
+}
+
+/** Ports that need a link and have none, that have too many links, or that have one although the plan lists them as open. */
+export function checkPorts(graph: Graph, listedOpen: Set<string>, report: Report): void {
   for (const n of graph.nodes.values()) {
-    if (n.links.length === 0 && (n.port.required || n.unit.requiredPorts.includes(n.port.id))) report.add('required-port-open', 'error', [n], []);
+    if (n.links.length && listedOpen.has(n.key)) report.add('open-port-linked', 'warning', [n], n.links);
+    if (n.links.length === 0 && !graph.isIdleSpare(n.unit) && (n.port.required || n.unit.requiredPorts.includes(n.port.id))) report.add('required-port-open', 'error', [n], []);
     if (n.links.length > 1 && !n.port.multipleLinks) {
       report.add('port-used-twice', 'error', [n], n.links, { links: n.links.length }, [n.unit.id, ...graph.partners(n).map((p) => p.unit.id)]);
     }

@@ -1,6 +1,6 @@
-import { isCarrier, type Graph, type PortNode, type Report } from './graph';
+import { isReference, isSignal, type Graph, type PortNode, type Report } from './graph';
 import { isKind } from './kinds';
-import { isInside, outputLimit } from './signals';
+import { isInside, outputLimit, sendsOwn } from './signals';
 import type { Json, Settings } from './types';
 
 /** Settings against what the model offers. */
@@ -10,17 +10,26 @@ export function checkSettings(graph: Graph, report: Report): void {
       report.add('setting-out-of-range', 'error', [], [], { setting, value: unit.settings[setting] as Json, ...values }, [unit.id]);
     const unknown = (setting: keyof Settings, missing: string) => report.add('value-unknown', 'info', [], [], { missing, setting }, [unit.id]);
     const { loMHz, gainDb, powerDbm, position, frequencyMHz, tripDbm } = unit.settings;
-    const sources = nodes.filter((n) => graph.flows.some((f) => f.from === n && isCarrier(f)) && graph.isSource(n));
+    // The settings of a unit with a signal are not about a reference that it also gives.
+    const mayBeSignal = (n: PortNode) => isSignal(n) || n.port.signalClass === null;
+    const own = nodes.filter((n) => sendsOwn(graph, n) && (nodes.some(mayBeSignal) ? mayBeSignal(n) : isReference(n)));
+    const sources = own.filter((n) => graph.flows.some((f) => f.from === n && graph.isCarrier(f)));
+    const amplifies = isKind(model.kind, 'amplifier'), converts = isKind(model.kind, 'upconverter') || isKind(model.kind, 'downconverter');
+    const acts = { outputLimitDbm: amplifies, tripDbm: amplifies, levelControl: amplifies, loMHz: converts, powerDbm: own.length > 0, frequencyMHz: own.length > 0 };
+    for (const setting of Object.keys(acts) as (keyof typeof acts)[]) {
+      const value = unit.settings[setting] ?? null;
+      if (value !== null && !acts[setting]) report.add('setting-without-effect', 'warning', [], [], { setting, value: value as Json, kind: model.kind }, [unit.id]);
+    }
 
     const limit = outputLimit(unit);
-    if (limit !== null && typeof tripDbm === 'number' && tripDbm < limit) report.add('trip-below-limit', 'warning', [], [], { tripDbm, outputLimitDbm: limit }, [unit.id]);
+    if (amplifies && limit !== null && typeof tripDbm === 'number' && tripDbm < limit) report.add('trip-below-limit', 'warning', [], [], { tripDbm, outputLimitDbm: limit }, [unit.id]);
 
     if (frequencyMHz) {
-      const ranges = sources.flatMap((n) => n.port.signalClass !== '10MHz' && n.port.frequencyMHz ? [n.port.frequencyMHz] : []);
+      const ranges = sources.flatMap((n) => n.port.frequencyMHz ? [n.port.frequencyMHz] : []);
       if (ranges.length && !ranges.some((r) => isInside(frequencyMHz, r))) wrong('frequencyMHz', { ranges: ranges.map((r) => [...r]) });
     }
 
-    if (typeof loMHz === 'number') {
+    if (typeof loMHz === 'number' && converts) {
       const options = model.loOptionsMHz ?? (model.loMHz === null ? null : [model.loMHz]);
       if (!options) unknown('loMHz', 'loOptionsMHz');
       else if (!options.includes(loMHz)) wrong('loMHz', { options });

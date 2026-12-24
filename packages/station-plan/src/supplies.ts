@@ -5,13 +5,13 @@ import type { Link, SupplyKind } from './types';
 const role = (n: PortNode, kind: SupplyKind) => kind === 'dc' ? n.port.dc?.role : n.port.ref10MHz;
 
 /**
- * Ports inside the unit that pass a supply on to this port. Without a path that says so, a port that needs the supply
- * is taken as the origin of what the unit gives. Without any, the port makes the supply itself.
+ * Ports inside the unit that pass a supply on to this port. Without a path that says so, what a port supplies is taken
+ * to come from the port of the unit that needs the same supply. Without any, the port makes the supply itself.
  */
 export function feedingPorts(graph: Graph, n: PortNode, kind: SupplyKind): PortNode[] {
   const own = kind === '10MHz' && isReference(n) ? graph.pathsTo(n).map((p) => p.from).filter(isReference) : [];
   const stated = [...graph.pathsTo(n, kind).map((p) => p.from), ...own];
-  return stated.length ? stated : portsOf(graph, n).filter((p) => p !== n && role(p, kind) === 'needs');
+  return stated.length || role(n, kind) !== 'supplies' ? stated : portsOf(graph, n).filter((p) => p !== n && role(p, kind) === 'needs');
 }
 
 const portsOf = (graph: Graph, n: PortNode) => n.model.ports.map((p) => graph.node(n.unit.id, p.id)!);
@@ -75,9 +75,9 @@ function leaving(graph: Graph, n: PortNode, kind: SupplyKind, seen: Set<PortNode
   seen.add(n);
   const own = kind === 'dc' && n.port.dc?.volts != null ? [n] : [];
   const supplies = role(n, kind) === 'supplies';
-  // A DC feed that is switched off has another role, whatever path leads to it.
-  const stated = kind !== 'dc' && (!isReference(n) || n.port.direction !== 'in');
-  const feeding = supplies || stated ? feedingPorts(graph, n, kind) : [];
+  // A DC feed that is switched off has another role, whatever path leads to it. An input for a reference gives none.
+  const canGive = kind === '10MHz' && n.port.ref10MHz !== 'none' && (!isReference(n) || n.port.direction !== 'in');
+  const feeding = supplies || canGive ? feedingPorts(graph, n, kind) : [];
   if (feeding.length) {
     const t = best(feeding.map((f) => arriving(graph, f, kind, seen)));
     return own.length ? { ...t, volts: own } : t;
@@ -89,12 +89,13 @@ function leaving(graph: Graph, n: PortNode, kind: SupplyKind, seen: Set<PortNode
     return { state: inputs.length ? 'unknown' : 'live', ends: [], volts: kind === 'dc' ? [n] : [], unknown: inputs.map((node) => ({ node, missing: 'ref10MHz' })) };
   }
   if (kind === '10MHz') {
-    return n.port.ref10MHz === null && isReference(n) && n.port.direction !== 'in' ? { state: 'unknown', ends: [], volts: [], unknown: [{ node: n, missing: 'ref10MHz' }] } : dead([]);
+    return n.port.ref10MHz === null && canGive ? { state: 'unknown', ends: [], volts: [], unknown: [{ node: n, missing: 'ref10MHz' }] } : dead([]);
   }
   const { passes, unknown, stated: hasPath } = dcPaths(graph, n);
   const through = passes.map((p) => role(p, kind) === 'supplies' ? leaving(graph, p, kind, seen) : arriving(graph, p, kind, seen));
   const open = unknown.filter((p) => p.port.dc === null).map((node): Unknown => ({ node, missing: 'paths.dc' }));
-  if (n.port.dc === null && !open.length && (!hasPath || graph.pathsTo(n, kind).length)) open.push({ node: n, missing: 'dc' });
+  // An active unit can put DC on a port whatever its signal paths do with it.
+  if (n.port.dc === null && !open.length && (!hasPath || !isKind(n.model.kind, 'passive') || graph.pathsTo(n, kind).length)) open.push({ node: n, missing: 'dc' });
   if (open.length) through.push({ state: 'unknown', ends: [], volts: [], unknown: open });
   return through.length ? best(through) : dead([]);
 }
@@ -102,19 +103,47 @@ function leaving(graph: Graph, n: PortNode, kind: SupplyKind, seen: Set<PortNode
 /** DC supply and 10 MHz reference: they reach the ports that need them, and no others. */
 export function checkSupplies(graph: Graph, report: Report): void {
   const explained = report.portsWith(['required-port-open']);
+  const missing: Record<SupplyKind, Missing[]> = { dc: [], '10MHz': [] };
   for (const n of graph.nodes.values()) {
     for (const kind of ['dc', '10MHz'] as const) {
-      if (role(n, kind) !== 'needs' || explained.has(n.key)) continue;
+      if (role(n, kind) !== 'needs' || explained.has(n.key) || graph.isIdleSpare(n.unit)) continue;
       const partners = graph.partners(n);
       // A link to a name that does not exist has its own finding.
       if (n.links.length && !partners.length) continue;
       const t = arriving(graph, n, kind, new Set());
       for (const u of t.unknown) report.unknown(u.node, u.missing, undefined, n);
-      if (t.state === 'dead') {
-        report.add(kind === 'dc' ? 'dc-supply-missing' : 'reference-missing', 'error', [n, ...t.ends], n.links, {}, [n.unit.id, ...partners.map((p) => p.unit.id)]);
-      } else if (kind === 'dc') checkVoltage(n, t.volts, report);
+      if (t.state === 'dead') missing[kind].push({ node: n, ends: [...new Set(t.ends)] });
+      else if (kind === 'dc') checkVoltage(n, t.volts, report);
     }
     if (n.port.dc?.role === 'supplies' && n.links.length) checkFeed(graph, n, report);
+  }
+  reportMissing(graph, 'dc-supply-missing', missing.dc, report);
+  reportMissing(graph, 'reference-missing', missing['10MHz'], report);
+}
+
+/** A port that gets no supply, and the ports where the supply ends. */
+interface Missing { node: PortNode; ends: PortNode[] }
+
+/** One finding for each cause, with the ports that lose their supply for it. */
+function reportMissing(graph: Graph, code: 'dc-supply-missing' | 'reference-missing', missing: Missing[], report: Report): void {
+  const causes = new Map<string, { ends: PortNode[]; needing: PortNode[] }>();
+  const isCause = (n: PortNode) => missing.some((m) => m.node === n && m.ends.includes(n));
+  const note = (ends: PortNode[], node: PortNode) => {
+    const k = ends.map((e) => e.key).sort().join('\n');
+    const cause = causes.get(k) ?? { ends, needing: [] };
+    if (!ends.includes(node)) cause.needing.push(node);
+    causes.set(k, cause);
+  };
+  for (const { node, ends } of missing) {
+    if (ends.includes(node)) note([node], node);
+    // Ends that are reported themselves are causes of their own.
+    else if (ends.every(isCause)) for (const e of ends) note([e], node);
+    else note(ends, node);
+  }
+  for (const { ends, needing } of causes.values()) {
+    const neededAt = needing.map((n) => n.key).sort();
+    const ports = [...ends, ...neededAt.map((k) => graph.nodes.get(k)!)];
+    report.add(code, 'error', ports, ports.flatMap((n) => n.links), neededAt.length ? { neededAt } : {}, [...ports, ...ends.flatMap((n) => graph.partners(n))].map((n) => n.unit.id));
   }
 }
 
@@ -134,9 +163,11 @@ function checkFeed(graph: Graph, feed: PortNode, report: Report): void {
     for (const p of unknown) if (p === feed || p.port.dc === null) report.unknown(p, 'paths.dc', undefined, p === feed ? undefined : feed);
     const supplied = n.model.paths.filter((p) => p.from === n.port.id && p.carries?.includes('dc')).flatMap((p) => graph.node(n.unit.id, p.to) ?? []);
     for (const p of supplied) if (p.port.dc === null) report.unknown(p, 'dc', undefined, feed);
+    // A port that supplies others is a load for what comes in here.
+    if (supplied.some((p) => p.links.length && (p.port.dc?.role === 'supplies' || (p.port.dc === null && graph.partners(p).some((q) => q.port.dc?.role === 'needs'))))) loaded = true;
     // A port that is a feed itself is followed on its own.
     for (const p of passes) if (p.port.dc?.role !== 'supplies' && !leaves.includes(p)) leaves.push(p);
-    return passes.length + supplied.length + unknown.length > 0;
+    return passes.length + unknown.length > 0;
   };
   goOn(feed);
   for (const from of leaves) {

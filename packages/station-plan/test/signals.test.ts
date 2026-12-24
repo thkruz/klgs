@@ -156,6 +156,9 @@ it('does not follow a loop of links for ever and says where it is', () => {
   ];
   expect(added(...ring).filter((f) => f.severity !== 'info').map(line)).toEqual(['error no-path booster 1:IN', 'error no-path booster 2:IN']);
   expect(added(...ring).filter((f) => f.values.missing === 'levelInLoop').map((f) => f.code)).toContain('value-unknown');
+  // With a saturation power the high end is known, and only the low end needs the level in the loop.
+  const low = [...ring, setGain('booster', 'IN', 'OUT', { saturationDbm: 5 }), setPort('booster', 'IN', { levelDbm: level(-60, 8) })];
+  expect(added(...low).filter((f) => f.values.missing === 'levelInLoop').map((f) => f.values.neededAt)).toEqual([['booster 1:IN', 'booster 2:IN']]);
 });
 
 it('refuses a switch position that the model does not have', () => {
@@ -163,4 +166,99 @@ it('refuses a switch position that the model does not have', () => {
   expect(errors(...positions, setUnit('combiner', { position: '1' }))).toEqual([]);
   expect(errors(...positions, setUnit('combiner', { position: '3' }))).toEqual(['setting-out-of-range combiner']);
   expect(lines(setUnit('combiner', { position: '1' }))).toEqual(['info value-unknown position combiner']);
+});
+
+describe('a single frequency', () => {
+  it('fits a range that ends there', () => {
+    const clock = (frequencyMHz: number[]) => errors(...['1', '2', '3', '4'].map((p) => setPort('clock', p, { frequencyMHz })));
+    expect(clock([5, 10])).toEqual([]);
+    expect(clock([1, 10])).toEqual([]);
+    expect(clock([5, 9.9])).toHaveLength(4);
+  });
+  it('fits after a converter', () => {
+    // As floating point numbers, 13050.05 + 1000.05 is less than 14050.1.
+    const run = (used?: number[]) => checkChanged((d) => {
+      d.models.mixer.loMHz = 13050.05;
+      d.models.mixer.ports[1].frequencyMHz = [14050.1, 14500];
+      if (used) { d.units[0].settings.frequencyMHz = used; d.units[1].settings = { frequencyMHz: used }; } else d.models.modem.ports[0].frequencyMHz = [1000.05, 1000.05];
+    }).filter((f) => f.severity === 'error').map(line);
+    expect(run()).toEqual([]);
+    expect(run([1000.05, 1036])).toEqual([]);
+  });
+});
+
+it('a wrong oscillator is a warning until the frequency in use is stated', () => {
+  const lo = (used?: number[]) => changed((d) => { d.models.mixer.loMHz = 12750; d.links = d.links.filter((l: Loose) => !['T2', 'T4', 'C4'].includes(l.id)); d.feeds = []; if (used) d.units[0].settings.frequencyMHz = used; }).filter((l) => l.includes('converter 1'));
+  expect(lo()).toEqual(['warning frequency-range-clipped converter 1:RF']);
+  expect(lo([1300, 1336])).toEqual(['info frequency-range-clipped converter 1:RF']);
+  expect(lo([1000, 1036])).toEqual(['error frequency-range-mismatch converter 1:RF']);
+});
+
+it('a trip below the lowest output is a warning without an output limit', () => {
+  // Drive of -17 dBm at the lowest, and 50 dB of gain: 33 dBm.
+  const trip = (tripDbm: number, more: object = {}) => check(setUnit('amplifier', { outputLimitDbm: null, tripDbm, ...more }));
+  expect(only('trip-below-limit', trip(20))).toMatchObject({ severity: 'warning', units: ['amplifier'], values: { tripDbm: 20, lowestDbm: 33 } });
+  expect(trip(33).filter((f) => f.code === 'trip-below-limit')).toEqual([]);
+  expect(only('trip-below-limit', trip(20, { outputLimitDbm: 50, levelControl: false })).values.lowestDbm).toBe(33);
+  expect(added(setUnit('amplifier', { outputLimitDbm: null, tripDbm: 20 }), setGain('amplifier', 'IN', 'OUT', { gainDb: null })).map(line)).toContain('info value-unknown gainDb amplifier:OUT');
+});
+
+describe('a setting without an effect', () => {
+  it.each([
+    ['run', { outputLimitDbm: 40 }], ['run', { tripDbm: 40 }], ['run', { levelControl: false }], ['converter 1', { powerDbm: -10 }], ['converter 1', { frequencyMHz: [1000, 1036] }], ['modem 1', { loMHz: 100 }],
+  ])('%s %j', (unit, settings) => {
+    const setting = Object.keys(settings)[0];
+    expect(only('setting-without-effect', check(setUnit(unit, settings)))).toMatchObject({ severity: 'warning', units: [unit], values: { setting } });
+  });
+  it('is not one that acts, also on a spare without links', () => {
+    expect(warnings(addUnit('modem 3', 'modem', { settings: { role: 'spare', powerDbm: -12, frequencyMHz: [1000, 1036] } }), setUnit('clock', { powerDbm: 6, frequencyMHz: [10, 10] }), setUnit('converter 1', { loMHz: 13050 }))).toEqual([]);
+  });
+});
+
+it('a block upconverter converts and has the protections of an amplifier', () => {
+  const block = (settings: object, more: (d: Loose) => void = () => {}) => checkChanged((d) => {
+    d.models.block = { kind: 'block-upconverter', loMHz: 13050, inverting: false,
+      ports: [coax('IF', 'in', 'IF', [950, 1450], { levelDbm: level(-40, 0), damageDbm: 10, damageBasis: 'stated' }), guide('OUT', 'out', [14000, 14500]), d.models.mixer.ports[2]], paths: [gain('IF', 'OUT', 50, 65, { saturationDbm: 53 })] };
+    d.units = d.units.filter((u: Loose) => !['converter 1', 'converter 2', 'combiner', 'amplifier', 'modem 2'].includes(u.id));
+    d.units.push({ id: 'block', model: 'block', settings, settingsBasis: { outputLimitDbm: 'stated', tripDbm: 'stated' } });
+    d.links = d.links.filter((l: Loose) => !['T1', 'T2', 'T3', 'T4', 'T5', 'W1', 'C2', 'C3', 'C4', 'R4'].includes(l.id));
+    d.links.push(addLink('B1', 'modem 1:TX', 'block:IF', 'IF').link, addLink('B2', 'block:OUT', 'run:A', 'waveguide', 0).link, addLink('B3', 'clock:3', 'block:REF', '10MHz').link);
+    d.feeds = []; d.redundancy = [];
+    more(d);
+  }).filter((f) => f.severity !== 'info');
+  const rated = (watts: number) => (d: Loose) => { d.models.guide.ports[0].powerRating.watts = watts; };
+  expect(block({ outputLimitDbm: 50, tripDbm: 52 })).toEqual([]);
+  expect(block({ outputLimitDbm: 50, tripDbm: 52 }, rated(180))).toMatchObject([{ code: 'rating-below-amplifier', severity: 'warning', values: { worstDbm: 53, reliesOn: ['outputLimitDbm', 'tripDbm'] } }]);
+  expect(block({ outputLimitDbm: 50, tripDbm: 52 }, rated(150)).map(line)).toEqual(['error trip-above-rating run:A']);
+  expect(block({ outputLimitDbm: 50 }, rated(99)).map(line)).toEqual(['error rating-below-limit run:A']);
+  expect(block({}, (d) => { d.units[0].settings.frequencyMHz = [1000, 1036]; d.models.guide.ports[0].frequencyMHz = [14100, 14500]; }).map(line)).toContain('error frequency-range-mismatch run:A');
+  expect(block({}, (d) => { d.models.modem.ports[0].signalClass = 'RF'; }).map(line)).toContain('error chain-order modem 1:TX, block:IF');
+});
+
+it('an antenna feed with a port of one direction does not work in the other', () => {
+  expect(errors(setPort('dish', 'FEED', { direction: 'in' }))).toEqual(['no-path front end:IN', 'no-path modem 1:RX', 'no-path modem 2:RX']);
+  expect(errors(setPort('dish', 'FEED', { direction: 'out' }))).toEqual(['no-path modem 1:TX', 'no-path modem 2:TX']);
+});
+
+describe('a level through a loss that is not known', () => {
+  const loose = [removeLink('T5'), addLink('T5', 'combiner:OUT', 'amplifier:IN', 'RF', null)];
+  it('is a warning that names the loss', () => {
+    const f = only('level-over-limit', check(...loose, setPort('amplifier', 'IN', { damageDbm: 7.5 })));
+    expect(f).toMatchObject({ severity: 'warning', values: { lossCountedAsZero: ['link T5'] } });
+    expect(f.values).not.toHaveProperty('reliesOn');
+  });
+  it('is an error when the other signals are too much without it', () => {
+    // One chain alone gives 5 dBm before the cable, and 4 dBm after it.
+    const open = [removeLink('T3'), addLink('T3', 'converter 1:RF', 'combiner:IN 1', 'RF', null)];
+    expect(errors(...open, setPort('amplifier', 'IN', { damageDbm: 3.9 }))).toEqual(['level-over-limit amplifier:IN']);
+    expect(errors(...open, setPort('amplifier', 'IN', { damageDbm: 4.1 }))).toEqual([]);
+    expect(warnings(...open, setPort('amplifier', 'IN', { damageDbm: 4.1 }))).toEqual(['level-over-limit amplifier:IN']);
+  });
+  it('before an amplifier does not excuse its full power', () => {
+    expect(errors(...loose, setUnit('amplifier', { outputLimitDbm: null, tripDbm: null }), setPort('guide', 'A', { powerRating: watt(180) }))).toEqual(['rating-below-amplifier run:A']);
+  });
+  it('after an amplifier makes a rating a warning', () => {
+    const f = check(setUnit('amplifier', { outputLimitDbm: null, tripDbm: null }), setGain('guide', 'A', 'B', { gainDb: null }), setPort('dish', 'FEED', { powerRating: watt(150) }));
+    expect(only('rating-below-amplifier', f)).toMatchObject({ severity: 'warning', ports: ['dish:FEED'], values: { lossCountedAsZero: ['run:A to B'] } });
+  });
 });

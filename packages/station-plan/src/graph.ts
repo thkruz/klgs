@@ -12,7 +12,8 @@ export interface Flow { link: Link; from: PortNode; to: PortNode }
 const SIGNAL = ['IF', 'RF', 'waveguide'];
 const CARRIER = [...SIGNAL, '10MHz'];
 
-export const isCarrier = (f: Flow) => CARRIER.includes(f.from.port.signalClass ?? f.link.signalClass ?? f.to.port.signalClass ?? '');
+const classOf = (f: Flow) => f.from.port.signalClass ?? f.link.signalClass ?? f.to.port.signalClass ?? '';
+export const isFiber = (n: PortNode) => n.port.signalClass === 'fiber';
 export const isReference = (n: PortNode) => n.port.signalClass === '10MHz';
 export const isSignal = (n: PortNode) => SIGNAL.includes(n.port.signalClass ?? '');
 
@@ -24,6 +25,8 @@ export class Graph {
   readonly flows: Flow[] = [];
   readonly joints: Flow[] = [];
   private readonly into = new Map<string, Flow[]>();
+  private readonly signalFlows = new Set<Flow>();
+  private readonly idleSpares: Set<Unit>;
 
   constructor(plan: StationPlan) {
     for (const unit of plan.units) {
@@ -41,12 +44,30 @@ export class Graph {
       this.joints.push({ link, from, to });
       const [a, b] = [from.port.direction, to.port.direction];
       const ahead = a !== 'in' && b !== 'out', back = a !== 'out' && b !== 'in';
-      // The antenna feed both radiates and receives.
-      const both = [from, to].some((n) => isKind(n.model.kind, 'feed')) || (ahead && back && (link.bidirectional || (a === 'bidirectional' && b === 'bidirectional')));
-      if (ahead || (back && both)) this.addFlow({ link, from, to });
-      if (back ? both || !ahead : ahead && both) this.addFlow({ link, from: to, to: from });
+      // An antenna feed both radiates and receives, unless one of the two ports has only one direction.
+      const both = [from, to].some((n) => isKind(n.model.kind, 'feed')) || link.bidirectional || (a === 'bidirectional' && b === 'bidirectional');
+      if (ahead) this.addFlow({ link, from, to });
+      if (back && (both || !ahead)) this.addFlow({ link, from: to, to: from });
+    }
+    this.findSignalFlows();
+    this.idleSpares = new Set(this.units.filter((u) => u.unit.settings.role === 'spare' && u.nodes.every((n) => !n.links.length)).map((u) => u.unit));
+  }
+
+  /** Coax and waveguide always carry a signal. A fiber does when a path of its unit puts one on it, so a network fiber does not. */
+  private findSignalFlows(): void {
+    for (const f of this.flows) if (CARRIER.includes(classOf(f))) this.signalFlows.add(f);
+    const fibers = this.flows.filter((f) => classOf(f) === 'fiber');
+    const isLit = (f: Flow) => this.pathsTo(f.from).some(({ from }) => isFiber(from) ? this.flowsInto(from).some((g) => this.signalFlows.has(g)) : isSignal(from));
+    for (let before = -1; before !== this.signalFlows.size;) {
+      before = this.signalFlows.size;
+      for (const f of fibers) if (isLit(f)) this.signalFlows.add(f);
     }
   }
+
+  /** Whether a link carries a signal of the chain or a reference, in this direction. */
+  isCarrier(f: Flow): boolean { return this.signalFlows.has(f); }
+  /** A spare unit without any link needs nothing. */
+  isIdleSpare(unit: Unit): boolean { return this.idleSpares.has(unit); }
 
   private addFlow(f: Flow): void {
     this.flows.push(f);

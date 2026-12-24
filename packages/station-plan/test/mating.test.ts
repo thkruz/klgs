@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { connectorsMate } from '../src/connectors';
-import { check, errors, line, lines, notInHealthy, checkChanged, removeLink, setPort } from './hilltop';
+import { checkStation } from '../src/index';
+import { check, errors, hilltop, line, lines, notInHealthy, only, checkChanged, patched, removeLink, setPort } from './hilltop';
 
 type Loose = Record<string, any>;
 const link = (id: string, values: object) => (d: Loose) => Object.assign(d.links.find((l: { id: string }) => l.id === id), values);
@@ -49,6 +50,20 @@ describe('links', () => {
     expect(direct(null)).toEqual(['info value-unknown gender splitter:IN']);
   });
 
+  it('says when it does not know whether two joined ports mate', () => {
+    const direct = changed((d) => { link('R2', { cable: 'direct', connectors: {} })(d); Object.assign(d.models.splitter.ports[0], { connector: 'Own type', gender: 'male' }); });
+    expect(direct).toEqual(['info value-unknown connectorsMate injector:IF']);
+  });
+
+  it('must be for a signal that one of the ports carries', () => {
+    for (const signalClass of ['power', 'RF']) {
+      const f = only('signal-class-mismatch', checkChanged(link('R2', { signalClass })));
+      expect(f).toMatchObject({ severity: 'error', ports: ['injector:IF', 'splitter:IN'], values: { fromClass: 'IF', toClass: 'IF', linkClass: signalClass } });
+    }
+    expect(changed((d) => { link('R2', { signalClass: 'RF' })(d); d.models.splitter.ports[0].acceptsAlso = ['RF']; })).toEqual([]);
+    expect(changed(link('R2', { signalClass: null }))).toEqual([]);
+  });
+
   it('finds a flange on a coax port', () => {
     expect(errors(setPort('amplifier', 'OUT', { signalClass: 'RF', connector: 'N', gender: 'female', impedanceOhm: 50 }))).toEqual(['connector-mismatch amplifier:OUT, run:A', 'signal-class-mismatch amplifier:OUT, run:A']);
     const open = changed((d) => {
@@ -92,5 +107,44 @@ describe('ports without a link', () => {
     const quiet = checkChanged((d) => { d.models.combiner.ports.push({ ...d.models.combiner.ports[2], id: 'SPARE' }); });
     expect(notInHealthy(quiet).map(line)).toEqual(['info port-open combiner:SPARE']);
     expect(check(removeLink('T2')).filter((f) => f.code === 'port-open').map(line)).toEqual([]);
+  });
+});
+
+it('warns about a port that is listed as open and has a link', () => {
+  for (const declared of [true, false]) {
+    expect(changed((d) => { d.open = [{ unit: 'splitter', port: 'OUT 1', declared }]; })).toEqual(['warning open-port-linked splitter:OUT 1']);
+  }
+});
+
+describe('a link that the plan requires', () => {
+  const required = (from: string, to: string) => {
+    const end = (s: string) => { const [unit, port] = s.split(':'); return { unit, port }; };
+    return { op: 'addRequiredLink', requiredLink: { from: end(from), to: end(to), reason: 'The converter loses its reference.' } };
+  };
+
+  it('can be written in either direction', () => {
+    expect(errors(required('clock:3', 'converter 1:REF'), required('converter 1:REF', 'clock:3'))).toEqual([]);
+  });
+
+  it('is an error when nothing joins the two ports, also when both have other links', () => {
+    expect(only('required-link-missing', check(required('clock:3', 'converter 2:REF'))))
+      .toMatchObject({ severity: 'error', ports: ['clock:3', 'converter 2:REF'], units: ['clock', 'converter 2'], values: { reason: 'The converter loses its reference.' } });
+  });
+
+  it('stays required when a patch takes the link away', () => {
+    const plan = patched(required('clock:3', 'converter 1:REF'));
+    plan.links = plan.links.filter((l) => l.id !== 'C3');
+    expect(checkStation(plan).filter((f) => f.code === 'required-link-missing')).toHaveLength(1);
+    expect(hilltop().requiredLinks).toEqual([]);
+  });
+
+  it('names units and ports that exist', () => {
+    const wrong = check(required('clock:9', 'converter 9:REF')).filter((f) => f.severity === 'error');
+    expect(wrong.map((f) => [f.code, f.values.fields])).toEqual([['unknown-end', ['requiredLinks[0].from']], ['unknown-end', ['requiredLinks[0].to']]]);
+  });
+
+  it('has a reason', () => {
+    const { requiredLink } = required('clock:3', 'converter 1:REF');
+    expect(() => check({ op: 'addRequiredLink', requiredLink: { ...requiredLink, reason: undefined } })).toThrow('requiredLinks[0].reason');
   });
 });

@@ -1,5 +1,5 @@
 import { linearPowerToDb } from '@klgs/equipment/db';
-import { isCarrier, isSignal, type Graph, type PortNode, type Report } from './graph';
+import { isFiber, isSignal, type Graph, type PortNode, type Report } from './graph';
 import { isKind } from './kinds';
 import { isRfIntoIf } from './mating';
 import { outputLimit, union, unlessStated, type AssumedValue, type Cause, type Protection, type Signal, type Signals } from './signals';
@@ -13,7 +13,7 @@ interface Overload { node: PortNode; code: FindingCode; severity: Severity; over
 
 /** Order of stages, levels and power at every port that a signal reaches. */
 export function checkSignals(graph: Graph, signals: Signals, report: Report): void {
-  for (const f of graph.flows.filter(isCarrier)) {
+  for (const f of graph.flows.filter((f) => graph.isCarrier(f))) {
     const amplifiers = signals.outOf(f.from)?.amplifiers ?? [];
     const early = amplifiers.length > 0 && isKind(f.to.model.kind, 'upconverter');
     const values: Record<string, Json> = {
@@ -30,10 +30,13 @@ export function checkSignals(graph: Graph, signals: Signals, report: Report): vo
     }
   }
 
-  for (const { nodes, model } of graph.units) {
+  for (const { nodes, model, unit } of graph.units) {
     const passive = isKind(model.kind, 'passive');
     const overloads: Overload[] = [];
+    if (isKind(model.kind, 'amplifier') && typeof unit.settings.tripDbm === 'number' && outputLimit(unit) === null) checkTrip(signals, nodes, unit.settings.tripDbm, report);
     for (const n of nodes) {
+      // The levels of a fiber port are those of the light.
+      if (isFiber(n)) continue;
       const passed: AssumedValue[] = [];
       const arriving = signals.into(n);
       if (arriving) {
@@ -47,6 +50,14 @@ export function checkSignals(graph: Graph, signals: Signals, report: Report): vo
     }
     reportOverloads(graph, overloads, report);
   }
+}
+
+/** A trip below the lowest output always acts. With an output limit, the limit is what counts. */
+function checkTrip(signals: Signals, nodes: PortNode[], tripDbm: number, report: Report): void {
+  const outputs = nodes.filter((n) => n.links.length && n.port.direction !== 'in' && isSignal(n)).flatMap((node) => { const s = signals.outOf(node); return s ? [{ node, s }] : []; });
+  for (const { node, s } of outputs) if (s.min === null) needs(s.minCauses, node, report);
+  const always = outputs.filter(({ s }) => s.min !== null && s.min > tripDbm + SAME).sort((a, b) => b.s.min! - a.s.min!)[0];
+  if (always) report.add('trip-below-limit', 'warning', [], [], { tripDbm, lowestDbm: always.s.min, at: always.node.key, ...assumedIn(always.s.assumedLow) }, [always.node.unit.id]);
 }
 
 function needs(causes: Cause[], n: PortNode, report: Report): void {
@@ -71,11 +82,13 @@ function checkHighest(n: PortNode, s: Signal, passive: boolean, input: boolean, 
     ...assumedIn(s.assumed, s.assumedProtection),
     ...(s.lossCountedAsZero.length > 0 && { lossCountedAsZero: s.lossCountedAsZero }),
   });
-  const compare = ({ limit, dbm: limitDbm, basis }: { limit: string; dbm: number; basis: Basis }, over: (severity: Severity, worst: number) => void) => {
-    if (s.reach !== null && s.reach > limitDbm + SAME) return over('error', s.reach);
+  /** `held` is true when a protection keeps the level at or below the limit. */
+  const compare = ({ limit, dbm: limitDbm, basis }: { limit: string; dbm: number; basis: Basis }, over: (severity: Severity, worst: number, held: boolean) => void) => {
+    // A loss that is not known can be high enough, so what depends on it is not certain.
+    if (s.reach !== null && s.reach > limitDbm + SAME) return over(s.certain !== null && s.certain > limitDbm + SAME ? 'error' : 'warning', s.reach, false);
     // A level that is not known without the protection is not known to be safe.
     if (s.free === null) return needs(s.maxCauses, n, report);
-    if (s.free > limitDbm + SAME) return over('warning', s.free);
+    if (s.free > limitDbm + SAME) return over('warning', s.free, true);
     // A rating without a basis is reported as unknown.
     passed.push(...s.assumed, ...(limit === 'powerRating' && basis === 'not-stated' ? [] : unlessStated({ port: n.key }, limit, basis)));
   };
@@ -87,22 +100,24 @@ function checkHighest(n: PortNode, s: Signal, passive: boolean, input: boolean, 
   };
 
   const lowest = limits.sort((a, b) => a.dbm - b.dbm)[0];
-  if (lowest) compare(lowest, (severity, worst) => out.push({
+  if (lowest) compare(lowest, (severity, worst, held) => out.push({
     node: n, code: 'level-over-limit', severity, over: worst - lowest.dbm, signal: s,
-    values: { ...levels(lowest.dbm, worst), limit: lowest.limit, limitBasis: lowest.basis, ...(severity === 'warning' && { reliesOn: reliesOn(lowest.dbm) }) },
+    values: { ...levels(lowest.dbm, worst), limit: lowest.limit, limitBasis: lowest.basis, ...(held && { reliesOn: reliesOn(lowest.dbm) }) },
   }));
-  if (rated && s.amplifiers.length) compare(rated, (severity, worst) => {
-    const code = severity === 'warning' || !s.protections.length ? 'rating-below-amplifier'
+  if (rated && s.amplifiers.length) compare(rated, (severity, worst, held) => {
+    const code = held || !s.protections.length ? 'rating-below-amplifier'
       : s.protections.includes('outputLimitDbm') && s.limited !== null && s.limited > rated.dbm + SAME ? 'rating-below-limit' : 'trip-above-rating';
     out.push({
       node: n, code, severity, over: worst - rated.dbm, signal: s,
       values: {
         ...levels(rated.dbm, worst), ratingW: watts, ratingBasis: rated.basis, ratingKind: powerRating!.kind, unprotectedDbm: s.free,
-        ...(severity === 'warning' && { reliesOn: reliesOn(rated.dbm) }),
+        ...(held && { reliesOn: reliesOn(rated.dbm) }),
       },
     });
   });
 
+  // A level that the port survives can still be too much for it to work.
+  if (input && !passive && !isKind(n.model.kind, 'feed') && limits.length && levelDbm?.max == null) report.unknown(n, 'levelDbm.max');
   const missing = !powerRating ? limits.length ? null : passive ? 'powerRating' : 'damageDbm'
     : watts === null || powerRating.kind === 'peak' ? 'powerRating.watts'
     : powerRating.kind === 'not-stated' ? 'powerRating.kind' : powerRating.basis === 'not-stated' ? 'powerRating.basis' : null;

@@ -105,7 +105,7 @@ function port(v: unknown, at: string): Port {
     damageDbm: maybe(o.damageDbm, `${at}.damageDbm`, number),
     damageBasis: maybe(o.damageBasis, `${at}.damageBasis`, basis) ?? 'not-stated',
     dc: maybe(o.dc, `${at}.dc`, dc),
-    ref10MHz: maybe(o.ref10MHz, `${at}.ref10MHz`, oneOf('supplies', 'needs')),
+    ref10MHz: maybe(o.ref10MHz, `${at}.ref10MHz`, oneOf('supplies', 'needs', 'none')),
     powerRating: maybe(o.powerRating, `${at}.powerRating`, rating),
     required: maybe(o.required, `${at}.required`, flag) ?? false,
     multipleLinks: maybe(o.multipleLinks, `${at}.multipleLinks`, flag) ?? false,
@@ -225,7 +225,7 @@ export function checkFormat(o: Obj): void {
  */
 export function readStationPlan(json: unknown): StationPlan {
   checkFormat(object(json, 'plan'));
-  const o = record(json, 'plan', 'format', 'station', 'models', 'units', 'links', 'open', 'feeds', 'redundancy', 'notes');
+  const o = record(json, 'plan', 'format', 'station', 'models', 'units', 'links', 'open', 'feeds', 'redundancy', 'requiredLinks', 'notes');
   const plan: StationPlan = {
     ...o,
     format: FORMAT,
@@ -245,6 +245,10 @@ export function readStationPlan(json: unknown): StationPlan {
       const r = record(e, at, 'role', 'primary', 'backup');
       return { role: text(r.role, `${at}.role`), primary: text(r.primary, `${at}.primary`), backup: text(r.backup, `${at}.backup`) };
     })) ?? [],
+    requiredLinks: maybe(o.requiredLinks, 'requiredLinks', (x, p) => list(x, p, (e, at) => {
+      const r = record(e, at, 'from', 'to', 'reason');
+      return { from: ref(r.from, `${at}.from`), to: ref(r.to, `${at}.to`), reason: text(r.reason, `${at}.reason`) };
+    })) ?? [],
   };
   unique(plan.units.map((u) => u.id), 'units');
   unique(plan.links.map((l) => l.id), 'links');
@@ -254,13 +258,13 @@ export function readStationPlan(json: unknown): StationPlan {
 export interface UnknownReference {
   /** Where the reference stands, for example `links[3].from`. */
   field: string;
-  what: 'unit' | 'model' | 'port';
+  what: 'unit' | 'model' | 'port' | 'link';
   /** The name that does not exist. A port is `unit:port`, or `model:port` for an internal path. */
   name: string;
   link?: string;
 }
 
-/** Finds references to units, models and ports that do not exist. Links named in `feeds` are not compared. */
+/** Finds references to units, models, ports and links that do not exist. */
 export function findUnknownReferences(plan: StationPlan): UnknownReference[] {
   const units = new Map(plan.units.map((u) => [u.id, u]));
   const models = new Map(Object.entries(plan.models));
@@ -283,7 +287,12 @@ export function findUnknownReferences(plan: StationPlan): UnknownReference[] {
   });
   plan.links.forEach((l, i) => { for (const end of ['from', 'to'] as const) portRef(l[end], `links[${i}].${end}`, l.id); });
   plan.open.forEach((o, i) => portRef(o, `open[${i}]`));
-  plan.feeds.forEach((f, i) => { for (const id of [f.source, ...f.consumers]) unitRef(id, `feeds[${i}]`); });
+  plan.requiredLinks.forEach((r, i) => { for (const end of ['from', 'to'] as const) portRef(r[end], `requiredLinks[${i}].${end}`); });
+  const links = new Set(plan.links.map((l) => l.id));
+  plan.feeds.forEach((f, i) => {
+    for (const id of [f.source, ...f.consumers]) unitRef(id, `feeds[${i}]`);
+    f.links.forEach((id, j) => { if (!links.has(id)) out.push({ field: `feeds[${i}].links[${j}]`, what: 'link', name: id }); });
+  });
   plan.redundancy.forEach((r, i) => { unitRef(r.primary, `redundancy[${i}].primary`); unitRef(r.backup, `redundancy[${i}].backup`); });
   return out;
 }

@@ -5,12 +5,13 @@ const fail = (field: string, reason: string): never => { throw new StationPlanEr
 
 /** The fields of every operation. `setPathGain` also takes the values of a path. */
 const FIELDS: Record<string, string[]> = {
-  removeLink: ['id'], removeUnit: ['id'], addLink: ['link'], addUnit: ['unit'], addModel: ['model', 'data'], setPort: ['model', 'port', 'values'], setUnit: ['unit', 'settings'],
+  removeLink: ['id'], removeUnit: ['id'], addLink: ['link'], addUnit: ['unit'], addRequiredLink: ['requiredLink'], addModel: ['model', 'data'], setPort: ['model', 'port', 'values'], setUnit: ['unit', 'settings'],
 };
 
 /**
  * Applies a patch file, `{ format, kind: 'patch', patch: [{ op, ... }] }`, and returns a new plan. The given plan stays as it is.
- * A removed unit leaves its links behind, so that a plan with loose ends can be made.
+ * A removed unit leaves its links behind, so that a plan with loose ends can be made. A removed link
+ * also leaves the feeds, with the consumer at its end, because no operation can state the new feed.
  */
 export function applyPatch(plan: StationPlan, patchFile: unknown): StationPlan {
   const file = object(patchFile, 'patch file');
@@ -30,6 +31,7 @@ export function applyPatch(plan: StationPlan, patchFile: unknown): StationPlan {
       case 'removeUnit': remove(next.units); break;
       case 'addLink': next.links.push(object(o.link, `${at}.link`) as never); break;
       case 'addUnit': next.units.push(object(o.unit, `${at}.unit`) as never); break;
+      case 'addRequiredLink': next.requiredLinks.push(object(o.requiredLink, `${at}.requiredLink`) as never); break;
       case 'addModel':
         id(o.model, `${at}.model`);
         if (Object.hasOwn(next.models, name('model'))) fail(`${at}.model`, `"${name('model')}" exists already`);
@@ -47,5 +49,12 @@ export function applyPatch(plan: StationPlan, patchFile: unknown): StationPlan {
       default: fail(`${at}.op`, 'is not a known operation');
     }
   });
+  const kept = new Set(next.links.map((l) => l.id));
+  const removed = new Map(plan.links.filter((l) => !kept.has(l.id)).map((l) => [l.id, l]));
+  for (const f of next.feeds) {
+    const lost = f.links.flatMap((l) => removed.get(l) ?? []);
+    f.links = f.links.filter((l) => !removed.has(l));
+    f.consumers = f.consumers.filter((c) => !lost.some((l) => l.from.unit === c || l.to.unit === c));
+  }
   return readStationPlan(structuredClone(next));
 }

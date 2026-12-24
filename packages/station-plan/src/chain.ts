@@ -1,8 +1,9 @@
 import type { FindingCode } from './codes';
-import { isCarrier, isSignal, type Graph, type PortNode, type Report } from './graph';
+import { isSignal, type Graph, type PortNode, type Report } from './graph';
 import { isKind, isKnownKind } from './kinds';
+import { sendsOwn } from './signals';
 import { feedingPorts } from './supplies';
-import type { Json, Severity, StationPlan } from './types';
+import type { InternalPath, Json, Severity, StationPlan, Unit } from './types';
 
 /** Port keys with the side of the port: `in` for what arrives by a link, `out` for what leaves by one. */
 type Edges = Map<string, string[]>;
@@ -19,7 +20,8 @@ const unitOf = (k: string) => k.slice(0, k.indexOf(SPLIT));
 
 interface Chain { forward: Edges; back: Edges; key: (n: PortNode, side: 'in' | 'out') => string; port: (k: string) => string }
 
-function signalChain(graph: Graph): Chain {
+/** The ways of the signals. `without` takes away internal paths. */
+function signalChain(graph: Graph, without: (unit: Unit, path: InternalPath) => boolean = () => false): Chain {
   const forward: Edges = new Map(), back: Edges = new Map();
   const names = new Map<string, string>();
   const key = (n: PortNode, side: string) => {
@@ -31,8 +33,8 @@ function signalChain(graph: Graph): Chain {
     forward.set(a, [...forward.get(a) ?? [], b]);
     back.set(b, [...back.get(b) ?? [], a]);
   };
-  for (const f of graph.flows.filter(isCarrier)) join(key(f.from, 'out'), key(f.to, 'in'));
-  for (const n of graph.nodes.values()) for (const { from } of graph.pathsTo(n)) join(key(from, 'in'), key(n, 'out'));
+  for (const f of graph.flows.filter((f) => graph.isCarrier(f))) join(key(f.from, 'out'), key(f.to, 'in'));
+  for (const n of graph.nodes.values()) for (const { from, path } of graph.pathsTo(n)) if (!without(n.unit, path)) join(key(from, 'in'), key(n, 'out'));
   return { forward, back, key, port: (k) => names.get(k)! };
 }
 
@@ -49,9 +51,6 @@ function chainEnds(graph: Graph) {
     feeds: graph.units.filter((u) => isKind(u.model.kind, 'feed')).flatMap((u) => u.nodes),
   };
 }
-
-/** A passive part without a path to a port gives nothing there, so it is not a source. */
-const sends = (graph: Graph, n: PortNode) => n.port.direction !== 'in' && graph.isSource(n) && !isKind(n.model.kind, 'passive') || isKind(n.model.kind, 'feed');
 
 /** A break that one of these codes already explains is not reported again. */
 const BREAKS: FindingCode[] = ['unknown-end', 'required-port-open', 'signal-class-mismatch', 'output-to-output', 'input-to-input', 'port-used-twice', 'chain-order'];
@@ -82,7 +81,7 @@ export function checkPaths(graph: Graph, declaredOpen: Set<string>, report: Repo
     if (!feeds.some((f) => seen.has(key(f, 'out')))) missing([n], seen, { from: 'antenna-feed', to: 'receiver' });
   }
 
-  const sources = new Set([...graph.nodes.values()].filter((n) => sends(graph, n)).map((n) => key(n, 'out')));
+  const sources = new Set([...graph.nodes.values()].filter((n) => sendsOwn(graph, n)).map((n) => key(n, 'out')));
   const silent = inputs.map((n) => ({ n, at: key(n, 'in'), seen: reach(back, [key(n, 'in')]) })).filter((i) => ![...i.seen].some((k) => sources.has(k)));
   const wrongLink = report.portsWith(['dc-into-port']);
   for (const i of silent) {
@@ -113,11 +112,44 @@ export function checkPaths(graph: Graph, declaredOpen: Set<string>, report: Repo
   if (signalUnits.length && !modems.length) report.add('value-unknown', 'info', [], [], { missing: 'modem' });
 }
 
+/**
+ * Transmitters and receivers that are cut off by the positions that the switches are set to. That is legal, for example
+ * for a test into a load, so it is information. The other checks try every position.
+ */
+export function checkSwitches(graph: Graph, report: Report): void {
+  const switches = graph.units.filter(({ unit, model }) => typeof unit.settings.position === 'string' && model.paths.some((p) => p.position === unit.settings.position)).map((u) => u.unit);
+  if (!switches.length) return;
+  const { transmitters, receivers, feeds } = chainEnds(graph);
+  /** The modem ports with a way to or from the feed while these switches are in their position. */
+  const connected = (set: Unit[]): Set<PortNode> => {
+    const { forward, back, key } = signalChain(graph, (unit, p) => set.includes(unit) && p.position !== null && p.position !== unit.settings.position);
+    const sent = reach(back, feeds.map((n) => key(n, 'in'))), received = reach(forward, feeds.map((n) => key(n, 'out')));
+    return new Set([...transmitters.flat().filter((n) => sent.has(key(n, 'out'))), ...receivers.filter((n) => received.has(key(n, 'in')))]);
+  };
+  const left = connected(switches);
+  const alone = switches.map((unit) => ({ unit, left: connected([unit]) }));
+  const groups = new Map<string, { by: Unit[]; ports: PortNode[] }>();
+  const note = (by: Unit[], n: PortNode) => {
+    const k = by.map((u) => u.id).join(SPLIT);
+    groups.set(k, { by, ports: [...groups.get(k)?.ports ?? [], n] });
+  };
+  for (const n of connected([])) {
+    if (left.has(n)) continue;
+    const by = alone.filter((a) => !a.left.has(n)).map((a) => a.unit);
+    for (const unit of by) note([unit], n);
+    // Without one that does it alone, the switches do it together.
+    if (!by.length) note(switches, n);
+  }
+  for (const { by, ports } of groups.values()) {
+    report.add('switch-cuts-off', 'info', ports, [], { positions: Object.fromEntries(by.map((u) => [u.id, u.settings.position!])) }, by.map((u) => u.id));
+  }
+}
+
 /** Ports without a link that the plan does not declare open, unless another finding says so already. */
 export function checkOpenPorts(graph: Graph, declaredOpen: Set<string>, report: Report): void {
   const { back, key } = signalChain(graph);
   const explained = report.portsWith(['required-port-open', 'no-path', 'dc-supply-missing', 'reference-missing'], ['error', 'warning']);
-  const sources = new Set([...graph.nodes.values()].filter((n) => sends(graph, n)).map((n) => key(n, 'out')));
+  const sources = new Set([...graph.nodes.values()].filter((n) => sendsOwn(graph, n)).map((n) => key(n, 'out')));
   for (const n of graph.nodes.values()) {
     if (n.links.length || declaredOpen.has(n.key) || explained.has(n.key)) continue;
     const { signalClass, direction } = n.port;
@@ -147,6 +179,27 @@ function supplyChains(graph: Graph): Map<string, Edges> {
   return chains;
 }
 
+/** What the plan says about feeds and redundancy, against its links. Names that do not exist are reported elsewhere. */
+export function checkFeeds(plan: StationPlan, report: Report): void {
+  const units = new Set(plan.units.map((u) => u.id));
+  const explained = new Set([...report.portsWith(['required-port-open', 'dc-supply-missing', 'reference-missing'])].map((k) => k.slice(0, k.indexOf(':'))));
+  for (const f of plan.feeds) {
+    const links = plan.links.filter((l) => f.links.includes(l.id));
+    if (!links.length || !units.has(f.source)) continue;
+    const reached = new Set([f.source]);
+    // The set grows while the loop goes over it.
+    for (const id of reached) for (const l of links) if (l.from.unit === id || l.to.unit === id) reached.add(l.from.unit).add(l.to.unit);
+    const loose = links.filter((l) => !reached.has(l.from.unit));
+    if (loose.length) report.add('feed-mismatch', 'error', [], loose, { feed: f.id, wrong: 'links' }, [f.source]);
+    // A port without its supply is reported already. A link of the same kind that the feed does not list still joins the consumer to it.
+    const alike = plan.links.filter((l) => links.some((x) => x.signalClass === l.signalClass));
+    const isJoined = (c: string) => reached.has(c) || alike.some((l) => (l.from.unit === c && reached.has(l.to.unit)) || (l.to.unit === c && reached.has(l.from.unit)));
+    const missed = f.consumers.filter((c) => units.has(c) && !isJoined(c) && !explained.has(c));
+    if (missed.length) report.add('feed-mismatch', 'error', [], [], { feed: f.id, wrong: 'consumers' }, [f.source, ...missed]);
+  }
+  for (const r of plan.redundancy) if (r.primary === r.backup && units.has(r.primary)) report.add('backup-is-primary', 'error', [], [], { role: r.role }, [r.primary]);
+}
+
 /** Units whose loss takes away both a primary unit and its backup, by signal or by supply. */
 export function checkRedundancy(plan: StationPlan, graph: Graph, report: Report): void {
   const { forward, back, key } = signalChain(graph);
@@ -174,7 +227,7 @@ export function checkRedundancy(plan: StationPlan, graph: Graph, report: Report)
     }
     return on;
   };
-  const pairs = plan.redundancy.filter((r) => units.includes(r.primary) && units.includes(r.backup));
+  const pairs = plan.redundancy.filter((r) => r.primary !== r.backup && units.includes(r.primary) && units.includes(r.backup));
   if (!pairs.length) return;
   const whole = working();
 
