@@ -81,13 +81,12 @@ import type { Limits, RowSample, RowSpec } from '@klgs/mission/systems/limits';
 import { ProcedureRunner } from '@klgs/mission/procedures/runner';
 import type { Telemetry } from '@klgs/mission/procedures/runner';
 import { listReportSummaries, reportPath, storedReportHasSecurity } from '@klgs/mission/procedures/report';
-import { SESSION_ID } from './sessionData';
+import { SESSION_ID, INSTRUCTOR_NAMES, aboutInstructor } from './sessionData';
 import { PROCEDURES } from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/procedures/index';
 import { FIELD_NAMES } from '@klgs/mission/procedures/define';
 import { PROCEDURE_ENUMS } from '@klgs/mission-klsat/procedures';
 
 const dict = dictionary as any;
-const INSTRUCTOR_NAMES: ReadonlySet<string> = new Set([...INSTRUCTOR_OPS].map((op) => OPCODE_NAMES[op]));
 /** What a plan has of a command. `chunks` says how much of a picture was still missing, and nobody planned that. */
 const plannedPart = ({ name, args: { chunks: _, ...args } }: CommandRecord) => ({ name, args });
 const hex32 = (v: number) => v.toString(16).padStart(8, '0');
@@ -156,6 +155,14 @@ const IMAGE_SILENCE_MS = 5000;
 const SECURITY_REPORT_MS = 30_000;
 /** After an upload, how long the mission clock in the packets is ignored when the craft does not acknowledge the schedule. */
 const SCHEDULE_ACK_MS = 10_000;
+/** Events kept in memory: this many of the instructor's commands, and apart from them this many of everything else. */
+const EVENTS_KEPT = 500;
+type SessionEvent = InstructorView['events'][number] & { instructor?: boolean };
+/** The newest events of each of the two, in their order. */
+function recentEvents(events: SessionEvent[]): SessionEvent[] {
+  const left = { true: EVENTS_KEPT, false: EVENTS_KEPT };
+  return events.toReversed().filter((e) => left[`${!!e.instructor}`]-- > 0).reverse();
+}
 /** A time the instructor sets lies at most this far from today: the modeled orbit is not meant for more. */
 const MAX_TIME_SHIFT_MS = 366 * 86_400_000;
 const MAX_RATE = 60;
@@ -290,6 +297,8 @@ export class Ground implements ReplayHost {
   private frameStaleMs: number;
   private commandIds: CommandIds;
   private events: InstructorView['events'] = [];
+  /** Replayed packets that answered the instructor when they were recorded. */
+  private passedOver: ReadonlySet<Uint8Array> = new Set();
   private packets: InstructorView['packets'] = [];
   private schedule!: Schedule;
   private scheduleMeta!: ScheduleMeta;
@@ -424,7 +433,8 @@ export class Ground implements ReplayHost {
       // A line that a killed server left half written must not swallow the next one.
       if (log && !log.endsWith('\n')) this.append('tracking.jsonl', '');
     }
-    this.events = readEventsSync(join(this.missionDir, 'events.jsonl')).filter((e) => e.target !== 'replay').slice(-500) as InstructorView['events'];
+    this.events = readEventsSync(join(this.missionDir, 'events.jsonl')).filter((e) => e.target !== 'replay') as InstructorView['events'];
+    this.events = recentEvents(this.events);
   }
   /** Refill the live history store from the session's packets.jsonl (resumed sessions only). Call before accepting connections. */
   async restoreHistory(): Promise<number> {
@@ -528,16 +538,24 @@ export class Ground implements ReplayHost {
     this.event('internal_error', undefined, { where, error: name });
   }
   event(kind: string, target?: TargetId, detail?: unknown) {
-    const e = { t: this.now(), kind, target, detail };
+    const e: SessionEvent = { t: this.now(), kind, target, detail, ...(this.byInstructor(target, detail) ? { instructor: true } : {}) };
     this.events.push(e);
-    if (this.events.length > 500) this.events.shift();
+    // One entry came, so at most one of its kind is too many.
+    let count = 0, oldest = -1;
+    for (let i = this.events.length - 1; i >= 0; i--) if (!!(this.events[i] as SessionEvent).instructor === !!e.instructor) { count++; oldest = i; }
+    if (count > EVENTS_KEPT) this.events.splice(oldest, 1);
     if (target !== 'replay') this.append('events.jsonl', JSON.stringify(e));
   }
-  private logPacket(dir: 'rx' | 'tx', target: TargetId, bytes: Uint8Array, summary: string) {
+  /** An event about an instructor command that the instructor sent. An operator who tries one is operator activity. */
+  private byInstructor(target: TargetId | undefined, detail: unknown): boolean {
+    const d = detail as { commandId?: unknown; role?: unknown } | null | undefined;
+    return !!target && typeof d?.commandId === 'number' && d.role !== 'operator' && this.commanding[target].fromInstructor(d.commandId);
+  }
+  private logPacket(dir: 'rx' | 'tx', target: TargetId, bytes: Uint8Array, summary: string, instructor = false) {
     const rec = { t: this.now(), dir, target, hex: toHex(bytes), summary };
     this.packets.push(rec);
     if (this.packets.length > 400) this.packets.shift();
-    if (target !== 'replay') this.append('packets.jsonl', JSON.stringify({ t: rec.t, target, dir, hex: rec.hex }));
+    if (target !== 'replay') this.append('packets.jsonl', JSON.stringify({ t: rec.t, target, dir, hex: rec.hex, ...(instructor ? { instructor } : {}) }));
   }
 
   /**
@@ -1106,15 +1124,16 @@ export class Ground implements ReplayHost {
 
   /** Answers to instructor commands: those act on the simulator and do not use the radio. */
   private offLink(s: TargetState, p: Packet): boolean {
-    return p.kind === 'verification' && INSTRUCTOR_OPS.has(this.commanding[s.id].find(p.commandId)?.opcode ?? -1);
+    return p.kind === 'verification' && this.commanding[s.id].fromInstructor(p.commandId);
   }
 
   private ingestPacket(id: TargetId, bytes: Uint8Array, p: Packet) {
     const s = this.t[id];
-    this.logPacket('rx', id, bytes, summarize(p));
+    // The answer to the instructor is on no counter that the operators see.
+    const own = this.offLink(s, p) || this.passedOver.has(bytes);
+    this.logPacket('rx', id, bytes, summarize(p), own);
     const apid = KLSAT_TELEMETRY.stream(p);
-    this.ifaces.packet(id, apid, bytes.length);
-    this.packetStore.record(id, apid, bytes, p, this.now());
+    if (!own) { this.ifaces.packet(id, apid, bytes.length); this.packetStore.record(id, apid, bytes, p, this.now()); }
     const now = this.now();
     const added = this.history.ingest(id, p, now);
     if (p.kind === 'attitude' && p.playback) this.scheduleAttRetry(id);
@@ -1124,9 +1143,9 @@ export class Ground implements ReplayHost {
     }
     const bootCount = s.tm.last('housekeeping')?.bootCount;
     const lostBefore = s.tm.packetsLost;
-    s.tm.receive(p, now, added);
+    if (own) s.tm.passOver(p); else s.tm.receive(p, now, added);
     if (p.kind === 'housekeeping' && !p.playback && (id === 'sim' || id === 'phone')) this.files.of(id).booted(p.bootCount);
-    if (s.radio && !this.offLink(s, p)) s.contacts.frameReceived(apid, s.tm.packetsLost - lostBefore);
+    if (s.radio && !own) s.contacts.frameReceived(apid, s.tm.packetsLost - lostBefore);
     switch (p.kind) {
       case 'housekeeping': if (!p.playback) this.onHousekeeping(s, p, bootCount, now); break;
       case 'gps': if (!p.playback) notePosition(s, p); break;
@@ -1227,8 +1246,10 @@ export class Ground implements ReplayHost {
   }
 
   private onVerification(s: TargetState, v: Verification) {
-    if (s.id !== 'replay' && !this.commanding[s.id].find(v.commandId)) this.security({ kind: 'unknown_command', level: 'caution', target: s.id, source: 'spacecraft link', text: `The spacecraft answered command ${v.commandId}, which is not in the log of this ground` });
+    if (s.id !== 'replay' && !this.commanding[s.id].find(v.commandId) && !this.commanding[s.id].fromInstructor(v.commandId)) this.security({ kind: 'unknown_command', level: 'caution', target: s.id, source: 'spacecraft link', text: `The spacecraft answered command ${v.commandId}, which is not in the log of this ground` });
     const rec = this.commanding[s.id].verify(verificationReport(v));
+    // At once: the record can leave the command log before a console looks at the plan again.
+    if ((s.id === 'sim' || s.id === 'phone') && this.plans[s.id].refresh()) this.saveRun();
     // A second copy that the spacecraft turns away is not a rejection of the command.
     s.contacts.commandAnswered(v.commandId, rec.stage === 'rejected' && rec.reason !== 'DUPLICATE');
     if (rec.opcode === OPCODE.SET_FAULT && rec.stage === 'completed' && !rec.duplicate) { if (rec.args.active) s.faults.add(rec.args.fault); else s.faults.delete(rec.args.fault); }
@@ -1279,16 +1300,17 @@ export class Ground implements ReplayHost {
         }
         // The instructor's commands are not part of the simulated ground segment.
         if (this.network && (id === 'sim' || id === 'phone') && !INSTRUCTOR_OPS.has(cmd.opcode)) {
-          if (!this.network.send(id, bytes, this.now(), s.link)) this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'the operations machine is off' });
+          if (!this.network.send(id, bytes, this.now(), s.link)) this.neverSent(id, cmd.commandId, 'the operations machine is off');
         } else this.uplink(id, bytes, s.link);
       },
       linkRefusal: (rec) => this.linkRefusal(id, rec.opcode, rec.args, rec.expedited),
       linkBlocked: (rec) => (this.t[id].framed && !INSTRUCTOR_OPS.has(rec.opcode) && !KLSAT_COMMANDS.neverHeld(rec.opcode, rec.args) ? this.t[id].space?.security.problem ?? null : null),
       planRefusal: (rec) => (id === 'sim' || id === 'phone' ? this.plans[id].refusal(plannedPart(rec)) : null),
+      resendRefusal: (rec) => (id === 'sim' || id === 'phone' ? this.plans[id].resendRefusal(rec.commandId) : null),
       planned: (rec) => {
         // Nobody plans what the ground asks for by itself or what the instructor does to the simulator.
         if ((id !== 'sim' && id !== 'phone') || rec.auto || rec.channel === 'instructor') return null;
-        return this.plans[id].sent(plannedPart(rec));
+        return this.plans[id].sent(plannedPart(rec), rec.commandId);
       },
       // saved at once: after a crash a sent command could not be resent or matched to its verification, and a hold must stay in force
       event: (kind, detail) => {
@@ -1307,6 +1329,12 @@ export class Ground implements ReplayHost {
       },
     }, saved);
   }
+  /** A command of this ground that was lost and surely never left, so a planned one may go again. */
+  private neverSent(id: TargetId, commandId: number, reason: string) {
+    this.commanding[id].transported(commandId, 'not-sent', reason);
+    this.event('uplink_lost', id, { commandId, reason });
+    this.saveRun();
+  }
   /** A command reaches the transmitter. Since it left mission control, the craft can be gone or another one can have taken the connection. */
   private uplink(id: TargetId, bytes: Uint8Array, link: unknown) {
     const s = this.t[id];
@@ -1324,14 +1352,20 @@ export class Ground implements ReplayHost {
       if (s.link && !s.hello) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'the craft has not said hello' }); return; }
       link = s.link;
     }
-    if (!s.link || s.link !== link) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: s.link ? 'the connection changed' : 'no connection to the craft' }); return; }
+    if (!s.link || s.link !== link) {
+      const reason = s.link ? 'the connection changed' : 'no connection to the craft';
+      // Another copy of a bundle can still go out, unless the network drops copies.
+      if (own && (!this.network || this.network.protection.dropCopies)) this.neverSent(id, cmd.commandId, reason);
+      else this.event('uplink_lost', id, { commandId: cmd.commandId, reason });
+      return;
+    }
     if (s.framed && s.space && !INSTRUCTOR_OPS.has(cmd.opcode)) {
       // Refused here, it was not transmitted, so it is no traffic either.
       if (this.uplinkFramed(s, s.space.link, cmd, bytes, own)) return;
     } else if (!s.radio || INSTRUCTOR_OPS.has(cmd.opcode) || s.radio.passes('up')) s.link.send(bytes);
     // The counters are on every console. An instructor's command would show there as traffic that no operator sent.
     if (!INSTRUCTOR_OPS.has(cmd.opcode)) this.ifaces.tx(id, bytes.length, true);
-    this.logPacket('tx', id, bytes, summarize(cmd));
+    this.logPacket('tx', id, bytes, summarize(cmd), INSTRUCTOR_OPS.has(cmd.opcode));
   }
   /**
    * When the last sign of life of a GET_IMAGE arrived: a picture takes longer than the answer to other commands. The craft sends
@@ -1365,6 +1399,7 @@ export class Ground implements ReplayHost {
       // Before the first upload the mission stands at its start.
       now: () => schedule().startUtcMs + (this.t[id].scheduleSent ? this.estClockS(this.t[id]).s ?? 0 : 0) * 1000,
       windows: () => scheduleWindows(schedule()),
+      record: (commandId) => this.commanding[id].find(commandId),
     }, saved);
   }
   private handlePlan(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'command_plan' }>, target?: TargetId): string | null {
@@ -1770,11 +1805,11 @@ export class Ground implements ReplayHost {
     if (hello && typeof hello === 'object') this.flightText('replay', JSON.stringify({ ...(hello as object), target: 'replay' }));
   }
 
-  replayFeed(chunks: Uint8Array[]) {
-    this.bulk = [];
+  replayFeed(chunks: Uint8Array[], passedOver: ReadonlySet<Uint8Array> = new Set()) {
+    this.bulk = []; this.passedOver = passedOver;
     try { for (const c of chunks) this.flightBinary('replay', c); }
     finally {
-      const added = this.bulk; this.bulk = null;
+      const added = this.bulk; this.bulk = null; this.passedOver = new Set();
       if (added.length) for (const fn of this.appendListeners) { try { fn('replay', added); } catch { /* ignore */ } }
     }
   }
@@ -1901,7 +1936,7 @@ export class Ground implements ReplayHost {
   }
 
   /** Evaluate every numeric Systems row, log limit crossings and stale/recovered, and build View.sys. */
-  private sysView(s: TargetState, channels: ChannelView[], frameStale: boolean, frameAgeMs: number | null, powerSave: View['powerSave'], clockS: number | null, sched: Schedule, now: number): View['sys'] {
+  private sysView(s: TargetState, channels: ChannelView[], frameStale: boolean, frameAgeMs: number | null, powerSave: View['powerSave'], clockS: number | null, sched: Schedule, now: number, instructor: boolean): View['sys'] {
     const id = s.id;
     const silent = powerSave.asleep || (s.tm.linkMode() === 'MISSION' && clockS !== null && !!s.scheduleSent && !this.scheduledContact(sched, clockS));
     const samples: Record<string, RowSample> = {};
@@ -1929,7 +1964,11 @@ export class Ground implements ReplayHost {
       this.sysQuiet[id] = quiet;
     }
     for (const e of this.sysMon[id].update(now, samples, frameStale, silent)) this.event('sys_event', id, { kind: e.kind, level: e.level, tag: e.tag, text: e.text });
-    const log = buildEventLog(this.events, id, (cid) => { const r = this.commanding[id].find(cid); return r ? (r.auto || r.opcode === OPCODE.SET_FAULT ? null : r.name) : undefined; }, undefined, (name) => INSTRUCTOR_NAMES.has(name));
+    const events = instructor ? this.events : this.events.filter((e) => !aboutInstructor(e));
+    const log = buildEventLog(events, id, (cid) => {
+      const r = this.commanding[id].record(cid);
+      return r ? (r.auto || r.opcode === OPCODE.SET_FAULT || (!instructor && r.channel === 'instructor') ? null : r.name) : undefined;
+    }, undefined, (name) => INSTRUCTOR_NAMES.has(name));
     const v = this.sysMon[id].view(now, log);
     return { ...v, master: this.acks[id].apply(v.master.items) };
   }
@@ -1996,7 +2035,7 @@ export class Ground implements ReplayHost {
       structure: { Mode: sub.OBC[0].value, Attitude: sub.ADCS[0].value },
       phone: toMap(sub.OBC), payload: toMap(sub.PAYLOAD), eps: toMap(sub.EPS), adcs: toMap(sub.ADCS), com: toMap(sub.COM),
     };
-    const sys = this.sysView(s, channels, frameStale, frameAgeMs, powerSave, clock.s, sched, now);
+    const sys = this.sysView(s, channels, frameStale, frameAgeMs, powerSave, clock.s, sched, now, viewer.role === 'instructor');
     // One judge: a channel's band is the limits engine's state for the row that shows it. No engine row, no band.
     for (const d of this.sysDefs[id]) {
       if (d.src.kind !== 'channel') continue;
@@ -2028,7 +2067,7 @@ export class Ground implements ReplayHost {
       radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio ? { stationEquipment: s.radio.equipment() } : {}), ...(s.radio || s.radioSaved ? { contacts: s.contacts.records(CONTACTS_SHOWN) } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
-      timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
+      timeline: buildTimeline(this.commanding[id].records.filter((c) => (viewer.role === 'instructor' ? c.opcode !== OPCODE.SET_FAULT : c.channel !== 'instructor')), now),
       commandHold: this.holdView(id),
       ...(id === 'sim' || id === 'phone' ? { commandQueue: this.queues[id].view(), commandPlans: this.plans[id].view() } : {}),
       commandAudit: operatorAudit(this.commanding[id].attempts),

@@ -84,8 +84,13 @@ Set `KLSAT_NETWORK=1` to send commands through a simulated ground network: signe
 
 - When the mains goes out, the battery of the UPS carries the whole site and the generator starts. The generator takes over after 15 s, fills the battery and stops when the mains is back.
 - A full battery lasts 10 minutes and takes 4 hours to fill. `sitePower` in the configuration changes these times.
+- Everything on the site is one load behind the UPS unless `sitePower.loads` names separate loads, each with a draw. `station.power.setLoad(name, on)` sheds or restores one. The battery then lasts in proportion to the draw still on. The times above are with all loads on. A shed load changes only the battery: it does not switch a device of the station off. No server message sheds a load yet.
 - With an empty battery and no generator, the equipment and the dish lose their power. When the power returns, the switches are where they were, the converter locks again and the dish drives start up.
-- The run file carries the charge, the faults and a generator that is starting.
+- The run file carries the charge, the faults, the loads that are shed and a generator that is starting.
+
+### Converter faults and the power amplifier
+
+A fault of the frequency converter switches the power amplifier off. It stays off after the repair until an operator switches it on, because an amplifier must not start to radiate by itself. This also holds when the converter breaks while the amplifier has no power or is broken itself. A power failure without a converter fault is different: the switches are then where they were when the power returns.
 
 ### Path fading
 
@@ -205,7 +210,7 @@ While the receiver of a modeled radio link is locked, the server records what th
 - Plans use mission time, which runs faster than real time when the schedule does. The passes are those of the uploaded schedule, or of the next one before the first upload.
 - The server compares each command that goes out during a pass with the revision in force. The result is in the command audit, and a command outside the plan is in the security log. The plan stops nothing.
 - An uploaded schedule starts mission time again, so its planned commands count as not sent. A plan whose pass is no longer in the schedule goes to `plans.jsonl` in the session folder.
-- A planned command that the spacecraft rejects still counts as sent. A resend belongs to the same command and is not compared again. A procedure step that is tried again is a new command, so it is reported as `already sent`.
+- A planned command that the spacecraft rejects, or that surely never left the ground, does not count as sent and may go out again in its time window. The ground knows that for a first send that the space link refused, that found the operations machine off, or that found the craft's connection gone or changed while the network drops copies. After any other loss the command stays `sent`, because it may still have reached the craft. Once a planned command was tried again, the earlier command cannot be resent. The plan shows the result of each tried command (`sent`, `accepted`, `completed`, `rejected` or `failed`), and it is complete only when every command of the revision in force is completed. A resend belongs to the same command and is not compared again. A procedure step that is tried again is a new command, so it is reported as `already sent`.
 
 - The team edits a draft. FLIGHT or the instructor approves it as a numbered revision, and only the last revision is in force. A change to the draft, also a cancelled command, has no effect before the next approval. To stop a plan at once, withdraw it.
 - Whoever creates, changes, cancels or deletes a planned command needs the authority to send that command. When a command is no longer valid, for example after an update, FLIGHT or the instructor can take it out, and the plan cannot be approved with it.

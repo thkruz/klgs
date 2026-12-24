@@ -97,6 +97,30 @@ describe('commands through the simulated ground network', () => {
     expect(view.machines.map((m) => m.id)).toEqual(['ops', 'services', 'gateway', 'uplink']); expect(view.frames).toBeGreaterThan(20); expect(view.bundles.length).toBeLessThanOrEqual(20);
     expect(r.g.snapshot('operator', 0, 'PAYLOAD')).not.toHaveProperty('network');
   });
+  const planned = () => {
+    const r = rig(true); expect(r.g.sendSchedule('sim')).toBe(true); r.run(2000);
+    const plans = () => r.g.snapshot('operator', 0, 'FLIGHT').view!.commandPlans!;
+    const pass = plans().passes.find((p) => p.startMs <= plans().nowMs && plans().nowMs <= p.endMs)!;
+    r.g.handleMessage('operator', { type: 'command_plan', action: 'create', passId: pass.id, command: PING, startMs: plans().nowMs, endMs: pass.endMs }, 'FLIGHT');
+    r.g.handleMessage('operator', { type: 'command_plan', action: 'approve', passId: pass.id, draftNumber: 1 }, 'FLIGHT');
+    const results = () => plans().passes.find((p) => p.id === pass.id)!.plan!.results!.map((x) => x.result);
+    return { ...r, results, id: () => r.g.snapshot('operator', 0, 'FLIGHT').view!.commandAudit[0].commandId };
+  };
+  it('never sends a planned command twice after a send that found the operations machine off', () => {
+    const r = planned(), n = r.g.network!;
+    n.setPower('ops', false); r.say(PING); const first = r.id(); expect(r.results()).toEqual(['failed']);
+    n.setPower('ops', true); r.say(PING); expect(r.results()).toEqual(['sent']); r.run(2000);
+    expect(r.g.handleMessage('operator', { type: 'resend', commandId: first }, 'FLIGHT')).toMatch(/tried again/u);
+    r.run(2000); expect(r.ops().filter((o) => o === OPCODE.PING)).toHaveLength(1);
+  });
+  it('frees a planned command lost at the uplink only when no copy of it can still go out', () => {
+    for (const dropCopies of [true, false]) {
+      const r = planned(), n = r.g.network!; n.setProtection({ dropCopies }); n.setLine(false); r.say(PING); r.g.flightClosed('sim', r.link);
+      const next = r.newLink(); r.g.flightConnected('sim', next); r.g.flightText('sim', JSON.stringify(hello)); n.setLine(true); r.run(15_000);
+      expect(r.events().find((e) => e.kind === 'uplink_lost')?.detail.reason).toBe('the connection changed');
+      expect(r.results()).toEqual([dropCopies ? 'failed' : 'sent']);
+    }
+  });
   it('keeps the two craft apart', () => {
     const got: string[] = [], n = new CommandNetwork({ startMs: START, onUplink: (id, b) => { got.push(`${id} ${b[0]}`); } });
     n.send('phone', Uint8Array.of(7), START, 'a'); n.send('sim', Uint8Array.of(8), START, 'b'); n.tick(START + 1000); expect(got).toEqual(['phone 7', 'sim 8']);

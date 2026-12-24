@@ -280,6 +280,9 @@ function checkFeed(graph: Graph, feed: PortNode, report: Report): void {
   if (!loaded && !wrong) report.add('dc-feed-without-load', 'warning', [...reached], [...links], { volts });
 }
 
+/** Whether a voltage is outside a range. An end of the range that is not known leaves that side open. */
+export const isOutside = (volts: number, minV: number | null, maxV: number | null): boolean => (minV !== null && volts < minV) || (maxV !== null && volts > maxV);
+
 function checkVoltage(n: PortNode, suppliers: PortNode[], report: Report): void {
   const { minV, maxV } = n.port.dc!;
   if (minV === null) report.unknown(n, 'dc.minV');
@@ -287,7 +290,7 @@ function checkVoltage(n: PortNode, suppliers: PortNode[], report: Report): void 
   for (const p of new Set(suppliers)) {
     const volts = p.port.dc!.volts;
     if (volts === null) report.unknown(p, 'dc.volts', undefined, n);
-    else if ((minV !== null && volts < minV) || (maxV !== null && volts > maxV)) {
+    else if (isOutside(volts, minV, maxV)) {
       report.add('dc-voltage-mismatch', 'error', [n, p], n.links, { volts, minV, maxV });
     }
   }

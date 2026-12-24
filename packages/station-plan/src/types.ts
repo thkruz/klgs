@@ -32,6 +32,18 @@ export interface DcRole {
   amps?: number | null;
 }
 
+/** The mains side of a port. `supplies` is an outlet, `needs` is the supply input of a unit. */
+export interface MainsRole {
+  role: 'supplies' | 'needs';
+  /** On an outlet, the voltage it gives, V AC. Without one, an outlet passes on what the inputs of its unit get. */
+  volts: number | null;
+  /** On a supply input, the range of voltage that it takes, V AC. */
+  minV: number | null;
+  maxV: number | null;
+  /** On a supply input, the power that the unit takes from it, W. On a unit with outlets, only what it takes for itself. */
+  watts?: number | null;
+}
+
 export interface Port {
   id: string;
   connector: string | null;
@@ -50,6 +62,8 @@ export interface Port {
   damageDbm: number | null;
   damageBasis: Basis;
   dc: DcRole | null;
+  /** Left out on a port that is not for mains power, and then nothing about mains is checked. */
+  mains?: MainsRole | null;
   /** `none` neither gives nor needs a reference. Null is not known. */
   ref10MHz: 'supplies' | 'needs' | 'none' | null;
   powerRating: PowerRating | null;

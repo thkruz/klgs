@@ -1,4 +1,4 @@
-import type { AttemptPlan, CommandPlansView, ConsolePosition, Role } from '@klgs/mission/api';
+import type { AttemptPlan, CommandPlansView, CommandRecord, ConsolePosition, PlanCommandResult, Role } from '@klgs/mission/api';
 import { CommandPlans, checkAgainstPlan } from '@klgs/mission/commandPlan';
 import type { CommandPlan, CommandPlansSnapshot, PassWindow, PlanResult } from '@klgs/mission/commandPlan';
 import type { CommandHeader, CommandSet } from '@klgs/mission/commanding';
@@ -7,8 +7,8 @@ import type { CommandHeader, CommandSet } from '@klgs/mission/commanding';
 const COMING = 10;
 
 export interface PassPlansSnapshot extends CommandPlansSnapshot {
-  /** When each planned pass was at its last prediction, and the planned commands that went out in it. */
-  known: { passId: string; window: PassWindow; sent: number[] }[];
+  /** When each planned pass was at its last prediction, the planned commands that were tried in it, and what became of them. */
+  known: ({ passId: string } & Known)[];
   /** Missing in older files, where a plan stopped nothing. */
   enforced?: boolean;
 }
@@ -17,23 +17,58 @@ export interface PassPlansHost {
   now(): number;
   /** The predicted passes, oldest first. */
   windows(): PassWindow[];
+  /** The command log entry, or undefined when it is not there (anymore). */
+  record?(commandId: number): Pick<CommandRecord, 'stage' | 'reason' | 'link' | 'sends'> | undefined;
 }
 export interface Pass extends PassWindow { id: string }
+/** [sent] has every id that was tried. [results] is missing in older files. */
+/** [replaced] has the commands whose planned command was tried again as a new command. */
+interface Known { window: PassWindow; sent: number[]; results?: PlanCommandResult[]; replaced?: number[] }
+
+const copy = (k: Known): Known => ({ window: { ...k.window }, sent: [...k.sent], results: k.results?.map((r) => ({ ...r })) ?? [], ...(k.replaced ? { replaced: [...k.replaced] } : {}) });
+/** The planned commands that count as sent. */
+const counted = (k: Known | undefined): number[] => k?.sent.filter((id) => !k.results?.some((r) => r.id === id && (r.result === 'rejected' || r.result === 'failed'))) ?? [];
+
+/** What the record says now, after what it said before. */
+function resultNow(before: PlanCommandResult['result'], rec: NonNullable<ReturnType<NonNullable<PassPlansHost['record']>>>): PlanCommandResult['result'] {
+  const answered = before === 'accepted' || before === 'completed';
+  // A duplicate repeats the final stage, so a rejection stands. A completion that the ground already saw is final.
+  if (rec.stage === 'rejected') return before === 'completed' && rec.reason === 'DUPLICATE' ? before : 'rejected';
+  // A saved command log can be older than the saved plan, and no answer takes a rejection back.
+  if (before === 'rejected' && rec.stage === 'sent') return before;
+  if (rec.stage === 'completed' || before === 'completed') return 'completed';
+  if (rec.stage === 'accepted' || answered) return 'accepted';
+  // After a resend an earlier copy can have gone out, so only a first send is known to have failed.
+  return rec.link?.state === 'not-sent' && rec.sends <= 1 ? 'failed' : 'sent';
+}
+
+type Outcome = { sent: number[]; results: PlanCommandResult[]; complete: boolean };
 
 /** The command plans of one target, with an id for each predicted pass that stays when a new prediction moves the pass. */
 export class PassPlans<C extends CommandHeader> {
   private readonly plans: CommandPlans<C>;
-  private readonly known: Map<string, { window: PassWindow; sent: number[] }>;
+  private readonly known: Map<string, Known>;
   /** During a pass, only commands of its approved plan may go out. */
   enforced: boolean;
 
   constructor(set: CommandSet<C>, private readonly host: PassPlansHost, saved?: PassPlansSnapshot) {
     this.enforced = saved?.enforced ?? false;
-    this.known = new Map(saved?.known.map((k) => [k.passId, { window: { ...k.window }, sent: [...k.sent] }]));
+    this.known = new Map(saved?.known.map((k) => [k.passId, copy(k)]));
     this.plans = new CommandPlans(set, { now: () => host.now(), pass: (id) => this.passes().find((p) => p.id === id) ?? null }, saved);
   }
   snapshot(): PassPlansSnapshot {
-    return { ...this.plans.snapshot(), known: [...this.known].map(([passId, k]) => ({ passId, window: { ...k.window }, sent: [...k.sent] })), enforced: this.enforced };
+    this.refresh();
+    return { ...this.plans.snapshot(), known: [...this.known].map(([passId, k]) => ({ passId, ...copy(k) })), enforced: this.enforced };
+  }
+
+  /** Takes over what the command log says now, and tells whether that changed a result. A command that left the log keeps its last one. */
+  refresh(): boolean {
+    let changed = false;
+    for (const k of this.known.values()) for (const r of k.results ?? []) {
+      const rec = this.host.record?.(r.commandId), now = rec ? resultNow(r.result, rec) : r.result;
+      changed ||= now !== r.result; r.result = now;
+    }
+    return changed;
   }
 
   /** Every pass in the schedule, oldest first, also those that are over or have no plan. */
@@ -54,7 +89,7 @@ export class PassPlans<C extends CommandHeader> {
   act(role: Role, position: ConsolePosition, message: unknown): PlanResult {
     const r = this.plans.act(role, position, message);
     if ('change' in r) for (const { id, startMs, endMs } of this.passes()) {
-      if (this.plans.view(id)) this.known.set(id, { window: { startMs, endMs }, sent: this.known.get(id)?.sent ?? [] });
+      if (this.plans.view(id)) this.known.set(id, { ...this.known.get(id), window: { startMs, endMs }, sent: this.known.get(id)?.sent ?? [], results: this.known.get(id)?.results ?? [] });
     }
     return r;
   }
@@ -63,9 +98,15 @@ export class PassPlans<C extends CommandHeader> {
    * Compares a command that goes out now with the plan in force, and counts a planned one as sent. Null when no pass is on or its plan is
    * not approved. It stops nothing, see `refusal`.
    */
-  sent(command: { name: string; args: Record<string, number> }): AttemptPlan | null {
+  sent(command: { name: string; args: Record<string, number> }, commandId?: number): AttemptPlan | null {
     const found = this.compare(command, this.passNow());
-    if (found && 'id' in found) this.known.get(found.passId)!.sent.push(found.id);
+    if (found && 'id' in found) {
+      const k = this.known.get(found.passId)!;
+      k.sent = [...k.sent.filter((id) => id !== found.id), found.id];
+      const last = k.results?.find((r) => r.id === found.id);
+      if (commandId !== undefined && last && last.commandId !== commandId) k.replaced = [...(k.replaced ?? []), last.commandId];
+      if (commandId !== undefined) k.results = [...(k.results ?? []).filter((r) => r.id !== found.id), { id: found.id, commandId, result: 'sent' }];
+    }
     return found;
   }
 
@@ -78,11 +119,17 @@ export class PassPlans<C extends CommandHeader> {
     return 'reason' in found ? `only planned commands may go out: ${found.reason}` : null;
   }
 
+  /** Why a command may not be sent again, or null: its planned command has gone on as another command. */
+  resendRefusal(commandId: number): string | null {
+    return [...this.known.values()].some((k) => k.replaced?.includes(commandId)) ? 'this planned command was tried again as a new command' : null;
+  }
+
   private passNow(): Pass | undefined { const atMs = this.host.now(); return this.passes().find((p) => p.startMs <= atMs && atMs <= p.endMs); }
   private compare(command: { name: string; args: Record<string, number> }, pass: Pass | undefined): AttemptPlan | null {
     const revision = pass && this.plans.inForce(pass.id), known = pass && this.known.get(pass.id);
     if (!revision || !known) return null;
-    const found = checkAgainstPlan(revision, { ...command, atMs: this.host.now() }, known.sent), of = { passId: pass.id, revision: revision.revision };
+    this.refresh();
+    const found = checkAgainstPlan(revision, { ...command, atMs: this.host.now() }, counted(known)), of = { passId: pass.id, revision: revision.revision };
     return 'reason' in found ? { ...of, reason: found.reason } : { ...of, id: found.planned.id };
   }
 
@@ -95,7 +142,7 @@ export class PassPlans<C extends CommandHeader> {
     for (const passId of this.plans.passIds()) {
       const pass = passes.find((p) => p.id === passId);
       if (timeMoved) { this.moved(passId, pass); continue; }
-      if (pass) { this.known.set(passId, { window: { startMs: pass.startMs, endMs: pass.endMs }, sent: [] }); continue; }
+      if (pass) { this.known.set(passId, { window: { startMs: pass.startMs, endMs: pass.endMs }, sent: [], results: [] }); continue; }
       const plan = this.plans.archive(passId);
       if (plan) gone.push(plan);
       this.known.delete(passId);
@@ -111,18 +158,25 @@ export class PassPlans<C extends CommandHeader> {
     const known = this.known.get(passId); if (!known) return;
     // The schedule can start inside a pass and then holds only the rest of it.
     if (pass) known.window = { startMs: Math.min(pass.startMs, known.window.startMs), endMs: Math.max(pass.endMs, known.window.endMs) };
-    if (this.host.now() < known.window.startMs) known.sent = [];
+    if (this.host.now() < known.window.startMs) { known.sent = []; known.results = []; delete known.replaced; }
   }
 
-  /** A plan with its whole record, and the planned commands that went out. */
-  plan(passId: string): (CommandPlan & { sent: number[] }) | null {
+  /** A plan with its whole record, the planned commands that count as sent, and what became of each tried one. */
+  plan(passId: string): (CommandPlan & Outcome) | null {
+    this.refresh();
     const p = this.plans.view(passId);
-    return p && { ...p, sent: [...this.known.get(passId)?.sent ?? []] };
+    return p && { ...p, ...this.outcome(passId) };
+  }
+  private outcome(passId: string): Outcome {
+    const k = this.known.get(passId), results = k?.results?.map((r) => ({ ...r })) ?? [];
+    const planned = this.plans.inForce(passId)?.commands.filter((c) => !c.cancelled) ?? [];
+    return { sent: counted(k), results, complete: planned.length > 0 && planned.every((c) => results.some((r) => r.id === c.id && r.result === 'completed')) };
   }
 
   view(): CommandPlansView {
     const nowMs = this.host.now();
     let coming = 0;
+    this.refresh();
     return {
       nowMs, enforced: this.enforced,
       passes: this.passes().flatMap((pass): CommandPlansView['passes'] => {
@@ -130,7 +184,7 @@ export class PassPlans<C extends CommandHeader> {
         if (!p) return pass.endMs >= nowMs && coming++ < COMING ? [{ ...pass, plan: null }] : [];
         const was = this.plans.inForce(pass.id)?.pass;
         return [{ ...pass, plan: {
-          changes: p.changes.length, draftNumber: p.draftNumber, inForce: p.inForce, sent: [...this.known.get(pass.id)?.sent ?? []],
+          changes: p.changes.length, draftNumber: p.draftNumber, inForce: p.inForce, ...this.outcome(pass.id),
           moved: !!was && (was.startMs !== pass.startMs || was.endMs !== pass.endMs),
         } }];
       }),
