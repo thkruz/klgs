@@ -7,7 +7,7 @@ import {
 } from '@klgs/mission-klsat/codec';
 import { apidName } from '@klgs/mission-klsat/layout';
 import type { Command, Gps, Housekeeping, ImageChunk, ImageListEntry, Packet, Verification } from '@klgs/mission-klsat/codec';
-import { DEFAULT_POWER, buildDemoSchedule, buildEnduranceSchedule, timerFixtureSchedule, DEFAULT_STATION, FIRST_SITE_ID } from '@klgs/passes';
+import { DEFAULT_POWER, buildDemoSchedule, buildEnduranceSchedule, timerFixtureSchedule, DEFAULT_STATION, FIRST_SITE_ID, KLSAT_TLE, passConflicts } from '@klgs/passes';
 import type { DemoResult, Schedule, ScheduleMeta, Station } from '@klgs/passes';
 import type {
   Band, ChannelFull, ChannelView, ClientMessage, CommandRecord, HistoryPoint, ImageInfo, ImageListStatus, InstructorView, Role,
@@ -54,7 +54,7 @@ import { PictureFiles } from './pictureFiles';
 import type { ArrivedPicture, FileTarget } from './pictureFiles';
 import { PlaybackAck } from './playbackAck';
 import { NO_RESPONSE_MS } from '@klgs/mission/systems/timeline';
-import type { LinkProcedureArgs, SpaceLinkView } from '@klgs/mission/api';
+import type { DishPlanView, LinkProcedureArgs, SpaceLinkView } from '@klgs/mission/api';
 import { trainingKeyFileFor } from '@klgs/link-security';
 import type { KeyFile } from '@klgs/link-security';
 import { LINK_FOLDER, LinkStore, linkFileName } from './linkFile';
@@ -65,6 +65,7 @@ import { LinkSecurity, PROCEDURE_APID, markOf, restore } from './linkSecurity';
 import { MAP, SpaceLink, isCadu, filterCadus, tellCltu } from './spaceLink';
 import type { CaduFilter, CltuListener, LinkOutcome } from './spaceLink';
 import type { LinkDirection } from './radioLink';
+import { GroundSites } from './groundSites';
 import { RadioLink, joinContacts } from './radioLink';
 import { TrackingRecorder } from './trackingRecorder';
 import { MarginLog } from './marginLog';
@@ -114,7 +115,7 @@ const DEVICES: DeviceProfile[] = [genericDevice, nexus5Device, simulatorDevice].
 checkProfiles(DEVICES);
 const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
 /** The messages that act on the modeled ground station. */
-type StationMessage = Extract<ClientMessage, { type: 'station_switch' | 'station_dish' | 'station_load' | 'station_select' | 'station_fault' | 'station_rain' }>;
+type StationMessage = Extract<ClientMessage, { type: 'station_switch' | 'station_dish' | 'station_load' | 'station_select' | 'station_assign' | 'station_fault' | 'station_rain' }>;
 const byTarget = <T>(create: (id: TargetId) => T): Record<TargetId, T> => ({
   sim: create('sim'), phone: create('phone'), replay: create('replay'), bench: create('bench'), hackrf: create('hackrf'),
 });
@@ -159,6 +160,8 @@ export interface GroundOptions {
   network?: NetworkFactory;
   /** more ground sites that follow the spacecraft and can take over its passes (default none) */
   furtherSites?: GroundSite[];
+  /** orbits of spacecraft that do not fly the usual one, by the id that a craft gives in its hello */
+  orbits?: Record<string, [string, string]>;
 }
 
 /** A ground site beside the first one. Its equipment is that of the first site unless the host says otherwise. */
@@ -238,6 +241,9 @@ interface TargetState {
   autoListKey: string | null; autoListAtMs: number;
 }
 
+/** Mission clocks of two craft that differ by less than this many real seconds are the same: the reports of the craft arrive at different moments. Assumed. */
+const SAME_TIME_S = 5;
+const CONFLICTS_SHOWN = 10;
 /** Longest time of a modeled station that a killed server loses. */
 const STATION_SAVE_MS = 60_000;
 /** How often the measured margin is kept, clock of the server. Assumed: a pass is some hundred samples. */
@@ -438,12 +444,13 @@ export class Ground implements ReplayHost {
     for (const id of ['sim', 'phone'] as const) {
       const rec = r.sent[id];
       if (!rec) continue;
-      this.t[id].scheduleSent = { sentAtMs: rec.sentAtMs, ackAtMs: rec.ackAtMs, missionId: rec.missionId, schedule: rec.schedule, contactsBefore: rec.contactsBefore, siteContactsBefore: rec.siteContactsBefore, runningSinceUtcMs: rec.runningSinceUtcMs };
+      this.t[id].scheduleSent = { sentAtMs: rec.sentAtMs, ackAtMs: rec.ackAtMs, missionId: rec.missionId, schedule: rec.schedule, contactsBefore: rec.contactsBefore, siteContactsBefore: rec.siteContactsBefore, meta: rec.meta, runningSinceUtcMs: rec.runningSinceUtcMs };
       // The craft's mission clock started when it received the schedule; the first housekeeping packet after the reconnect replaces this estimate.
       this.t[id].clockAnchor = { realMs: rec.sentAtMs, missionS: 0 };
     }
     for (const id of ['sim', 'phone'] as const) { const h = r.hold?.[id]; if (h) this.t[id].hold = { armedS: h.armedS ?? null, untilMs: h.untilMs ?? null, procedure: !!h.procedure }; }
     for (const id of ['sim', 'phone'] as const) { this.t[id].radioSaved = r.stations?.[id]; this.t[id].contacts = new ContactRecorder(r.contacts?.[id]); }
+    this.assignmentsSaved = r.assignments;
     if (r.security) this.securityLog = new SecurityLog(() => this.now(), r.security);
     if (r.incidents) this.incidents = new Incidents(() => this.now(), r.incidents);
     if (r.commands) {
@@ -480,7 +487,8 @@ export class Ground implements ReplayHost {
     const hold: RunFile['hold'] = {};
     for (const id of ['sim', 'phone'] as const) { const h = this.t[id].hold; if (h.armedS !== null || h.untilMs !== null) hold[id] = h; }
     const stations: RunFile['stations'] = {};
-    for (const id of ['sim', 'phone'] as const) { const saved = this.t[id].radio?.snapshot() ?? this.t[id].radioSaved; if (saved) stations[id] = saved; }
+    for (const id of ['sim', 'phone'] as const) { const saved = this.t[id].radio?.snapshot() ?? this.withSites(this.t[id].radioSaved); if (saved) stations[id] = saved; }
+    const assignments = this.sites?.assignments() ?? this.assignmentsSaved;
     const contacts = { sim: this.t.sim.contacts.snapshot(), phone: this.t.phone.contacts.snapshot() };
     this.savedAtMs = this.now();
     try {
@@ -491,7 +499,7 @@ export class Ground implements ReplayHost {
         commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
         queues: { sim: this.queues.sim.snapshot(), phone: this.queues.phone.snapshot() },
         plans: { sim: this.plans.sim.snapshot(), phone: this.plans.phone.snapshot() },
-        security: this.securityLog.snapshot(), incidents: this.incidents.snapshot(), stations, contacts,
+        security: this.securityLog.snapshot(), incidents: this.incidents.snapshot(), stations, ...(assignments ? { assignments } : {}), contacts,
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
   }
@@ -664,7 +672,7 @@ export class Ground implements ReplayHost {
   private applyRadio(s: TargetState, hello: any) {
     const craft = s.id === 'sim' || s.id === 'phone' ? parseCraftRadio(hello?.craft?.radio) : null;
     if (craft && s.radio) s.radio.connected(craft);
-    else s.radio = craft && this.newRadio(s, craft);
+    else { s.radio?.close(); s.radio = craft && this.newRadio(s, craft); }
     const noise = this.linkNoise[s.id];
     s.radio?.setNoise('up', noise?.up ?? 0); s.radio?.setNoise('down', noise?.down ?? 0, noise?.downSite);
   }
@@ -924,14 +932,70 @@ export class Ground implements ReplayHost {
     return joinContacts([{ id: this.scheduleMeta.sites?.[0]?.id ?? FIRST_SITE_ID, contacts: s.contacts }, ...further], max);
   }
 
+  /** The ground sites, which every craft with a modeled radio shares. Null before the first one. */
+  private sites: GroundSites | null = null;
+  private assignmentsSaved?: Record<string, string>;
+  /** The saved link of a craft that has not come back, with the sites as they are now. */
+  private withSites(saved?: RadioSaved): RadioSaved | undefined {
+    if (!saved || !this.sites) return saved;
+    const { sites, ...first } = this.sites.snapshot();
+    if (!sites) return { ...saved, ...first };
+    return { ...saved, ...first, sites: Object.fromEntries(Object.entries(sites).flatMap(([id, site]) => (saved.sites?.[id] ? [[id, { ...site, contacts: saved.sites[id].contacts }]] : []))) };
+  }
+  /** The orbit in which the ground expects a craft. */
+  private orbitOf(id: TargetId): [string, string] { return this.opts.orbits?.[craftFromHello(this.t[id].hello)?.id ?? ''] ?? KLSAT_TLE; }
+
+  /** The other craft with a modeled radio that runs a schedule now. */
+  private otherRunning(id: TargetId): { id: SentTarget; utcMs: number; rate: number } | null {
+    if (id !== 'sim' && id !== 'phone' || !this.t[id].radio) return null;
+    const other = id === 'sim' ? 'phone' : 'sim', s = this.t[other], clockS = this.estClockS(s).s;
+    if (!s.radio || !s.link || !s.hello || !s.scheduleSent || clockS === null) return null;
+    const { startUtcMs, rate } = s.scheduleSent.schedule;
+    return { id: other, utcMs: startUtcMs + clockS * 1000, rate };
+  }
+  /** The craft share the dishes, so they need one mission time: the other one goes to the time that this one has got. */
+  private takeOtherAlong(id: TargetId) {
+    const other = this.otherRunning(id), sent = this.t[id].scheduleSent, clockS = this.estClockS(this.t[id]).s;
+    if (!other || !sent || clockS === null) return;
+    const refusal = this.setTime(sent.schedule.startUtcMs + clockS * 1000, sent.schedule.rate, other.id, 'follows');
+    if (refusal) this.notices.push(`${other.id}: ${refusal}`);
+  }
+
+  /** Where two craft need one dish. Null while only one has a modeled radio. */
+  private dishPlan(): DishPlanView | null {
+    if (!this.sites?.isShared) return null;
+    const crafts = (['sim', 'phone'] as const).flatMap((id) => { const { radio, hello } = this.t[id]; return radio ? [{ id, radio, name: craftFromHello(hello)?.name ?? id }] : []; });
+    const [a, b] = crafts.map(({ radio }) => radio);
+    if (!a || !b) return null;
+    const isSameTime = a.rate === b.rate && Math.abs(a.missionTimeMs - b.missionTimeMs) <= SAME_TIME_S * 1000 * Math.max(1, a.rate ?? 1);
+    const passes = crafts.map(({ id, radio }) => ({ craft: id, sites: radio.sitePasses() ?? [] }));
+    if (!isSameTime) return { isSameTime, conflicts: [] };
+    const conflicts = passes[0]!.sites.flatMap(({ site, name }) => passConflicts(
+      passes.map(({ craft, sites }) => ({ craft, passes: sites.find((x) => x.site === site)?.passes ?? [] })), a.missionTimeMs,
+    ).map(({ fromMs, toMs, passes: pair }) => ({
+      site, siteName: name, fromMs, toMs, passes: pair.map(({ craft, ...pass }) => ({ target: craft as SentTarget, name: crafts.find((c) => c.id === craft)!.name, ...pass })),
+    })));
+    return { isSameTime, conflicts: conflicts.sort((x, y) => x.fromMs - y.fromMs).slice(0, CONFLICTS_SHOWN) };
+  }
+
   /** Goes on with the station of the earlier run, if there is one. */
   private newRadio(s: TargetState, craft: CraftRadio): RadioLink {
-    const make = (saved?: RadioSaved) => new RadioLink(craft, `${this.missionId} ${s.id}`, () => this.scheduleMeta, () => this.now(), saved, s.contacts, S_BAND_LEO_STATION,
-      (this.opts.furtherSites ?? []).map(({ id, config }) => ({ id, config: config ?? S_BAND_LEO_STATION })));
+    const seed = `${this.missionId} ${s.id}`, now = () => this.now(), meta = () => s.scheduleSent?.meta ?? this.scheduleMeta;
+    const configs = [{ id: meta().sites?.[0]?.id ?? FIRST_SITE_ID, config: S_BAND_LEO_STATION }, ...(this.opts.furtherSites ?? []).map(({ id, config }) => ({ id, config: config ?? S_BAND_LEO_STATION }))];
+    const makeSites = (saved?: RadioSaved) => new GroundSites(seed, now, configs, saved, this.assignmentsSaved);
+    // The sites are the same for all craft, so the saved state of either one has them.
+    const other = this.t[s.id === 'sim' ? 'phone' : 'sim'];
+    const make = (saved?: RadioSaved) => {
+      const sites = this.sites ?? makeSites(saved ?? other.radioSaved);
+      const made = new RadioLink(craft, seed, meta, now, saved, s.contacts, undefined, undefined, { sites, craft: s.id, tle: () => this.orbitOf(s.id) });
+      this.sites = sites;
+      return made;
+    };
     const saved = s.radioSaved; s.radioSaved = undefined;
     let radio: RadioLink;
     try { radio = make(saved); }
-    catch (e) { this.event('station_not_restored', s.id, { reason: (e as Error).message }); radio = make(); }
+    catch (e) { this.event('station_not_restored', s.id, { reason: (e as Error).message }); if (!this.sites) other.radioSaved = undefined; radio = make(); }
+    radio.updateOther = (id) => this.t[id as SentTarget].radio?.tick();
     radio.onResource = (change) => this.event('resource_status', s.id, change);
     return radio;
   }
@@ -1574,13 +1638,17 @@ export class Ground implements ReplayHost {
 
   // ---------- schedule operations ----------
   /** [moved]: a schedule that only moves the clock. It goes out in the link mode it has, and one that waits to be sent keeps waiting. */
-  sendSchedule(id?: TargetId, moved?: DemoResult): boolean {
+  sendSchedule(id?: TargetId, moved?: DemoResult, source = 'time set by the instructor'): boolean {
     const target = id ?? this.selected;
     if (!target) return false;
     const s = this.t[target];
     if (!s.link || !s.hello) return false;
+    const isOrdered = !moved && !!this.pending;
+    // A craft that comes later takes up the mission time of the one that runs.
+    const other = moved || this.pending ? null : this.otherRunning(target);
+    if (other) return this.setTime(other.utcMs, other.rate, target, 'follows', this.linkModeConfigured) === null;
     if (moved) {
-      this.schedule = moved.schedule; this.scheduleMeta = moved.meta; this.scheduleSource = 'time set by the instructor';
+      this.schedule = moved.schedule; this.scheduleMeta = moved.meta; this.scheduleSource = source;
     } else if (this.pending) {
       this.schedule = this.pending.schedule; this.scheduleMeta = this.pending.meta; this.scheduleSource = 'generated by instructor'; this.pending = null;
     }
@@ -1588,18 +1656,22 @@ export class Ground implements ReplayHost {
     if (!moved) this.schedule.linkMode = this.linkModeConfigured;
     // A copy: what was sent to a craft stays what it got.
     const sched = structuredClone(this.schedule);
-    s.scheduleSent = { sentAtMs: this.now(), ackAtMs: null, missionId: this.missionId, schedule: sched, contactsBefore: s.contacts.records().find((c) => !c.open)?.id, ...this.siteContactsBefore(s) };
+    s.scheduleSent = { sentAtMs: this.now(), ackAtMs: null, missionId: this.missionId, schedule: sched, meta: this.scheduleMeta, contactsBefore: s.contacts.records().find((c) => !c.open)?.id, ...this.siteContactsBefore(s) };
     s.clockAnchor = { realMs: this.now(), missionS: 0 }; s.positions = [];
     if (target === 'sim' || target === 'phone') for (const plan of this.plans[target].scheduleSent(!!moved)) this.append('plans.jsonl', JSON.stringify({ target, ...plan }));
     { const j = JSON.stringify(sched); s.link.send(j); this.ifaces.tx(s.id, j.length, false); }
     this.writeMissionConfig();
     this.event('schedule_sent', target, { rate: sched.rate, startUtcMs: sched.startUtcMs, linkMode: sched.linkMode, events: sched.events.length, validForS: sched.validForS, sentAtMs: s.scheduleSent.sentAtMs });
     this.saveRun();
+    if (isOrdered) this.takeOtherAlong(target);
     return true;
   }
 
-  /** Starts the craft's mission clock at [utcMs]: the orbit, the light and the passes are those of that moment. */
-  private setTime(utcMs: unknown, rate: unknown, target = this.selected, renewal = false): string | null {
+  /**
+   * Starts the craft's mission clock at [utcMs]: the orbit, the light and the passes are those of that moment. Another craft
+   * that shares the dishes goes along, unless this call is about that one, or only extends a schedule.
+   */
+  private setTime(utcMs: unknown, rate: unknown, target = this.selected, how: 'set' | 'extended' | 'follows' = 'set', mode?: 'MISSION' | 'ENGINEERING'): string | null {
     const s = target && this.t[target];
     if ((target !== 'sim' && target !== 'phone') || !s || !s.link || !s.hello) return 'no connected target selected';
     if (typeof utcMs !== 'number' || !(Math.abs(utcMs - this.now()) <= MAX_TIME_SHIFT_MS)) return 'the time must be within one year of today';
@@ -1607,20 +1679,21 @@ export class Ground implements ReplayHost {
     const soc = s.tm.last('housekeeping')?.channels[0]?.simulated;
     // The craft keeps the link it has. It may not have reported the one of the last schedule yet, or cannot because it is out of contact.
     const last = s.scheduleSent, reported = !last || (last.ackAtMs !== null && (s.tm.receivedAt('housekeeping') ?? 0) > last.ackAtMs);
-    const linkMode = (reported ? s.tm.linkMode() : last.schedule.linkMode) ?? this.linkModeConfigured;
+    const linkMode = mode ?? (reported ? s.tm.linkMode() : last.schedule.linkMode) ?? this.linkModeConfigured;
     let made: DemoResult;
     try {
       made = buildEnduranceSchedule({
-        missionId: this.missionId, startMs: utcMs, hours: 12, rate, linkMode, station: this.scheduleMeta.station ?? DEFAULT_STATION, ...this.furtherStations(),
+        missionId: this.missionId, tle: this.orbitOf(target), startMs: utcMs, hours: 12, rate, linkMode, station: this.scheduleMeta.station ?? DEFAULT_STATION, ...this.furtherStations(),
         power: { ...DEFAULT_POWER, ...(typeof soc === 'number' && Number.isFinite(soc) ? { initialSocPct: soc } : {}) },
         label: 'Time set by the instructor: genuine passes, eclipses and ground track from that moment',
       });
       made.schedule.keepState = true;
     } catch (e) { return `the time cannot be set: ${(e as Error).message}`; }
-    this.event(renewal ? 'time_extended' : 'time_set', target, { utcMs, rate });
+    this.event(how === 'extended' ? 'time_extended' : 'time_set', target, { utcMs, rate });
     const before = s.scheduleSent;
-    if (!this.sendSchedule(target, made)) return 'no connected target selected';
-    if (renewal && before) s.scheduleSent!.runningSinceUtcMs = before.runningSinceUtcMs ?? before.schedule.startUtcMs;
+    if (!this.sendSchedule(target, made, how === 'follows' ? 'mission time of the other spacecraft' : undefined)) return 'no connected target selected';
+    if (how === 'set') this.takeOtherAlong(target);
+    if (how === 'extended' && before) s.scheduleSent!.runningSinceUtcMs = before.runningSinceUtcMs ?? before.schedule.startUtcMs;
     return null;
   }
 
@@ -1630,13 +1703,13 @@ export class Ground implements ReplayHost {
       const s = this.t[id], sched = s.scheduleSent?.schedule, clockS = this.estClockS(s).s;
       if (!sched?.keepState || clockS === null || !s.link || !s.hello || (sched.validForS - clockS) / sched.rate > EXTEND_BEFORE_S) continue;
       if (this.now() - s.scheduleSent!.sentAtMs < EXTEND_BEFORE_S * 1000) continue;
-      this.setTime(sched.startUtcMs + clockS * 1000, sched.rate, id, true);
+      this.setTime(sched.startUtcMs + clockS * 1000, sched.rate, id, 'extended');
     }
   }
 
   // ---------- equipment of the modeled ground station ----------
   private isStationMessage(m: ClientMessage): m is StationMessage {
-    return m.type === 'station_switch' || m.type === 'station_dish' || m.type === 'station_load' || m.type === 'station_select' || m.type === 'station_fault' || m.type === 'station_rain';
+    return m.type === 'station_switch' || m.type === 'station_dish' || m.type === 'station_load' || m.type === 'station_select' || m.type === 'station_assign' || m.type === 'station_fault' || m.type === 'station_rain';
   }
   private handleStation(role: Role, position: ConsolePosition, m: StationMessage, isReplay: boolean): string | null {
     const isInstructorOnly = m.type === 'station_fault' || m.type === 'station_rain';
@@ -1674,6 +1747,9 @@ export class Ground implements ReplayHost {
       case 'station_select':
         if (typeof m.site !== 'string') return bad;
         try { radio.selectSite(m.site); return null; } catch (e) { if (e instanceof RangeError) return 'there is no such ground site'; throw e; }
+      case 'station_assign':
+        if (typeof m.site !== 'string') return bad;
+        try { radio.assignSite(m.site); return null; } catch (e) { if (e instanceof RangeError) return 'there is no such ground site'; throw e; }
       case 'station_dish':
         if (m.mode !== 'stow' && m.mode !== 'track') return bad;
         return shed('pedestal') ?? (radio.operate((s) => s.setDishMode(m.mode)) ? null : 'the dish control does not answer');
@@ -2143,7 +2219,7 @@ export class Ground implements ReplayHost {
     const images = [...chunked.filter((c) => !byFile.some((f) => f.imageId === c.imageId)), ...byFile].sort((a, b) => a.imageId - b.imageId);
     const pb = s.tm.recorded;
     const refuseReason = this.commanding[s.id].refusal(OPCODE.PING, 'operator');
-    const functions = s.radio?.resources();
+    const functions = s.radio?.resources(), dishPlan = this.dishPlan();
     return {
       target: id, sourceLabel: id === 'bench' ? 'SIM RX' : id === 'hackrf' ? 'HACKRF' : id === 'sim' ? 'SIM' : id === 'replay' ? 'REPLAY' : 'PHONE', connected: this.connected(s), build: s.hello?.build ?? null,
       mode: hk ? name('mode', hk.mode) : null, linkMode: hk ? name('linkMode', hk.linkMode) : null,
@@ -2153,7 +2229,7 @@ export class Ground implements ReplayHost {
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
       sensorSources: sources, autonomy, equipment: equipmentOf(craftStatus?.equipment), thermal,
       readingAges: { sensorSources: sources && s.tm.age('sensors', now), autonomy: autonomy && statusAge, thermal: thermal && statusAge },
-      radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio && this.opts.furtherSites?.length ? { sites: s.radio.siteViews() } : {}), ...(s.radio ? { stationEquipment: s.radio.equipment(), ...(functions ? { resources: functions } : {}) } : {}), ...(s.radio || s.radioSaved ? { contacts: this.contactsOf(s, CONTACTS_SHOWN) } : {}),
+      radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio && (this.opts.furtherSites?.length || dishPlan) ? { sites: s.radio.siteViews() } : {}), ...(s.radio && dishPlan ? { dishPlan } : {}), ...(s.radio ? { stationEquipment: s.radio.equipment(), ...(functions ? { resources: functions } : {}) } : {}), ...(s.radio || s.radioSaved ? { contacts: this.contactsOf(s, CONTACTS_SHOWN) } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => (viewer.role === 'instructor' ? c.opcode !== OPCODE.SET_FAULT : c.channel !== 'instructor')), now),
