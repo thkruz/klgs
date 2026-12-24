@@ -16,7 +16,7 @@ const findings = checkStation(plan);
 
 The format is `klgs-station-plan/1`. The types are in [`src/types.ts`](src/types.ts), and [`test/hilltop.ts`](test/hilltop.ts) has a complete small station.
 
-- **Models** describe a product: its ports, and the paths inside it with their gain.
+- **Models** describe a product: its ports, and the paths inside it with their gain. The optional `modeledOn` names the real product that a model follows: `maker`, `product`, and optionally `document` (the data sheet or manual) and `differs` (what is ours or assumed and not the product's). It is information only: no check reads it.
 - **Units** are pieces of equipment of a model, with their settings.
 - **Links** join two ports. `cable: "direct"` joins two parts without a cable.
 - **Redundancy** names pairs of a primary unit and its backup.
@@ -106,4 +106,4 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 
 ## Reference station
 
-`test/reference-station` holds a complete C-band station with 85 units and 197 links, and 52 wrong versions of it as patches. It names no maker or product. Values that no source gives are marked `assumed`. Each patch lists the findings it must give, and the tests compare them.
+`test/reference-station` holds a complete C-band station with 85 units and 197 links, and 52 wrong versions of it as patches. Its models name the real product they follow in `modeledOn`, where there is one. Product names belong to their owners, some values come from public documents and others are our own, and there is no affiliation with or endorsement by those owners. Many values that are ours or that no source gives are marked `assumed`; not every value has been checked against a document. Each patch lists the findings it must give, and the tests compare them.

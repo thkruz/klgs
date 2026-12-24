@@ -1235,6 +1235,11 @@
  ],
  "models": {
   "acu": {
+   "modeledOn": {
+    "maker": "Research Concepts",
+    "product": "RC3000 antenna controller, second generation",
+    "document": "RC3000 user manual (December 2005), pages 26, 32-48 and 72"
+   },
    "ports": [
     {
      "id": "Ethernet (J14)",
@@ -1514,6 +1519,12 @@
    ]
   },
   "agc": {
+   "modeledOn": {
+    "maker": "ETL Systems",
+    "product": "Genus GNR-202-2U chassis with Alto ALT-G2A L-band AGC modules",
+    "document": "GNR-202-2U data sheet, page 1; ALT-G2A-L1-250 data sheet",
+    "differs": "The input level range in this plan (-50 to -15 dBm) is our reading across the output settings and is marked assumed. Four modules are fitted."
+   },
    "ports": [
     {
      "id": "AC in 1",
@@ -1773,6 +1784,11 @@
    "kind": "agc"
   },
   "analyzer-selector": {
+   "modeledOn": {
+    "maker": "Fairview Microwave",
+    "product": "FMSM1002 manual two-way coax switch",
+    "document": "FMSM1002 data sheet"
+   },
    "ports": [
     {
      "id": "Transmit sample in",
@@ -1855,6 +1871,12 @@
    "kind": "switch"
   },
   "antenna": {
+   "modeledOn": {
+    "maker": "CPI",
+    "product": "9.0 m Cassegrain antenna, extended C-band linear feed",
+    "document": "9.0 Meter Cassegrain Antennas data sheet 655-0025C (10-2023)",
+    "differs": "This plan holds only the antenna's control connection, which is ours."
+   },
    "ports": [
     {
      "id": "connection",
@@ -1875,6 +1897,11 @@
    ]
   },
   "ats": {
+   "modeledOn": {
+    "maker": "APC",
+    "product": "AP4450 rack automatic transfer switch, 120 V 15 A",
+    "document": "AP4450 data sheet"
+   },
    "ports": [
     {
      "id": "Network port",
@@ -2143,6 +2170,12 @@
    ]
   },
   "coupler": {
+   "modeledOn": {
+    "maker": "Fairview Microwave",
+    "product": "FMWCT1114 WR-137 crossguide coupler, 40 dB",
+    "document": "FMWCT1114 data sheet with outline drawing, page 4",
+    "differs": "The power rating (taken as that of the waveguide) and the sample port level are assumed."
+   },
    "ports": [
     {
      "id": "Main line, input",
@@ -2222,7 +2255,7 @@
       "max": -0.1
      },
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated"
      }
     },
     {
@@ -2260,6 +2293,11 @@
    ]
   },
   "desk-phone": {
+   "modeledOn": {
+    "maker": "Cisco",
+    "product": "IP Phone 8841",
+    "document": "8800 series user guide, printed pages 7-9; 8800 series data sheet"
+   },
    "ports": [
     {
      "id": "Power jack (DC48V)",
@@ -2354,6 +2392,12 @@
    ]
   },
   "dummy-load": {
+   "modeledOn": {
+    "maker": "MCI",
+    "product": "341535C WR-137 waveguide load, 2700 W average",
+    "document": "Waveguide termination load table, WR-137 row",
+    "differs": "The over-temperature contact is ours, not the product's."
+   },
    "ports": [
     {
      "id": "Waveguide input",
@@ -2567,6 +2611,11 @@
    ]
   },
   "gpsdo": {
+   "modeledOn": {
+    "maker": "Stanford Research Systems",
+    "product": "FS752 GNSS time and frequency reference",
+    "document": "FS752 user manual, pages 37-42, figures 8 and 9"
+   },
    "ports": [
     {
      "id": "1 PPS out",
@@ -2597,7 +2646,8 @@
      "levelDbm": {
       "min": null,
       "max": null,
-      "nominal": 13
+      "nominal": 13,
+      "basis": "stated"
      },
      "damageDbm": null,
      "dc": null,
@@ -2667,7 +2717,8 @@
      "levelDbm": {
       "min": null,
       "max": null,
-      "nominal": 13
+      "nominal": 13,
+      "basis": "stated"
      },
      "damageDbm": null,
      "dc": null,
@@ -2689,7 +2740,8 @@
      "levelDbm": {
       "min": null,
       "max": null,
-      "nominal": 13
+      "nominal": 13,
+      "basis": "stated"
      },
      "damageDbm": null,
      "dc": null,
@@ -2711,7 +2763,8 @@
      "levelDbm": {
       "min": null,
       "max": null,
-      "nominal": 13
+      "nominal": 13,
+      "basis": "stated"
      },
      "damageDbm": null,
      "dc": null,
@@ -2733,7 +2786,8 @@
      "levelDbm": {
       "min": null,
       "max": null,
-      "nominal": 13
+      "nominal": 13,
+      "basis": "stated"
      },
      "damageDbm": null,
      "dc": null,
@@ -2909,6 +2963,11 @@
    "kind": "reference-source"
   },
   "headset": {
+   "modeledOn": {
+    "maker": "Poly",
+    "product": "Blackwire 5220",
+    "document": "Blackwire 5220 data sheet"
+   },
    "ports": [
     {
      "id": "Cable",
@@ -2953,6 +3012,12 @@
    "kind": "antenna-feed"
   },
   "hpa": {
+   "modeledOn": {
+    "maker": "CPI",
+    "product": "T22CI C-band TWT amplifier",
+    "document": "T22CI data sheet; TL22CI technical description TD-140 for the connectors",
+    "differs": "P1dB, saturated output, gain range and input damage level are assumptions, not data sheet values. Connector data comes from the sister model TL22CI and is not confirmed for the T22CI. The 300 s warm-up, the 53 dBm nominal output and the RF sample level are our own values."
+   },
    "ports": [
     {
      "id": "RF output sample (J10)",
@@ -2968,7 +3033,8 @@
      "levelDbm": {
       "min": null,
       "max": 14.1,
-      "nominal": null
+      "nominal": null,
+      "basis": "assumed"
      },
      "damageDbm": null,
      "dc": null,
@@ -3005,7 +3071,8 @@
      "levelDbm": {
       "min": null,
       "max": 64.1,
-      "nominal": 53
+      "nominal": 53,
+      "basis": "assumed"
      },
      "damageDbm": null,
      "dc": null,
@@ -3184,6 +3251,11 @@
    }
   },
   "if-filter": {
+   "modeledOn": {
+    "maker": "Lorch Microwave (now Smiths Interconnect)",
+    "product": "5TF-1000/2000-5 five-section tunable bandpass filter",
+    "document": "Smiths Interconnect tunable bandpass filter specifications"
+   },
    "ports": [
     {
      "id": "Port 1",
@@ -3259,6 +3331,12 @@
    "kind": "filter"
   },
   "if-hybrid": {
+   "modeledOn": {
+    "maker": "ETL Systems",
+    "product": "22460 4-way L-band splitter and combiner, 850-2450 MHz",
+    "document": "Model 22460 data sheet",
+    "differs": "The station uses it from 575 MHz up, below the band of the product."
+   },
    "ports": [
     {
      "id": "Splitter monitor",
@@ -3567,7 +3645,8 @@
      },
      "p1dbDbm": 10,
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated",
+      "p1dbDbm": "stated"
      }
     },
     {
@@ -3579,7 +3658,8 @@
      },
      "p1dbDbm": 10,
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated",
+      "p1dbDbm": "stated"
      }
     },
     {
@@ -3591,7 +3671,8 @@
      },
      "p1dbDbm": 10,
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated",
+      "p1dbDbm": "stated"
      }
     },
     {
@@ -3603,7 +3684,8 @@
      },
      "p1dbDbm": 10,
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated",
+      "p1dbDbm": "stated"
      }
     },
     {
@@ -3615,7 +3697,8 @@
      },
      "p1dbDbm": 0,
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated",
+      "p1dbDbm": "stated"
      }
     },
     {
@@ -3627,7 +3710,8 @@
      },
      "p1dbDbm": 0,
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated",
+      "p1dbDbm": "stated"
      }
     },
     {
@@ -3639,7 +3723,8 @@
      },
      "p1dbDbm": 0,
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated",
+      "p1dbDbm": "stated"
      }
     },
     {
@@ -3651,7 +3736,8 @@
      },
      "p1dbDbm": 0,
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated",
+      "p1dbDbm": "stated"
      }
     },
     {
@@ -3662,13 +3748,18 @@
       "max": -20
      },
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated"
      }
     }
    ],
    "kind": "active-splitter"
   },
   "keyboard": {
+   "modeledOn": {
+    "maker": "Dell",
+    "product": "KB216 multimedia keyboard",
+    "document": "KB216 data sheet"
+   },
    "ports": [
     {
      "id": "Cable",
@@ -3688,6 +3779,11 @@
    ]
   },
   "laptop": {
+   "modeledOn": {
+    "maker": "Lenovo",
+    "product": "ThinkPad P14s Gen 4",
+    "document": "PSREF product specification"
+   },
    "ports": [
     {
      "id": "Ethernet",
@@ -3797,6 +3893,11 @@
    ]
   },
   "link-encryptor": {
+   "modeledOn": {
+    "maker": "SafeNet",
+    "product": "SafeEnterprise Link Encryptor, HSSI model",
+    "document": "FIPS 140-2 Security Policy, pages 5-7"
+   },
    "ports": [
     {
      "id": "Ground stud",
@@ -3891,6 +3992,12 @@
    ]
   },
   "lnb": {
+   "modeledOn": {
+    "maker": "Swedish Microwave (SMW)",
+    "product": "C-BDC 5.25 C low noise block downconverter",
+    "document": "Swedish Microwave catalog 2016 (local oscillator); Norsat data sheet PUB000612, page 1 (housing)",
+    "differs": "A custom unit of ours, not the catalog product: the frequency range and gain span are assumed. Only the 5.25 GHz local oscillator follows the catalog unit; the housing follows the Norsat 3000XI."
+   },
    "ports": [
     {
      "id": "Waveguide input",
@@ -3955,6 +4062,12 @@
    }
   },
   "lnb-plate": {
+   "modeledOn": {
+    "maker": "Orbital",
+    "product": "RSSLNA1:1-C 1:1 C-band LNA redundancy system, LNB version",
+    "document": "RSSLNA1:1-C data sheet; Teledyne Paradise Datacom manual 216351, J3 table (switch drive and LNB supplies)",
+    "differs": "The data sheet describes the system with LNAs and says LNB versions are also available. The arrangement on the plate (also after Teledyne Paradise Datacom LNB switch plates), the control connector, the 30 dB test signal injection and the 10 MHz and DC feed to each LNB are ours."
+   },
    "ports": [
     {
      "id": "Waveguide A",
@@ -4248,6 +4361,12 @@
    "kind": "switch"
   },
   "loop-translator": {
+   "modeledOn": {
+    "maker": "Narda-MITEQ",
+    "product": "DNS-6.1/3.9 transmit-to-receive test translator",
+    "document": "Data sheets D-320 and D-339",
+    "differs": "The two inputs with a selector, the front layout and the loss setting are ours."
+   },
    "ports": [
     {
      "id": "AC power inlet",
@@ -4397,6 +4516,11 @@
    "offsetMHz": 2225
   },
   "monitor": {
+   "modeledOn": {
+    "maker": "Dell",
+    "product": "P2723DE 27 inch monitor",
+    "document": "P2723DE user's guide, pages 10-20"
+   },
    "ports": [
     {
      "id": "AC power inlet",
@@ -4551,6 +4675,11 @@
    ]
   },
   "mouse": {
+   "modeledOn": {
+    "maker": "Dell",
+    "product": "MS116 optical mouse",
+    "document": "MS116 data sheet"
+   },
    "ports": [
     {
      "id": "Cable",
@@ -4570,6 +4699,11 @@
    ]
   },
   "net-switch": {
+   "modeledOn": {
+    "maker": "Cisco",
+    "product": "Catalyst 9200L, C9200L-24T-4G",
+    "document": "Catalyst 9200 series hardware installation guide"
+   },
    "ports": [
     {
      "id": "USB console",
@@ -5114,6 +5248,12 @@
    ]
   },
   "notch-filter": {
+   "modeledOn": {
+    "maker": "Lorch Microwave (now Smiths Interconnect)",
+    "product": "3NF-1000/2000-N three-section tunable notch filter",
+    "document": "Smiths Interconnect tunable bandreject filter specifications",
+    "differs": "The passband loss is assumed."
+   },
    "ports": [
     {
      "id": "Port 1",
@@ -5189,6 +5329,12 @@
    "kind": "filter"
   },
   "omt": {
+   "modeledOn": {
+    "maker": "Probecom",
+    "product": "Standard C-band two-port diplexer, linear polarization, CPR-137F option",
+    "document": "Product data sheet",
+    "differs": "The 1000 W rating is assumed to be average power; the sheet does not say."
+   },
    "ports": [
     {
      "id": "Common port",
@@ -5260,7 +5406,7 @@
       "max": -0.2
      },
      "basis": {
-      "gainDb": "assumed"
+      "gainDb": "stated"
      }
     },
     {
@@ -5372,6 +5518,11 @@
    ]
   },
   "pad-20db": {
+   "modeledOn": {
+    "maker": "Mini-Circuits",
+    "product": "BW-N20W5+ fixed attenuator",
+    "document": "BW-N20W5+ data sheet"
+   },
    "ports": [
     {
      "id": "Input",
@@ -5424,6 +5575,11 @@
    "kind": "pad"
   },
   "pad-drive": {
+   "modeledOn": {
+    "maker": "Mini-Circuits",
+    "product": "BW-N20W5+ fixed attenuator",
+    "document": "BW-N20W5+ data sheet"
+   },
    "ports": [
     {
      "id": "Input",
@@ -5476,6 +5632,11 @@
    "kind": "pad"
   },
   "pad-match": {
+   "modeledOn": {
+    "maker": "Fairview Microwave",
+    "product": "SI1550 minimum loss pad, 50 to 75 ohm",
+    "document": "SI1550 data sheet"
+   },
    "ports": [
     {
      "id": "Output",
@@ -5528,6 +5689,11 @@
    "kind": "pad"
   },
   "pdu": {
+   "modeledOn": {
+    "maker": "APC",
+    "product": "AP9567 vertical rack power strip, 14 outlets, 120 V 15 A",
+    "document": "AP9567 data sheet"
+   },
    "ports": [
     {
      "id": "Outlet 1",
@@ -5757,6 +5923,11 @@
    ]
   },
   "phone": {
+   "modeledOn": {
+    "maker": "Samsung",
+    "product": "Galaxy XCover6 Pro",
+    "document": "Specification sheet, page 3"
+   },
    "ports": [
     {
      "id": "Headset jack",
@@ -5872,6 +6043,12 @@
    ]
   },
   "redundancy-controller": {
+   "modeledOn": {
+    "maker": "Teledyne Paradise Datacom",
+    "product": "RCP2 system controller with touchscreen",
+    "document": "Manual 216351, rear panel figure 1 and connector tables",
+    "differs": "The product drives its switches with negative 28 V DC; this plan records 28 V without the sign."
+   },
    "ports": [
     {
      "id": "AC in 1",
@@ -6032,6 +6209,12 @@
    ]
   },
   "ref-switch": {
+   "modeledOn": {
+    "maker": "ETL Systems",
+    "product": "Genus 1U chassis with SWF-G2S-Y-124 redundancy switch module",
+    "document": "SWF-G2S-Y-124-S5S5 data sheet, V1.3",
+    "differs": "The 1:8 splitter module and its jacks are ours, not a named ETL product."
+   },
    "ports": [
     {
      "id": "AC in 1",
@@ -6521,6 +6704,11 @@
    ]
   },
   "router": {
+   "modeledOn": {
+    "maker": "Cisco",
+    "product": "ISR 4331",
+    "document": "4000 series hardware installation guide"
+   },
    "ports": [
     {
      "id": "Ethernet 0/0/0 (copper)",
@@ -6675,6 +6863,11 @@
    ]
   },
   "router-cell": {
+   "modeledOn": {
+    "maker": "Cisco",
+    "product": "ISR 4331 with an LTE network interface module",
+    "document": "4000 series hardware installation guide"
+   },
    "ports": [
     {
      "id": "Ethernet 0/0/0 (copper)",
@@ -6859,6 +7052,11 @@
    ]
   },
   "rx-modem": {
+   "modeledOn": {
+    "maker": "Comtech EF Data",
+    "product": "CDD-564L quad L-band demodulator",
+    "document": "Manual MN/CDD564L Rev 2, pages 31-37 and 47"
+   },
    "ports": [
     {
      "id": "Receiver A input",
@@ -7036,6 +7234,11 @@
    "kind": "modem"
   },
   "sit-stand-desk": {
+   "modeledOn": {
+    "maker": "UPLIFT",
+    "product": "V2 T-frame sit-stand desk",
+    "document": "Specification sheet FRMA-2"
+   },
    "ports": [
     {
      "id": "AC power inlet",
@@ -7055,6 +7258,11 @@
    ]
   },
   "sit-stand-desk-up": {
+   "modeledOn": {
+    "maker": "UPLIFT",
+    "product": "V2 T-frame sit-stand desk",
+    "document": "Specification sheet FRMA-2"
+   },
    "ports": [
     {
      "id": "AC power inlet",
@@ -7074,6 +7282,11 @@
    ]
   },
   "spectrum-analyzer": {
+   "modeledOn": {
+    "maker": "Keysight",
+    "product": "EXA N9010B signal analyzer",
+    "document": "X-Series Getting Started guide, pages 24-36"
+   },
    "ports": [
     {
      "id": "External mixer",
@@ -7553,6 +7766,11 @@
    ]
   },
   "splitter-2way": {
+   "modeledOn": {
+    "maker": "Mini-Circuits",
+    "product": "ZAPD-2DC-S+ two-way splitter, SMA version",
+    "document": "ZAPD-2DC+ data sheet, case F1164"
+   },
    "ports": [
     {
      "id": "IF input",
@@ -7653,6 +7871,12 @@
    "kind": "splitter"
   },
   "tx-modem": {
+   "modeledOn": {
+    "maker": "Radyne",
+    "product": "DM240 digital modulator, L-band output",
+    "document": "Installation and Operation Manual TM083 Rev 4.0, pages 22-26 and 59-66",
+    "differs": "The IF monitor level is assumed."
+   },
    "ports": [
     {
      "id": "AC power inlet",
@@ -7842,6 +8066,12 @@
    "kind": "modem"
   },
   "upconverter": {
+   "modeledOn": {
+    "maker": "Narda-MITEQ",
+    "product": "UPB series 1U block upconverter",
+    "document": "Data sheets D-327 and D-321",
+    "differs": "A custom unit of ours: the selectable local oscillator (7000, 7100 or 7500 MHz), compression and saturation points, gain range, 16 dBm nominal output, N output jack and front layout are not from a data sheet."
+   },
    "ports": [
     {
      "id": "AC power inlet",
@@ -7960,7 +8190,8 @@
      "levelDbm": {
       "min": null,
       "max": 30.16,
-      "nominal": 16
+      "nominal": 16,
+      "basis": "assumed"
      },
      "damageDbm": null,
      "dc": null,
@@ -8001,6 +8232,11 @@
    "notes": "Custom-built, assumed. Usable IF by oscillator: 7000 MHz takes 950 to 1150 MHz, 7100 takes 950 to 1250, 7500 takes 1075 to 1650."
   },
   "ups": {
+   "modeledOn": {
+    "maker": "APC",
+    "product": "Smart-UPS SMT2200RM2U, 120 V",
+    "document": "Smart-UPS user manual, pages 7 and 9; SMT2200RM2U data sheet"
+   },
    "ports": [
     {
      "id": "Network card",
@@ -8249,6 +8485,11 @@
    ]
   },
   "wall-display": {
+   "modeledOn": {
+    "maker": "Samsung",
+    "product": "QM55B 55 inch display",
+    "document": "QBB, QMB and QHB series data sheet, page 2"
+   },
    "ports": [
     {
      "id": "USB port 2 (1.0 A)",
@@ -8860,6 +9101,12 @@
    "kind": "waveguide"
   },
   "wg-switch": {
+   "modeledOn": {
+    "maker": "Fairview Microwave",
+    "product": "FMWGS6025 WR-137 waveguide switch, 28 V latching",
+    "document": "FMWGS6025 data sheet with outline drawing, page 3",
+    "differs": "Used here in the optional DPDT configuration with the fourth port open; the product is sold as SPDT. The product states 0.012 dB typical and 0.02 dB maximum path loss; this plan uses 0 to 0.02 dB."
+   },
    "ports": [
     {
      "id": "Port 1",
@@ -9025,6 +9272,11 @@
    "kind": "transfer-switch"
   },
   "workstation": {
+   "modeledOn": {
+    "maker": "Dell",
+    "product": "Precision 3660 Tower",
+    "document": "Setup and specifications, pages 9-11"
+   },
    "ports": [
     {
      "id": "Headset jack",

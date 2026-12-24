@@ -1,5 +1,5 @@
 import { FORMAT, SIGNAL_CLASSES } from './types';
-import type { Basis, DcRole, InternalPath, LevelRange, Link, Model, Port, PortRef, PowerRating, Range, StationPlan, Unit } from './types';
+import type { Basis, DcRole, InternalPath, LevelRange, Link, Model, ModeledOn, Port, PortRef, PowerRating, Range, StationPlan, Unit } from './types';
 
 /** A description or patch that breaks the format. `field` is the place of the wrong value, for example `models.pad.ports[0].gender`. */
 export class StationPlanError extends Error {
@@ -150,8 +150,19 @@ function differentPaths(paths: InternalPath[], at: string): void {
   });
 }
 
+function modeledOn(v: unknown, at: string): ModeledOn {
+  const o = record(v, at, 'maker', 'product', 'document', 'differs');
+  return {
+    ...o,
+    maker: text(o.maker, `${at}.maker`),
+    product: text(o.product, `${at}.product`),
+    document: maybe(o.document, `${at}.document`, text),
+    differs: maybe(o.differs, `${at}.differs`, text),
+  };
+}
+
 function model(v: unknown, at: string): Model {
-  const o = record(v, at, 'kind', 'ports', 'paths', 'loMHz', 'loOptionsMHz', 'inverting', 'offsetMHz', 'notes');
+  const o = record(v, at, 'kind', 'ports', 'paths', 'loMHz', 'loOptionsMHz', 'inverting', 'offsetMHz', 'modeledOn', 'notes');
   const ports = list(o.ports, `${at}.ports`, port);
   unique(ports.map((p) => p.id), `${at}.ports`);
   const paths = maybe(o.paths, `${at}.paths`, (x, p) => list(x, p, path)) ?? [];
@@ -165,6 +176,7 @@ function model(v: unknown, at: string): Model {
     loOptionsMHz: maybe(o.loOptionsMHz, `${at}.loOptionsMHz`, (x, p) => list(x, p, positive)),
     inverting: maybe(o.inverting, `${at}.inverting`, flag),
     offsetMHz: maybe(o.offsetMHz, `${at}.offsetMHz`, number),
+    modeledOn: maybe(o.modeledOn, `${at}.modeledOn`, modeledOn),
   };
 }
 
