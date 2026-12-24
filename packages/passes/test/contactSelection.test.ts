@@ -84,7 +84,7 @@ describe('contact selection', () => {
   });
 
   it('loads no orbit library', () => {
-    for (const file of ['conflicts', 'contactTimes', 'contactPlan', 'contactSelection']) {
+    for (const file of ['conflicts', 'contactTimes', 'contactPlan', 'contactSelection', 'fixedContacts']) {
       const from = [...readFileSync(new URL(`../src/${file}.ts`, import.meta.url), 'utf8').matchAll(/from '([^']+)'/g)].map((m) => m[1]);
 
       expect(from.filter((name) => !['./conflicts', './contactTimes'].includes(name))).toEqual([]);
