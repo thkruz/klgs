@@ -1,6 +1,6 @@
-import { Antenna, type EquipmentContext, type RfCarrier, SignalOrigin } from '@klgs/equipment';
+import { Antenna, type EquipmentContext, polarizationMismatchDb, type RfCarrier, SignalOrigin } from '@klgs/equipment';
 import { describe, expect, it } from 'vitest';
-import { pathLoss, rainTiltDeg } from '../src/path';
+import { pathLoss, rainLossDb, rainTiltDeg, rainXpdDb } from '../src/path';
 import { PathEnvironment, type PathEnvironmentConfig, type PathEnvironmentInput, type PathSource } from '../src/path-environment';
 import reference from './path-reference.json';
 
@@ -166,5 +166,47 @@ describe('PathEnvironment', () => {
       }
     });
     expect(through.snapshot()).toEqual(resumed.snapshot());
+  });
+});
+
+describe('rain and the opposite polarization', () => {
+  const xpd = (frequencyHz: number, attenuationDb: number, elevationDeg = 30, tiltDeg = 45) => rainXpdDb({ frequencyHz, elevationDeg, tiltDeg, rainAttenuationDb: () => attenuationDb });
+
+  it('follows P.618-14 equations 71 to 76, worked by hand', () => {
+    // C_f 32.159, V 20.524 so C_A 14.345, C_theta 2.499
+    expect(xpd(12e9, 5)).toBeCloseTo(20.312, 2);
+    // A tilt of 0 degrees gains C_tau = -10 log10(1 - 0.968) = 14.949
+    expect(xpd(12e9, 5, 30, 0)! - xpd(12e9, 5)!).toBeCloseTo(14.949, 2);
+  });
+
+  it('scales the value of 6 GHz below 6 GHz, with the attenuation at 6 GHz', () => {
+    const asked: number[] = [];
+    const at4 = rainXpdDb({ frequencyHz: 4e9, elevationDeg: 30, tiltDeg: 45, rainAttenuationDb: (hz) => (asked.push(hz), 1) });
+    expect(asked).toEqual([6e9]);
+    expect(at4).toBeCloseTo(18.389 + 2.499 + 3.522, 2);
+    expect(xpd(6e9 - 1, 1)).toBeCloseTo(xpd(6e9, 1)!, 6);
+  });
+
+  it('has no value without rain, below extended C-band, above 55 GHz and below the horizon', () => {
+    expect([xpd(12e9, 0), xpd(2.2e9, 1), xpd(56e9, 1), xpd(12e9, 1, -1)]).toEqual([undefined, undefined, undefined, undefined]);
+    expect(xpd(12e9, 1, 80)).toBe(xpd(12e9, 1, 60));
+  });
+
+  it('puts the value on carriers from space in rain, and nothing without rain', () => {
+    const env = new PathEnvironment(ctx, config), h = carrier({ frequency: 11.7e9, polarization: 'H', rotation: 20 });
+    const sources = [source(30, { carriers: [h] }), source(0, { id: 'ground', kind: 'surface', rangeKm: 5, carriers: [h] })];
+    const got = (rainRateMmH: number) => { env.update({ rainRateMmH, sources }); return env.arrivals.map((a) => a.carrier); };
+    expect(got(0).some((c) => 'rainXpdDb' in c)).toBe(false);
+    const [space, surface] = got(30);
+    expect(space!.rainXpdDb).toBe(rainXpdDb({ frequencyHz: 11.7e9, elevationDeg: 30, tiltDeg: 20, rainAttenuationDb: (hz) => rainLossDb(config, hz, 30, 30, 20) }));
+    expect('rainXpdDb' in surface!).toBe(false);
+    expect(got(80)[0]!.rainXpdDb).toBeLessThan(space!.rainXpdDb!);
+  });
+
+  it('raises what a circular feed takes from the other hand', () => {
+    const config2 = { polType: 'circular', xpdDb: 25 } as Parameters<typeof polarizationMismatchDb>[0];
+    const loss = (rain?: number) => polarizationMismatchDb(config2, 'LHCP', 0, 'RHCP', rain);
+    expect(loss(25)).toBeCloseTo(loss() - 10 * Math.log10(1 + 10 ** ((loss() - 25) / 10)), 9);
+    expect(polarizationMismatchDb(config2, 'RHCP', 0, 'RHCP', 10)).toBe(polarizationMismatchDb(config2, 'RHCP', 0, 'RHCP'));
   });
 });

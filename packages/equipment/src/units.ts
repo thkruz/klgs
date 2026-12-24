@@ -28,6 +28,11 @@ export interface BaseCarrier {
   /** Orientation of the transmitting antenna, degrees from 0. */
   rotation?: number;
   isDegraded: boolean;
+  /**
+   * Cross-polar discrimination that rain on the path to this antenna leaves the carrier, dB: its wanted over its
+   * opposite polarization. Set by whoever charged the path loss. Undefined means no rain.
+   */
+  rainXpdDb?: number;
   /** Phase noise plateau collected from the oscillators passed, dBc/Hz. Undefined means clean. */
   phaseNoiseDbcHz?: number;
   /** Carrier to noise density the carrier already had when it left the satellite, dB-Hz. Undefined means no noise added upstream. */
