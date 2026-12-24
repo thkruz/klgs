@@ -137,6 +137,19 @@ describe('a craft with frames', () => {
     expect(r.craft.commands.at(-1)!.vc).toBe(1);
     expect(r.say(SAFE)).toBeNull();
   });
+  it('keeps a queued command until the service runs again, and sends SAFE from the queue without it', () => {
+    const r = rig(); r.run(3000); expect(r.cop1('terminate')).toBeNull(); r.run();
+    const add = (command: ClientMessage) => r.say({ type: 'command_queue', action: 'add', command } as ClientMessage);
+    const tick = (ms = 3000) => { r.g.queueTick(); r.run(ms); r.g.queueTick(); };
+    const queued = () => r.ran().map((c) => c.opcode);
+    expect(add(PING)).toBeNull(); tick();
+    expect(r.g.snapshot('operator', 0, 'FLIGHT').view!.commandQueue).toMatchObject({ paused: null, waitingFor: expect.stringMatching(/service is not active/u), entries: [{ name: 'PING', state: 'queued' }] });
+    expect(queued()).toEqual([]);
+    expect(r.cop1('init-ad-clcw')).toBeNull(); r.run(3000); tick();
+    expect(r.g.snapshot('operator', 0, 'FLIGHT').view!.commandQueue).toMatchObject({ paused: null, entries: [] }); expect(queued()).toEqual([OPCODE.PING]);
+    r.cop1('terminate'); r.run(); expect(add(SAFE)).toBeNull(); tick();
+    expect(r.g.snapshot('operator', 0, 'FLIGHT').view!.commandQueue).toMatchObject({ paused: null, entries: [] }); expect(queued()).toEqual([OPCODE.PING, OPCODE.SET_MODE]);
+  });
   it('gives up at the connection change, never runs the command later, and says that the outcome is unknown', () => {
     const r = rig(); r.run();
     r.craft.farm.receive({ type: 'AD', ns: 200 }, true); // a lockout: nothing is accepted
