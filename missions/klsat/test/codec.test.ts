@@ -91,3 +91,20 @@ describe('SET_MODE power save', () => {
   });
 });
 
+
+describe('the size of housekeeping without its channels', () => {
+  it('is that of the dictionary layout', () => {
+    const dict = JSON.parse(readFileSync(new URL('../protocol/dictionary.json', import.meta.url), 'utf8'));
+    const items: { off?: number; t?: string; rel?: string; repeat?: string; base?: number; stride?: number }[] = dict.packetLayouts['1'].items;
+    const width = (t: string) => Number(t.slice(1)) / 8;
+    const channels = items.find((i) => i.repeat === 'channels')!;
+    const rest = channels.base! + items.filter((i) => i.rel === 'end').reduce((sum, i) => sum + width(i.t!), 0);
+    expect(rest).toBe(16);
+    // A protocol 1 packet that is one byte short: the decoder names the size it needs for 6 channels.
+    const full = fromHex(fixtures.find((f) => f.name === 'hk-live')!.hex);
+    const size = 6 + 9 + rest + 6 * channels.stride!;
+    const short = full.slice(0, size - 1);
+    new DataView(short.buffer).setUint16(4, short.length - 7);
+    expect(() => decode(short)).toThrow(`need ${rest + 6 * channels.stride!}, have ${rest + 6 * channels.stride! - 1}`);
+  });
+});
