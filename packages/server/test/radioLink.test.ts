@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KLSAT_TLE, OrbitModel, WHITE_SANDS_STATION } from '@klgs/passes';
+import { DEFAULT_STATION, KLSAT_TLE, OrbitModel, WHITE_SANDS_STATION } from '@klgs/passes';
 import { OPCODE, SequenceCounter, decode, encode } from '@klgs/mission-klsat/codec';
 import type { Command, Packet } from '@klgs/mission-klsat/codec';
 import { Ground } from '../src/ground';
@@ -592,6 +592,16 @@ describe('a second ground site in a ground session', () => {
     r.g.handleMessage('operator', select('primary'), 'COMMS'); expect(margin()!).toBeLessThan(quiet - 2);
     r.g.handleMessage('operator', select(WS), 'COMMS'); r.g.linkInterference('sim', { downDb: 0 });
     expect(margin()!).toBeGreaterThan(quiet - 1);
+  });
+
+  it('keeps the measured margins of two sites with the same pass apart', () => {
+    const near = make(true, undefined, { furtherSites: [{ id: 'near', station: { ...DEFAULT_STATION, name: 'Next door' } }] });
+    const { mid } = near.pass(); near.step(mid - 30_000 - near.now()); fly(near, mid);
+    const measured = () => near.g.linkMargin('sim')!.measured.length;
+    const first = measured(); expect(first).toBeGreaterThan(10);
+    near.g.handleMessage('operator', select('near'), 'COMMS'); expect(measured()).toBe(0);
+    fly(near, mid + 5_000); expect(measured()).toBeLessThan(7);
+    near.g.handleMessage('operator', select('primary'), 'COMMS'); expect(measured()).toBe(first);
   });
 
   it('has the passes of both sites in every schedule that the ground makes', () => {

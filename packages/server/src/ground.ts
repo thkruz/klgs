@@ -330,7 +330,13 @@ export class Ground implements ReplayHost {
   /** Time series of every numeric channel of this session, built from received packets (see history.ts). */
   readonly history = new HistoryStore();
   /** What the station measured in each pass, also in tracking.jsonl of the session. */
-  private readonly margins = { sim: new MarginLog(), phone: new MarginLog() };
+  /** One for each target and ground site: two sites can have the same pass and measure different margins. */
+  private readonly margins = new Map<string, MarginLog>();
+  private marginLog(target: 'sim' | 'phone', site: string): MarginLog {
+    const key = `${target} ${site}`; let log = this.margins.get(key);
+    if (!log) this.margins.set(key, log = new MarginLog());
+    return log;
+  }
   private marginsAtMs = -Infinity;
   readonly tracking = new TrackingRecorder((line) => this.append('tracking.jsonl', line));
   private appendListeners: ((target: TargetId, points: Appended[]) => void)[] = [];
@@ -1014,7 +1020,7 @@ export class Ground implements ReplayHost {
       const { radio } = this.t[target], prediction = radio?.prediction();
       if (!radio || !prediction) continue;
       const { marginDb } = radio.view();
-      this.margins[target].add(prediction.pass, { utcMs: radio.missionTimeMs, marginDb: marginDb === null ? null : marginDb - this.rateDb(target, prediction), atMs: now });
+      this.marginLog(target, radio.selectedSite).add(prediction.pass, { utcMs: radio.missionTimeMs, marginDb: marginDb === null ? null : marginDb - this.rateDb(target, prediction), atMs: now });
     }
   }
   /** A lower rate leaves more energy for each bit. */
@@ -2174,8 +2180,8 @@ export class Ground implements ReplayHost {
   linkMargin(target: TargetId): LinkMargin {
     const prediction = this.linkPrediction(target), radio = this.t[target]?.radio;
     const base = { prediction, nowMs: radio?.missionTimeMs ?? null, serverMs: this.now() };
-    if (!prediction || (target !== 'sim' && target !== 'phone')) return { ...base, rateDb: 0, measured: [] };
-    return { ...base, rateDb: this.rateDb(target, prediction), measured: this.margins[target].of(prediction.pass) };
+    if (!prediction || !radio || (target !== 'sim' && target !== 'phone')) return { ...base, rateDb: 0, measured: [] };
+    return { ...base, rateDb: this.rateDb(target, prediction), measured: this.marginLog(target, radio.selectedSite).of(prediction.pass) };
   }
 
   snapshot(role: Role, port: number, position: ConsolePosition = 'FLIGHT', key?: object): Snapshot {
