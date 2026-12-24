@@ -5,7 +5,7 @@
   "maker": "Comtech EF Data",
   "category": "modem",
   "sources": {},
-  "document": "Manual MN/CDD564L Rev 2, pages 31-37 and 47",
+  "document": "Manual MN/CDD564L Rev 2, pages 31-37 and 47; data sheet, page 2",
   "usb": null,
   "radio": null,
   "antennaPower": {
@@ -186,9 +186,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": 100,
+          "maxV": 240,
+          "watts": 75,
+          "wattsKind": "typical"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "140 W at most, while it feeds four LNBs."
       }
     ],
     "kind": "modem",

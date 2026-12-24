@@ -105,6 +105,13 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": null,
+          "maxV": null,
+          "watts": null
+        },
         "ref10MHz": null,
         "powerRating": null,
         "required": true
@@ -135,6 +142,12 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "supplies",
+          "volts": 120,
+          "minV": null,
+          "maxV": null
+        },
         "ref10MHz": null,
         "powerRating": null,
         "required": false
@@ -150,6 +163,12 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "supplies",
+          "volts": 120,
+          "minV": null,
+          "maxV": null
+        },
         "ref10MHz": null,
         "powerRating": null,
         "required": false
@@ -165,6 +184,12 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "supplies",
+          "volts": 120,
+          "minV": null,
+          "maxV": null
+        },
         "ref10MHz": null,
         "powerRating": null,
         "required": false
@@ -180,6 +205,12 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "supplies",
+          "volts": 120,
+          "minV": null,
+          "maxV": null
+        },
         "ref10MHz": null,
         "powerRating": null,
         "required": false
@@ -195,6 +226,12 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "supplies",
+          "volts": 120,
+          "minV": null,
+          "maxV": null
+        },
         "ref10MHz": null,
         "powerRating": null,
         "required": false
@@ -210,6 +247,12 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "supplies",
+          "volts": 120,
+          "minV": null,
+          "maxV": null
+        },
         "ref10MHz": null,
         "powerRating": null,
         "required": false
@@ -225,6 +268,12 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "supplies",
+          "volts": 120,
+          "minV": null,
+          "maxV": null
+        },
         "ref10MHz": null,
         "powerRating": null,
         "required": false
@@ -240,6 +289,12 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "supplies",
+          "volts": 120,
+          "minV": null,
+          "maxV": null
+        },
         "ref10MHz": null,
         "powerRating": null,
         "required": false

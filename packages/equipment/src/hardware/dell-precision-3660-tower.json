@@ -255,9 +255,17 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": null,
+          "maxV": null,
+          "watts": null
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "The maker states the ratings of the power supplies (300 W, 500 W, 1000 W), not the draw."
       }
     ],
     "paths": []

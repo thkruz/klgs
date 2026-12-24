@@ -5,7 +5,7 @@
   "maker": "Cisco",
   "category": "network",
   "sources": {},
-  "document": "Catalyst 9200 series hardware installation guide",
+  "document": "Catalyst 9200 series hardware installation guide; data sheet, power consumption table",
   "usb": null,
   "radio": null,
   "antennaPower": {
@@ -540,9 +540,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": null,
+          "maxV": null,
+          "watts": 35.5,
+          "wattsKind": "typical"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "Weighted average of the ATIS test at 115 V. Two inputs share it."
       },
       {
         "id": "AC in 2",
@@ -555,9 +564,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": null,
+          "maxV": null,
+          "watts": 35.5,
+          "wattsKind": "typical"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "Weighted average of the ATIS test at 115 V. Two inputs share it."
       }
     ],
     "paths": []

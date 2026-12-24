@@ -42,6 +42,8 @@ export interface MainsRole {
   maxV: number | null;
   /** On a supply input, the power that the unit takes from it, W. On a unit with outlets, only what it takes for itself. */
   watts?: number | null;
+  /** What `watts` is: `typical` in use, or the `maximum` that the maker states. Left out when nobody said. */
+  wattsKind?: 'typical' | 'maximum';
 }
 
 export interface Port {

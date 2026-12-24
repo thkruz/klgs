@@ -5,7 +5,7 @@
   "maker": "Radyne",
   "category": "modem",
   "sources": {},
-  "document": "Installation and Operation Manual TM083 Rev 4.0, pages 22-26 and 59-66",
+  "document": "Installation and Operation Manual TM083 Rev 4.0, pages 22-26 and 59-66; sections 5.1 and 7.5",
   "usb": null,
   "radio": null,
   "antennaPower": {
@@ -30,9 +30,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": 100,
+          "maxV": 240,
+          "watts": 40,
+          "wattsKind": "maximum"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "The manual states 40 W in section 7.5 and 25 W in section 5.1. The data sheet states 40 W."
       },
       {
         "id": "Ground stud",

@@ -30,9 +30,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": 90,
+          "maxV": 254,
+          "watts": 12,
+          "wattsKind": "typical"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "The voltage is 100 V to 240 V, -10% to +6%."
       },
       {
         "id": "Ground stud",

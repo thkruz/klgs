@@ -5,7 +5,7 @@
   "maker": "Keysight",
   "category": "analyzer",
   "sources": {},
-  "document": "X-Series Getting Started guide, pages 24-36",
+  "document": "X-Series Getting Started guide, pages 24-36; specifications guide, page 62",
   "usb": null,
   "radio": null,
   "antennaPower": {
@@ -205,9 +205,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": null,
+          "maxV": null,
+          "watts": 225,
+          "wattsKind": "typical"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "Nominal, for the 32 GHz and 44 GHz models. 176 W to 194 W up to 26.5 GHz. 465 W at most. The input takes 100/120 V or 220/240 V."
       },
       {
         "id": "10 MHz out",

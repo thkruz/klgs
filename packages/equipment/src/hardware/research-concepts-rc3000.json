@@ -5,7 +5,7 @@
   "maker": "Research Concepts",
   "category": "antenna-control",
   "sources": {},
-  "document": "RC3000 user manual (December 2005), pages 26, 32-48 and 72",
+  "document": "RC3000 user manual (December 2005), pages 26, 32-48 and 72; section 1.4",
   "usb": null,
   "radio": null,
   "antennaPower": {
@@ -290,9 +290,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": null,
+          "maxV": null,
+          "watts": 850,
+          "wattsKind": "maximum"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "While the antenna moves. 50 W at most when idle. The input is set for 115 V or 230 V."
       }
     ],
     "paths": []

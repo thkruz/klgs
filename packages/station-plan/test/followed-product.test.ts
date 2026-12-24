@@ -14,6 +14,12 @@ describe('a model that follows a product', () => {
     expect(model.modeledOn).toEqual({ maker: 'Mini-Circuits', product: 'BW-N20W5+ fixed attenuator', document: 'BW-N20W5+ data sheet', differs: null });
   });
 
+  it('takes the power from the record, or states its own', () => {
+    const modem = { product: 'comtech-cdd-564l' }, inlet = (m: Fields) => read(m).ports.find((p) => p.id === 'AC power inlet')!.mains;
+    expect(inlet(modem)).toEqual({ role: 'needs', volts: null, minV: 100, maxV: 240, watts: 75, wattsKind: 'typical' });
+    expect(inlet({ ...modem, ports: [{ id: 'AC power inlet', mains: { role: 'needs', watts: 140 } }] })).toEqual({ role: 'needs', volts: null, minV: null, maxV: null, watts: 140 });
+  });
+
   it('states only its own differences', () => {
     const model = read({
       product: PAD, modeledOn: { differs: 'ours' },

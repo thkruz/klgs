@@ -30,9 +30,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": 85,
+          "maxV": 264,
+          "watts": 275,
+          "wattsKind": "maximum"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "For a full chassis at steady state. The two inputs share it. The draw with fewer modules is not stated."
       },
       {
         "id": "AC in 2",
@@ -45,9 +54,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": 85,
+          "maxV": 264,
+          "watts": 275,
+          "wattsKind": "maximum"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "For a full chassis at steady state. The two inputs share it. The draw with fewer modules is not stated."
       },
       {
         "id": "Ethernet",
