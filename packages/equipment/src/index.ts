@@ -27,6 +27,7 @@ export * from './modulator';
 export * from './noise';
 export * from './notch-filter';
 export * from './omt';
+export * from './power-feed';
 export * from './random';
 export * from './receive-modem';
 export * from './reference-lock';
