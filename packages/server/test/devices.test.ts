@@ -35,7 +35,7 @@ describe('device matching', () => {
   it('the hello fixtures give the device they list', () => {
     const fx: { name: string; text: string; device: unknown; craft?: unknown }[] = JSON.parse(readFileSync(new URL('../../../missions/klsat/protocol/hello-fixtures.json', import.meta.url), 'utf8'));
     expect(fx.map((f) => f.name)).toContain('hello-sim-link');
-    expect(fx.length).toBe(5);
+    expect(fx.length).toBe(6);
     for (const f of fx) {
       expect(deviceFromHello(JSON.parse(f.text))).toEqual(f.device);
       expect(craftFromHello(JSON.parse(f.text))).toEqual(f.craft ?? null);

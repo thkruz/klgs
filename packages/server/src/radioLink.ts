@@ -378,6 +378,13 @@ export class RadioLink {
     return !!pass && this.equipment().transmit.amplifier.outputDbm !== null && this.missionTimeMs >= pass.aosMs && views.some((v) => isUp(v.state));
   }
 
+  /** The selected site can point at the craft now: its dish follows it, and the orbit that the ground expects is above the mask. False on a cable. */
+  get isInView(): boolean {
+    if (!this.current() || !this.holds(this.index)) return false;
+    const place = this.place(this.index);
+    return !!place && this.unit.path.orbit(place.station).look(this.missionTimeMs).contact;
+  }
+
   private radioView(now: Now | null): RadioView {
     const d = this.craft.downlink;
     const base = { frequencyHz: d.frequencyHz, bitRateBps: d.bitRateBps, requiredEbN0Db: d.requiredEbN0Db };

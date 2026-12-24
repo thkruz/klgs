@@ -1412,7 +1412,14 @@ export class Ground implements ReplayHost {
   private commandLink(id: TargetId): CommandLink {
     const s = this.t[id];
     const disabled = id === 'bench' || id === 'hackrf' ? 'SignalBench is receive-only' : id === 'replay' ? 'replay: commands are disabled, the console shows a recording' : null;
-    return { disabled, connected: !!s.link && !!s.hello, linkMode: s.tm.linkMode(), inContact: s.tm.contact().yes };
+    return { disabled, connected: !!s.link && !!s.hello, linkMode: s.tm.linkMode(), inContact: s.tm.contact().yes || this.canCallUp(s) };
+  }
+  /**
+   * A craft that says `listensAlways` takes authenticated frames at any time and then answers for a while, whatever its contact
+   * list says (PROTOCOL.md). A command to it needs only a station that sees it.
+   */
+  private canCallUp(s: TargetState): boolean {
+    return s.framed && s.hello.capabilities.link.listensAlways === true && !!s.radio?.isInView;
   }
   private telemetryFor(id: TargetId): TargetState['tm'] {
     return new TargetTelemetry(KLSAT_TELEMETRY, {

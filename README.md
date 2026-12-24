@@ -157,6 +157,10 @@ FLIGHT, COMMS and the instructor can operate the station. The server checks ever
 - A stowed dish, or one on its way to or from stow, does not radiate. The output is held back and the switches stay as they are. The transmit chain has the condition `transmit.dish-stow` and the transmit function reads `configured`. A return from stow ends when the dish is within 1 degree of the track (assumed), or at once when there is no prediction to come back to. Normal tracking inhibits nothing.
 - The view field `stationEquipment` shows the transmit chain, the site power, the dish and the rain gauge. It shows a dead device but not the reason. The faults and the real rain rate are in `instructor.stationTruth` only.
 
+## Commands outside the contact list
+
+In MISSION link mode the ground refuses a command while the spacecraft does not report a contact. A craft that announces `capabilities.link.listensAlways` hears every authenticated frame, so for it the ground also sends while the selected site sees it: the radio is modeled, the dish follows the craft and the expected orbit is above the mask. Such a craft then transmits for 60 s. COP-1 starts when the craft has been heard, so the first command goes out expedited. Queued commands wait until the craft has been heard, and picture files wait for a contact of the list.
+
 ## Two spacecraft and one dish
 
 The sites belong to the ground, not to a spacecraft. Each dish follows one spacecraft at a time. This matters when both the `sim` and the `phone` connection carry a craft that declares a radio; a craft without one never uses a dish.
