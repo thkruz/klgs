@@ -185,6 +185,13 @@ describe('a relay spacecraft in a ground session', () => {
     r.fly(at, { downlinkBitRateBps: 125_000 }); expect(extra(5000)).toBe(0);
   });
 
+  it('refuses a command on the radio path when the last report of the craft still came over the cable', () => {
+    const r = rig(); r.fly(r.startMs); r.g.handleMessage('operator', use('east'), 'COMMS'); r.find(() => only(r).isInView); r.g.handleMessage('operator', use(null), 'COMMS');
+    vi.spyOn((r.g as any).t.sim.tm, 'linkMode').mockReturnValue('ENGINEERING');
+    expect(r.refusal()).toMatch(/no contact/);
+    r.g.handleMessage('operator', use('east'), 'COMMS'); expect(r.refusal()).toBeNull();
+  });
+
   it('calls telemetry old only after the time that the slow frames take', () => {
     const r = rig(undefined, 'hello-sim-klsat-2-relay-rate'); r.fly(r.startMs); r.g.handleMessage('operator', use('east'), 'COMMS');
     const at = r.find(() => only(r).isInView), { tm } = (r.g as any).t.sim, limitMs = 3000 + r.radio.answerDelayMs;

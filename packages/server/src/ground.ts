@@ -1208,7 +1208,7 @@ export class Ground implements ReplayHost {
     const contact = s.tm.contact();
     // The craft's own rules (PROTOCOL.md): in ENGINEERING link mode packets flow out of contact too, and its contact flag still
     // follows the schedule. One that `listensAlways` hears the ground whenever it is heard itself.
-    return contact.fresh && (contact.yes || s.tm.linkMode() === 'ENGINEERING' || s.hello.capabilities.link.listensAlways === true);
+    return contact.fresh && (contact.yes || this.linkModeOf(s) === 'ENGINEERING' || s.hello.capabilities.link.listensAlways === true);
   }
   private acceptFilePdu(id: TargetId, bytes: Uint8Array, fromFrame: boolean) {
     // A recording has no transactions.
@@ -1438,10 +1438,12 @@ export class Ground implements ReplayHost {
     const { hold } = this.commanding[id], { space, framed } = this.t[id];
     return hold && space && framed ? { ...hold, withCop1: space.link.pending } : hold;
   }
+  /** The last report of the craft can be older than the change from the cable to the radio path. */
+  private linkModeOf(s: TargetState) { return s.radio?.isOnRadio ? 'MISSION' : s.tm.linkMode(); }
   private commandLink(id: TargetId): CommandLink {
     const s = this.t[id];
     const disabled = id === 'bench' || id === 'hackrf' ? 'SignalBench is receive-only' : id === 'replay' ? 'replay: commands are disabled, the console shows a recording' : null;
-    return { disabled, connected: !!s.link && !!s.hello, linkMode: s.tm.linkMode(), inContact: s.tm.contact().yes || this.canCallUp(s) };
+    return { disabled, connected: !!s.link && !!s.hello, linkMode: this.linkModeOf(s), inContact: s.tm.contact().yes || this.canCallUp(s) };
   }
   /**
    * A craft that says `listensAlways` takes authenticated frames at any time and then answers for a while, whatever its contact
@@ -2149,7 +2151,7 @@ export class Ground implements ReplayHost {
   /** Evaluate every numeric Systems row, log limit crossings and stale/recovered, and build View.sys. */
   private sysView(s: TargetState, channels: ChannelView[], frameStale: boolean, frameAgeMs: number | null, powerSave: View['powerSave'], clockS: number | null, sched: Schedule, now: number, instructor: boolean): View['sys'] {
     const id = s.id;
-    const silent = powerSave.asleep || (s.tm.linkMode() === 'MISSION' && clockS !== null && !!s.scheduleSent && !this.scheduledContact(sched, clockS));
+    const silent = powerSave.asleep || (this.linkModeOf(s) === 'MISSION' && clockS !== null && !!s.scheduleSent && !this.scheduledContact(sched, clockS));
     const samples: Record<string, RowSample> = {};
     for (const d of this.sysDefs[id]) {
       const src = d.src;
