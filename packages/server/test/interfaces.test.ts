@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Ground } from '../src/ground';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { SequenceCounter, encode } from '@klgs/mission-klsat/codec';
+import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
 
 describe('address classification (fake addresses only)', () => {
   it('names the class and never returns the address', () => {
@@ -102,5 +103,12 @@ describe('Ground interface hooks and instructor-only disconnect', () => {
   it('logs disconnect and reset in the event log', () => {
     const kinds = g.snapshot('instructor', 0, 'FLIGHT').instructor!.events.map((e) => e.kind);
     expect(kinds).toEqual(expect.arrayContaining(['iface_reset', 'iface_disconnect', 'target_disconnected', 'target_connected']));
+  });
+  it('names every APID in the packet dictionary and keeps the number of an unknown one', () => {
+    const apids = Object.entries(dictionary.apids);
+    for (const [apid] of apids) g.ifaces.packet('phone', Number(apid), 10);
+    g.ifaces.packet('phone', 2000, 10);
+    const named = g.ifaces.view([]).targets.find((x) => x.target === 'phone')!.apids.map((a) => [a.apid, a.name]);
+    expect(named).toEqual([...apids.map(([apid, a]) => [Number(apid), a.name]), [2000, 'APID 2000']]);
   });
 });

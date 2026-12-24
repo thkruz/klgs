@@ -5,8 +5,6 @@ import type { ConsolePosition, Role, TargetId } from './api';
 export type AddressClass = 'USB (adb reverse)' | 'Wi-Fi LAN' | 'loopback' | 'other';
 export type ConnState = 'never' | 'connected' | 'disconnected';
 
-export const APID_NAMES: Record<number, string> = { 1: 'Housekeeping', 2: 'Sensors', 3: 'Attitude', 5: 'Other', 8: 'Image chunk', 9: 'Verification', 10: 'GPS' };
-
 const RATE_WINDOW_MS = 10000;
 const ERR_WINDOW_MS = 60000;
 const TREND_LEN = 30;
@@ -74,7 +72,8 @@ const trim = (a: number[], from: number) => { let i = 0; while (i < a.length && 
 
 export class InterfaceStats {
   private r: Record<TargetId, Rec> = { bench: blank(), hackrf: blank(), sim: blank(), phone: blank(), replay: blank() };
-  constructor(private now: () => number) {}
+  /** `apidName` comes from the host's packet dictionary. */
+  constructor(private now: () => number, private apidName: (apid: number) => string = (apid) => `APID ${apid}`) {}
 
   opened(t: TargetId, address: AddressClass) {
     const r = this.r[t], now = this.now();
@@ -146,7 +145,7 @@ export class InterfaceStats {
       trim(r.recentAll, now - RATE_WINDOW_MS);
       const apids = [...r.apids.entries()].sort((a, b) => a[0] - b[0]).map(([apid, a]) => {
         trim(a.recent, now - RATE_WINDOW_MS);
-        return { apid, name: APID_NAMES[apid] ?? `APID ${apid}`, count: a.count, rateHz: this.rate(a.recent, now, r), lastMs: a.lastMs };
+        return { apid, name: this.apidName(apid), count: a.count, rateHz: this.rate(a.recent, now, r), lastMs: a.lastMs };
       });
       return {
         target: t, state: r.state, sinceMs: r.sinceMs, lastDisconnectMs: r.lastDisconnectMs, lastDisconnectReason: r.lastDisconnectReason,

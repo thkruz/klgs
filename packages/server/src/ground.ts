@@ -6,6 +6,7 @@ import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
 import {
   CodecError, APID, OPCODE, OPCODE_NAMES, crc32, decode, fromHex, decodeFilePdu, encodeFilePdu, isFilePdu, toHex,
 } from '@klgs/mission-klsat/codec';
+import { apidName } from '@klgs/mission-klsat/layout';
 import type { Command, Gps, Housekeeping, ImageChunk, ImageListEntry, Packet, Verification } from '@klgs/mission-klsat/codec';
 import { DEFAULT_POWER, buildDemoSchedule, buildEnduranceSchedule, timerFixtureSchedule, DEFAULT_STATION } from '@klgs/passes';
 import type { DemoResult, Schedule, ScheduleMeta } from '@klgs/passes';
@@ -331,7 +332,7 @@ export class Ground implements ReplayHost {
   /** Position of every connected console (the key is the console's socket). */
   private consolePos = new Map<object, ConsolePosition>();
   private consoleRole = new Map<object, Role>();
-  readonly ifaces = new InterfaceStats(() => this.now());
+  readonly ifaces = new InterfaceStats(() => this.now(), apidName);
   /** Procedure runner: written procedures flown step by step (src/procedures). */
   readonly proc: ProcedureRunner;
   /** Replay: points collected while a burst of packets is fed (one append notification at the end). */
