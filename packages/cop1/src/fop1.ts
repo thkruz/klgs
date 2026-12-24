@@ -102,6 +102,8 @@ export type FopNotification =
 export interface FopTrace { event: FopEvent; state: FopState; next: FopState; atMs: number }
 
 export interface FopOptions<T> {
+  /** Time that an answer needs on the present path beyond what T1 allows for, such as over a relay satellite. Each start of the timer adds it. Default 0. */
+  extraDelayMs?: () => number;
   parameters: FopParameters;
   lower: FopLower<T>;
   /** Called when an event is complete, in the order of the actions. It may call FOP-1 again: that is a new event. */
@@ -519,7 +521,7 @@ export class Fop1<T> {
     this.say({ type: 'fdu-reject', id, service, reason });
   }
 
-  private startTimer(now: number): void { this.s.timerAt = now + this.s.parameters.t1Ms; }
+  private startTimer(now: number): void { this.s.timerAt = now + this.s.parameters.t1Ms + (this.options.extraDelayMs?.() ?? 0); }
 
   private finishInitiate(type: 'directive-confirm' | 'directive-negative-confirm'): void {
     if (this.s.initiating) this.say({ type, directive: this.s.initiating });

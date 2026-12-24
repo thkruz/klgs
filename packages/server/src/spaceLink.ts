@@ -53,6 +53,8 @@ export interface LinkProtection {
 /** The radio path. Error rate null: a cable, no errors. From 0.5 on nothing arrives. */
 export interface LinkChannel {
   symbolErrorRate(direction: 'up' | 'down'): number | null;
+  /** Time that an answer needs beyond the usual one: a long path or a slow downlink. T1 and the loss of signal allow for it. Default 0. */
+  answerDelayMs?(): number;
   /** Counts a frame of the simulated ground, for the contact record and the instructor's view. */
   count(direction: 'up' | 'down', arrived: boolean): void;
 }
@@ -327,8 +329,9 @@ export class SpaceLink {
   }
 
   // ---------- COP-1 ----------
+  private get extraMs(): number { return this.o.channel.answerDelayMs?.() ?? 0; }
   private newFop(parameters: FopParameters): Fop1<Fdu> {
-    return new Fop1<Fdu>({ parameters, lower: { transmit: (t) => this.transmit(t), abort: () => undefined }, notify: (n) => this.notified(n) });
+    return new Fop1<Fdu>({ parameters, extraDelayMs: () => this.extraMs, lower: { transmit: (t) => this.transmit(t), abort: () => undefined }, notify: (n) => this.notified(n) });
   }
   /** Answers at once, so no frame ever waits below COP-1 and nothing is left to drop after an alert. */
   private transmit(t: FopTransmit<Fdu>) {
@@ -388,7 +391,7 @@ export class SpaceLink {
    */
   private get settled(): boolean {
     const { lastAd, clcw } = this;
-    return !lastAd || (!!clcw && lastAd.heard && (clcw.value.reportValue === lastAd.next || clcw.at - lastAd.atMs >= Math.max(SETTLE_MS, this.fop.view().t1Ms)));
+    return !lastAd || (!!clcw && lastAd.heard && (clcw.value.reportValue === lastAd.next || clcw.at - lastAd.atMs >= Math.max(SETTLE_MS, this.fop.view().t1Ms) + this.extraMs));
   }
   /** V(S) stays behind after a purge, so it goes to the number the craft expects before the service starts again. */
   private align() {
@@ -459,7 +462,7 @@ export class SpaceLink {
   }
   /** Anybody can make a frame for such a channel. */
   private isClear(vc: number): boolean { return !!this.o.protection && !(vc in this.o.protection.tmLengths); }
-  private synced(): boolean { return this.lastGoodAt !== null && this.o.clock() - this.lastGoodAt < SYNC_LOST_MS; }
+  private synced(): boolean { return this.lastGoodAt !== null && this.o.clock() - this.lastGoodAt < SYNC_LOST_MS + this.extraMs; }
   /** One CADU as the craft sent it. */
   receive(sent: Uint8Array) {
     const rate = this.o.channel.symbolErrorRate('down');

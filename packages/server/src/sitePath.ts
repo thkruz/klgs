@@ -16,7 +16,7 @@ const PREDICTION_STEP_S = 10;
 
 type Position = ScheduleMeta['station'];
 
-const lessBy = <T extends { ebN0Db: number; marginDb: number }>(d: T, db: number): T => (db ? { ...d, ebN0Db: d.ebN0Db - db, marginDb: d.marginDb - db } : d);
+export const lessBy = <T extends { ebN0Db: number; marginDb: number }>(d: T, db: number): T => (db ? { ...d, ebN0Db: d.ebN0Db - db, marginDb: d.marginDb - db } : d);
 
 /** The path as it really is at one moment, before the station has done anything with it. */
 export interface PathNow {
