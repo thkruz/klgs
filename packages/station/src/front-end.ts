@@ -122,7 +122,9 @@ export class StationFrontEnd {
 
   /**
    * The devices lose power with the plant, and a broken one by itself. When it returns, their switches are where they
-   * were. An amplifier that ran while only the converter broke has switched itself off, and stays off.
+   * were, with one exception: a broken converter leaves the amplifier switched off until an operator switches it on,
+   * because an amplifier must not start to radiate by itself. An amplifier with supply switches itself off; for one
+   * without, its kept switch is turned off here.
    */
   private supply(isPlantPowered: boolean): void {
     const { switches } = this;
@@ -138,6 +140,7 @@ export class StationFrontEnd {
         delete switches[device];
       }
     }
+    if (this.faults.has('buc') && switches.hpa) switches.hpa = false;
     if (!isPlantPowered) {
       switches.gpsdo ??= gpsdo.state.isPowered;
       if (gpsdo.state.isPowered) gpsdo.setPower(false);

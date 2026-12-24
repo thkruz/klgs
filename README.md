@@ -88,6 +88,10 @@ Set `KLSAT_NETWORK=1` to send commands through a simulated ground network: signe
 - With an empty battery and no generator, the equipment and the dish lose their power. When the power returns, the switches are where they were, the converter locks again and the dish drives start up.
 - The run file carries the charge, the faults and a generator that is starting.
 
+### Converter faults and the power amplifier
+
+A fault of the frequency converter switches the power amplifier off. It stays off after the repair until an operator switches it on, because an amplifier must not start to radiate by itself. This also holds when the converter breaks while the amplifier has no power or is broken itself. A power failure without a converter fault is different: the switches are then where they were when the power returns.
+
 ### Path fading
 
 The first station has path fading on. The signal on both links goes slowly up and down, by a few tenths of a dB near the horizon and much less high in the sky. The dish size comes from the station's own dish. The wet refractivity of 60 N-units and the wind of 10 m/s are authored values. The same seed gives the same fading, and the run file carries it. `withoutFading(config)` gives the same station in steady air, for comparisons.
