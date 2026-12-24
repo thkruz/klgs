@@ -148,6 +148,23 @@ describe('the protections of an amplifier', () => {
     expect(errors(run(150), limits(50, 52))).toEqual(['trip-above-rating run:A']);
   });
 
+  it('of an amplifier before another one still hold', () => {
+    /** A driver before the amplifier, which has no protection of its own. 100 W = 50 dBm. */
+    const withDriver = (outputLimitDbm: number | null) => checkChanged((d) => {
+      const find = (list: { id: string }[], id: string): any => list.find((x) => x.id === id);
+      const ports = structuredClone(d.models.combiner.ports).slice(0, 1), rf = ports[0].frequencyMHz;
+      d.models.driver = { kind: 'high-power-amplifier', ports: [coax('IN', 'in', 'RF', rf, { levelDbm: level(-60, 20), damageDbm: 30 }), coax('OUT', 'out', 'RF', rf)], paths: [gain('IN', 'OUT', 0, 0, { saturationDbm: 5 })] };
+      d.units.push({ id: 'driver', model: 'driver', settings: { outputLimitDbm } });
+      const t5 = find(d.links, 'T5');
+      d.links.push({ ...t5, id: 'after driver', from: { unit: 'driver', port: 'OUT' }, to: t5.to });
+      t5.to = { unit: 'driver', port: 'IN' };
+      Object.assign(find(d.units, 'amplifier').settings, { outputLimitDbm: null, tripDbm: null });
+      find(d.models.guide.ports, 'A').powerRating = watt(100);
+    }).filter((f) => f.code === 'rating-below-amplifier');
+    expect(withDriver(null).map((f) => f.severity)).toEqual(['error']);
+    expect(withDriver(-20)).toMatchObject([{ severity: 'warning', units: ['run', 'driver', 'amplifier'], values: { reliesOn: ['outputLimitDbm'], outputLimitDbm: -20 } }]);
+  });
+
   it('are certain when only the levels and losses before the amplifier are unknown', () => {
     for (const loss of [1, null]) {
       const found = checkChanged((d) => {

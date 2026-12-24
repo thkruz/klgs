@@ -71,7 +71,7 @@ A port with several links can lose one of them without a finding. `requiredLinks
 - `frequencyMHz` is the range in use of a source, for example of a modem.
 - `outputLimitDbm` is the upper stop of the level control of an amplifier. With `levelControl: false` it does not act.
 - `tripDbm` is the output power at which the amplifier switches itself off.
-- `role: "spare"` marks a unit that may be without links. With no link at all it needs no supply and no required link. With a link, its links and supplies are checked like those of any other unit, but a signal path that it does not complete is only a warning, because a spare can be on a test load.
+- `role: "spare"` marks a unit that may be without links. With no link at all it needs no supply, and its `required` ports may be open. An entry in `requiredLinks` still counts. With a link, its links and supplies are checked like those of any other unit, but a signal path that it does not complete is only a warning, because a spare can be on a test load.
 - `position` is the position that a switch is set to.
 - `mustWorkWithAmplifierOff: true` on a unit, beside its settings, says that it has to work while the amplifier gives no output. A test loop is an example.
 

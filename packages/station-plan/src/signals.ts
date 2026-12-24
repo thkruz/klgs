@@ -45,7 +45,7 @@ export interface Signal {
   min: number | null;
   maxCauses: Cause[];
   minCauses: Cause[];
-  /** The last amplifier passed, or several after a combiner. */
+  /** The last amplifier passed and those before it with a protection, or several after a combiner. */
   amplifiers: string[];
   protections: Protection[];
   /** Units passed since the stage that sets the highest level. */
@@ -322,16 +322,18 @@ export class Signals {
 
   /**
    * Applies the output limit and the trip of an amplifier. The limit is the upper stop of the level control, so it does
-   * nothing when that is off. When both exist the limit can fail, and the trip then acts.
+   * nothing when that is off. When both exist the limit can fail, and the trip then acts. The protections of an amplifier
+   * before this one still hold, because they limit what arrives here.
    */
   private protect(n: PortNode, s: Signal): Signal {
     const limit = outputLimit(n.unit), trip = n.unit.settings.tripDbm ?? null;
     const protections: Protection[] = [...(limit === null ? [] : ['outputLimitDbm' as const]), ...(trip === null ? [] : ['tripDbm' as const])];
     const cap = (v: number | null, at: number | null) => at === null ? v : v === null ? at : Math.min(v, at);
+    const reach = cap(s.reach, trip ?? limit), certain = cap(s.certain, trip ?? limit);
     return {
-      ...s, limited: cap(s.free, limit), tripped: cap(s.free, trip), reach: cap(s.free, trip ?? limit), certain: cap(s.certain, trip ?? limit), min: s.min === null ? null : cap(s.min, limit),
-      amplifiers: [n.unit.id], protections,
-      assumedProtection: protections.flatMap((p) => unlessStated({ unit: n.unit.id }, p, n.unit.settingsBasis[p])),
+      ...s, limited: cap(s.limited, limit), tripped: cap(s.tripped, trip), reach, certain: certain === null ? null : cap(certain, reach), min: s.min === null ? null : cap(s.min, limit),
+      amplifiers: s.protections.length ? union([s.amplifiers, [n.unit.id]]) : [n.unit.id], protections: union([s.protections, protections]),
+      assumedProtection: union([s.assumedProtection, protections.flatMap((p) => unlessStated({ unit: n.unit.id }, p, n.unit.settingsBasis[p]))]),
     };
   }
 
