@@ -54,6 +54,17 @@ export interface PathPoint extends Direction {
   utcMs: number;
 }
 
+/** The horizon crossing between two times with the target up at only one of them, to 1 s. */
+function crossing(predict: Predict, beforeMs: number, afterMs: number): { beforeMs: number; afterMs: number } {
+  const isUpBefore = predict(beforeMs).elDeg > 0;
+  while (afterMs - beforeMs > 1000) {
+    const middle = (beforeMs + afterMs) / 2;
+    if (predict(middle).elDeg > 0 === isUpBefore) beforeMs = middle;
+    else afterMs = middle;
+  }
+  return { beforeMs, afterMs };
+}
+
 /** When a target that is up at `fromMs` sets. Null: not within the longest pass. */
 export function findSet(predict: Predict, fromMs: number): number | null {
   for (let t = fromMs + SEARCH_STEP_MS; t <= fromMs + MAX_PASS_MS; t += SEARCH_STEP_MS) {
@@ -66,13 +77,7 @@ export function findSet(predict: Predict, fromMs: number): number | null {
 export function findRise(predict: Predict, fromMs: number): number | null {
   for (let t = fromMs + SEARCH_STEP_MS; t <= fromMs + LOOK_AHEAD_MS; t += SEARCH_STEP_MS) {
     if (predict(t).elDeg <= 0) continue;
-    let down = t - SEARCH_STEP_MS, up = t;
-    while (up - down > 1000) {
-      const middle = (down + up) / 2;
-      if (predict(middle).elDeg > 0) up = middle;
-      else down = middle;
-    }
-    return up;
+    return crossing(predict, t - SEARCH_STEP_MS, t).afterMs;
   }
   return null;
 }
@@ -91,6 +96,12 @@ export function passPath(predict: Predict, fromMs: number): PathPoint[] | null {
     while (stepMs > MIN_PATH_STEP_MS && Math.abs(shortestPathAzimuth(last.azDeg, next.azDeg) - last.azDeg) > PATH_AZ_STEP_DEG) {
       stepMs /= 2;
       next = predict(last.utcMs + stepMs);
+    }
+    if (next.elDeg <= 0 && last.elDeg > 0) {
+      // The path ends with the last azimuth above the horizon: what follows does not have to fit.
+      const { beforeMs, afterMs } = crossing(predict, last.utcMs, last.utcMs + stepMs);
+      path.push({ utcMs: afterMs, azDeg: shortestPathAzimuth(last.azDeg, predict(beforeMs).azDeg), elDeg: predict(afterMs).elDeg });
+      return path;
     }
     last = { utcMs: last.utcMs + stepMs, azDeg: shortestPathAzimuth(last.azDeg, next.azDeg), elDeg: next.elDeg };
     path.push(last);

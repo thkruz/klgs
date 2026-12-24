@@ -115,6 +115,20 @@ describe('a pass planned ahead', () => {
     expect(s.state().azimuthDeg).toBeCloseTo(30, 3);
   });
 
+  it('does not refuse a pass that passes the end of the travel only after the set', () => {
+    // At the set it is at 359.5 degrees, and it goes on past north. The length is off the 10 s step of the path.
+    const lengthMs = PASS_MS - 6000;
+    const predict = (utcMs: number) => {
+      const part = (utcMs - AOS) / lengthMs;
+      return { azDeg: wrap(300 + 59.5 * Math.max(0, part)), elDeg: part > 0 && part < 1 ? 45 * Math.sin(Math.PI * part) + 0.001 : -5 };
+    };
+    const s = start(predict, undefined, narrow);
+    expect(s.dish().conditions).not.toContain(CODE);
+    s.to(AOS + lengthMs - 4000);
+    expect(s.state().azimuthDeg).toBeGreaterThan(355);
+    expect(s.dish().conditions).not.toContain(CODE);
+  });
+
   it('plans nothing with a continuous travel', () => {
     const s = start(pass(330, 390), undefined, { ...narrow, pedestal: { ...narrow.pedestal, azContinuous: true } });
     s.to(AOS + PASS_MS / 2);
