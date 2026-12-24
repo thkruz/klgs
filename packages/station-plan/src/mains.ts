@@ -26,8 +26,86 @@ function sources(graph: Graph, input: PortNode): { stated: Set<PortNode>; unknow
   return { stated, unknown };
 }
 
-/** Mains power: each supply input gets a voltage that it takes. */
+/** What the units behind some outlets take. */
+interface Load {
+  total: number;
+  /** The part of units that have no other source, so that it is on these outlets for certain. */
+  certain: number;
+  counted: PortNode[];
+  /** Supply inputs of units whose power is not known. */
+  unknown: PortNode[];
+}
+
+function loadBehind(graph: Graph, ups: PortNode, outlets: PortNode[]): Load {
+  const reached = new Map<string, Set<PortNode>>(), followed = new Set(outlets);
+  const queue = [...outlets];
+  for (const outlet of queue) {
+    for (const p of graph.partners(outlet)) {
+      if (p.unit === ups.unit || p.port.mains?.role === 'supplies') continue;
+      reached.set(p.unit.id, (reached.get(p.unit.id) ?? new Set()).add(p));
+      for (const next of mainsPorts(graph, p, 'supplies')) if (!followed.has(next)) { followed.add(next); queue.push(next); }
+    }
+  }
+
+  // A unit is certain when everything on its inputs comes from these outlets, directly or through certain units.
+  const certain = new Set<string>(), sure = new Set(outlets);
+  let size = -1;
+  while (size !== certain.size) {
+    size = certain.size;
+    for (const [unit, inputs] of reached) {
+      const [first] = inputs;
+      const all = [...inputs, ...mainsPorts(graph, first!, 'needs').filter((i) => i.links.length)];
+      if (!all.every((i) => graph.partners(i).every((p) => sure.has(p)))) continue;
+      certain.add(unit);
+      for (const outlet of mainsPorts(graph, first!, 'supplies')) sure.add(outlet);
+    }
+  }
+
+  const load: Load = { total: 0, certain: 0, counted: [], unknown: [] };
+  for (const [unit, inputs] of reached) {
+    const [first] = inputs;
+    // A unit with two supply inputs takes its power once.
+    const stated = mainsPorts(graph, first!, 'needs').flatMap((i) => i.port.mains!.watts ?? []);
+    if (!stated.length) {
+      // A unit that passes power on takes nothing of its own unless the plan says so.
+      if (!mainsPorts(graph, first!, 'supplies').length) load.unknown.push(...inputs);
+      continue;
+    }
+    const watts = Math.max(...stated);
+    load.total += watts;
+    if (certain.has(unit)) load.certain += watts;
+    load.counted.push(...inputs);
+  }
+  return load;
+}
+
+/** The load of each UPS against its stated rating, as a whole and at each outlet that states one. */
+function checkUps(graph: Graph, report: Report): void {
+  for (const { nodes, model } of graph.units) {
+    if (model.kind !== 'ups') continue;
+    const outlets = nodes.filter((n) => n.port.mains?.role === 'supplies' && n.links.length);
+    if (!outlets.length) continue;
+    const inputs = nodes.filter((n) => n.port.mains?.role === 'needs');
+    // The rating of the whole UPS is stated on its mains input, the rating of an outlet on that outlet.
+    const whole = inputs.find((n) => n.port.powerRating) ?? inputs[0] ?? outlets[0]!;
+    const rated = [...(whole.port.powerRating ? [{ at: whole, behind: outlets }] : []), ...outlets.filter((o) => o !== whole && o.port.powerRating).map((o) => ({ at: o, behind: [o] }))];
+    for (const o of outlets) if (!whole.port.powerRating && !o.port.powerRating) report.unknown(whole, 'powerRating', undefined, o);
+    for (const p of loadBehind(graph, whole, outlets).unknown) report.unknown(p, 'mains.watts', undefined, whole);
+    for (const { at, behind } of rated) {
+      const { watts, kind } = at.port.powerRating!;
+      // A peak rating says nothing about what can be drawn all the time.
+      if (watts === null || kind === 'peak') { report.unknown(at, 'powerRating.watts'); continue; }
+      const load = loadBehind(graph, at, behind);
+      // The margin keeps the dust of floating point sums out.
+      if (load.total <= watts + 1e-9) continue;
+      report.add('ups-over-load', load.certain > watts + 1e-9 ? 'error' : 'warning', [at, ...load.counted], load.counted.flatMap((n) => n.links), { ratingW: watts, loadW: load.total });
+    }
+  }
+}
+
+/** Mains power: each supply input gets a voltage that it takes, and no UPS carries more than its rating. */
 export function checkMains(graph: Graph, report: Report): void {
+  checkUps(graph, report);
   for (const n of graph.nodes.values()) {
     if (n.port.mains?.role !== 'needs' || !graph.partners(n).length) continue;
     const { minV, maxV } = n.port.mains;

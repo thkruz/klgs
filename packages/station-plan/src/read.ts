@@ -93,10 +93,11 @@ function rating(v: unknown, at: string): PowerRating {
 }
 
 function mains(v: unknown, at: string): MainsRole {
-  const o = record(v, at, 'role', 'volts', 'minV', 'maxV');
+  const o = record(v, at, 'role', 'volts', 'minV', 'maxV', 'watts');
   return {
     role: oneOf('supplies', 'needs')(o.role, `${at}.role`),
     volts: maybe(o.volts, `${at}.volts`, positive), minV: maybe(o.minV, `${at}.minV`, positive), maxV: maybe(o.maxV, `${at}.maxV`, positive),
+    ...(o.watts != null && { watts: atLeastZero(o.watts, `${at}.watts`) }),
   };
 }
 

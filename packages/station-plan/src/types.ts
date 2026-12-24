@@ -40,6 +40,8 @@ export interface MainsRole {
   /** On a supply input, the range of voltage that it takes, V AC. */
   minV: number | null;
   maxV: number | null;
+  /** On a supply input, the power that the unit takes from it, W. On a unit with outlets, only what it takes for itself. */
+  watts?: number | null;
 }
 
 export interface Port {
