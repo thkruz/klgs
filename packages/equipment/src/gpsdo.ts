@@ -17,6 +17,7 @@ export interface GpsdoState {
   /** UTC accuracy, ns. */
   utcAccuracy: number;
   constellation: 'GPS' | 'GLONASS' | 'BEIDOU' | 'GALILEO' | 'MULTI';
+  /** Disciplined to GNSS. False in holdover, where the 10 MHz is still supplied. */
   isLocked: boolean;
   /** Seconds since lock. */
   lockDuration: number;
@@ -27,9 +28,9 @@ export interface GpsdoState {
   /** Phase noise at 10 Hz offset, dBc/Hz. */
   phaseNoise: number;
   isInHoldover: boolean;
-  /** Seconds in holdover. */
+  /** Seconds in the current holdover, or in the last one after lock returns. */
   holdoverDuration: number;
-  /** Accumulated holdover time error, us. */
+  /** Accumulated holdover time error, us. Signed like the frequency error it integrates: positive for a fast 10 MHz. */
   holdoverError: number;
   active10MHzOutputs: number;
   max10MHzOutputs: number;
@@ -61,6 +62,8 @@ export interface GpsdoMemory {
   satelliteDriftTicks: number;
   /** An outage imposed on the GNSS signal, whatever the switch says. */
   isGnssOutage: boolean;
+  /** The holdover under way came from a signal outage, so operating hours still count. */
+  holdsOperatingHours?: boolean;
 }
 
 /** A spoofer walking the receiver's time solution. */
@@ -85,7 +88,7 @@ export interface GpsdoOutput {
   isStable: boolean;
   condition: GpsdoReferenceCondition;
   fractionalFrequencyError: number;
-  /** 1PPS time error, us. */
+  /** 1PPS time error, us. Signed. */
   timeErrorUs: number;
   /** Frequency accuracy as a fraction. */
   accuracy: number;
@@ -94,6 +97,7 @@ export interface GpsdoOutput {
 
 export type GpsdoCondition =
   | { code: 'gpsdo.not-locked' | 'gpsdo.gnss-lost' | 'gpsdo.self-test-failed' }
+  /** `errorUs` is the signed holdover time error. The near-limit condition compares its magnitude. */
   | { code: 'gpsdo.holdover' | 'gpsdo.holdover-near-limit'; errorUs: number }
   | { code: 'gpsdo.oven-temperature'; temperatureC: number };
 
@@ -187,7 +191,9 @@ export class Gpsdo {
   /** The saved memory, or else timers started from the settings. */
   private loadMemory(saved?: GpsdoMemory): GpsdoMemory {
     if (saved) {
-      return structuredClone(saved);
+      const memory = structuredClone(saved);
+      this.unlockSavedHoldover(memory);
+      return memory;
     }
     const s = this.state;
     const configured = s.nominalSatelliteCount ?? (s.satelliteCount >= 4 ? s.satelliteCount : DEFAULT_SATELLITE_COUNT);
@@ -201,10 +207,20 @@ export class Gpsdo {
       satelliteDriftTicks: 0,
       isGnssOutage: false,
     };
+    this.unlockSavedHoldover(this.memory);
     if (s.isPowered && s.warmupTimeRemaining === 0 && !s.isLocked) this.startHoldoverTick();
     if (s.isPowered && s.warmupTimeRemaining > 0) this.startWarmupTick();
     if (s.isPowered) this.startStabilityTick();
     return this.memory;
+  }
+
+  /** Earlier saves kept the lock through a signal outage: both locked and in holdover. */
+  private unlockSavedHoldover(memory: GpsdoMemory): void {
+    const { state } = this;
+    if (!state.isLocked || !state.isInHoldover) return;
+    state.isLocked = false;
+    state.lockDuration = 0;
+    memory.holdsOperatingHours = true;
   }
 
   snapshot(): { state: GpsdoState; memory: GpsdoMemory } {
@@ -255,13 +271,15 @@ export class Gpsdo {
   setPower(isPowered: boolean): void {
     const { state, memory } = this;
     const wasPowered = state.isPowered;
+    // Power on again changes nothing: the oven is warm or already warming.
+    if (isPowered && wasPowered) return;
     state.isPowered = isPowered;
     if (isPowered) {
       this.resetToWarmup();
       this.startWarmupTick();
       this.startStabilityTick();
       // A receiver that comes up with its switch on starts looking.
-      if (!wasPowered && state.isGnssSwitchUp) this.startGnssAcquisition();
+      if (state.isGnssSwitchUp) this.startGnssAcquisition();
       return;
     }
     state.isLocked = false;
@@ -280,19 +298,22 @@ export class Gpsdo {
 
   setGnssSwitch(isUp: boolean): void {
     const { state, memory } = this;
+    // Up again changes nothing, unless the receiver has no signal and is not looking for one.
+    const hasOrSeeks = state.isLocked || state.gnssSignalPresent || state.isGnssAcquiringLock || memory.isGnssOutage;
+    if (isUp && state.isGnssSwitchUp && hasOrSeeks) return;
     state.isGnssSwitchUp = isUp;
     state.gnssSignalPresent = false;
     if (!isUp) {
       memory.gnssAcquisitions = [];
       state.isGnssAcquiringLock = false;
+      memory.holdsOperatingHours = false;
     }
     if (isUp && state.isPowered) {
       this.startGnssAcquisition();
     } else if (state.isLocked) {
       state.isGnssAcquiringLock = false;
-      state.isInHoldover = true;
       state.satelliteCount = 0;
-      this.startHoldoverTick();
+      this.enterHoldover();
     }
     this.updateLockStatus();
   }
@@ -306,12 +327,23 @@ export class Gpsdo {
       state.satelliteCount = 0;
       state.isGnssAcquiringLock = false;
       if (state.isLocked && state.isPowered) {
-        state.isInHoldover = true;
-        this.startHoldoverTick();
+        memory.holdsOperatingHours = true;
+        this.enterHoldover();
       }
       return;
     }
     if (state.isGnssSwitchUp && state.isPowered) this.regainGnss();
+  }
+
+  /** Leaves lock for holdover. Only a locked unit can, so a holdover under way is never started again. */
+  private enterHoldover(): void {
+    const { state } = this;
+    state.isLocked = false;
+    state.lockDuration = 0;
+    state.isInHoldover = true;
+    state.holdoverDuration = 0;
+    state.holdoverError = 0;
+    this.startHoldoverTick();
   }
 
   referenceCondition(): GpsdoReferenceCondition {
@@ -339,7 +371,7 @@ export class Gpsdo {
     }
   }
 
-  /** 1PPS time error, us: the holdover walk plus any spoofed offset. */
+  /** Signed 1PPS time error, us: the holdover walk plus any spoofed offset. */
   timeErrorUs(): number {
     if (!this.state.isPowered) return 0;
     return (this.state.isInHoldover ? this.state.holdoverError : 0) + (this.disturbance?.timeOffsetUs ?? 0);
@@ -352,7 +384,7 @@ export class Gpsdo {
     if (!state.isLocked && state.warmupTimeRemaining === 0) found.push({ code: 'gpsdo.not-locked' });
     if (!state.gnssSignalPresent) found.push({ code: 'gpsdo.gnss-lost' });
     if (state.isInHoldover) found.push({ code: 'gpsdo.holdover', errorUs: state.holdoverError });
-    if (state.holdoverError > 30) found.push({ code: 'gpsdo.holdover-near-limit', errorUs: state.holdoverError });
+    if (Math.abs(state.holdoverError) > 30) found.push({ code: 'gpsdo.holdover-near-limit', errorUs: state.holdoverError });
     if (state.temperature > 75 || state.temperature < 65) found.push({ code: 'gpsdo.oven-temperature', temperatureC: state.temperature });
     if (!state.selfTestPassed) found.push({ code: 'gpsdo.self-test-failed' });
     return found;
@@ -439,8 +471,10 @@ export class Gpsdo {
 
   private stabilityTick(): void {
     const { state, memory } = this;
-    if (!state.isPowered || !state.isLocked) return;
-    state.lockDuration += 5;
+    if (!state.isPowered) return;
+    // The hours also run through a holdover that a signal outage started, until the switch goes down.
+    if (!state.isLocked && !(state.isInHoldover && memory.holdsOperatingHours)) return;
+    if (state.isLocked) state.lockDuration += 5;
     state.operatingHours += 5 / 3600;
     if (state.gnssSignalPresent && state.satelliteCount < 4) {
       this.reacquireSatellites();
@@ -461,8 +495,8 @@ export class Gpsdo {
       return;
     }
     state.holdoverDuration += 1;
-    // Time error is the integral of the frequency error.
-    state.holdoverError += Math.abs(this.fractionalFrequencyError()) * 1e6;
+    // Time error is the integral of the signed frequency error: dx/dt = y.
+    state.holdoverError += this.fractionalFrequencyError() * 1e6;
   }
 
   private finishGnssAcquisition(): void {

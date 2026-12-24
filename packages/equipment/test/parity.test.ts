@@ -48,12 +48,34 @@ function checkReacquisition(actual: any[]): (recorded: any[]) => void {
   };
 }
 
+/**
+ * GPSDO samples 21 to 25 are in the holdover of a signal outage, and 21 to 30 follow it. The original stayed locked
+ * through the outage and counted a second holdover on from the first; both fixed here. Asserts the corrected values,
+ * then puts back the recorded ones.
+ */
+function checkOutageHoldover(actual: any[], recorded: any[]): void {
+  // Seconds in the second holdover.
+  [3, 6, 9, 15, 21, 21, 21, 21, 21, 21].forEach((holdoverDuration, n) => {
+    const [now, was] = [actual[21 + n], recorded[21 + n]];
+    expect(now.state.holdoverDuration).toBe(holdoverDuration);
+    now.state.holdoverDuration = was.state.holdoverDuration;
+    if (!was.state.isLocked || !was.state.isInHoldover) return;
+    expect(now.state).toMatchObject({ isLocked: false, lockDuration: 0 });
+    expect(now.alarms).toBe(was.alarms + 1); // gpsdo.not-locked
+    for (const key of ['isLocked', 'lockDuration']) now.state[key] = was.state[key];
+    now.alarms = was.alarms;
+  });
+}
+
 describe.each(modules)('%s parity', (name, script, driver) => {
   it('matches the recorded run', () => {
     const { samples } = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
     // Through JSON, as the fixture was.
     const actual = JSON.parse(JSON.stringify(script(driver())));
-    if (name === 'gpsdo') checkReacquisition(actual)(samples);
+    if (name === 'gpsdo') {
+      checkOutageHoldover(actual, samples);
+      checkReacquisition(actual)(samples);
+    }
     expectSame(actual, samples, name);
   });
 });

@@ -50,6 +50,7 @@ export interface TelemetryView {
 /** The station's receive equipment, read only. Levels are null without a carrier. */
 export interface ReceiveChainView {
   lnb: { powered: boolean; referenceLocked: boolean; gainDb: number; noiseTemperatureK: number };
+  /** `locked` is disciplined to GNSS. In holdover it is false while the converters stay locked to the 10 MHz. */
   gpsdo: { locked: boolean; warmingUp: boolean };
   ifBandwidthHz: number;
   agcGainDb: number;

@@ -109,6 +109,14 @@ function checkTransmitTiming(now: any, was: any, next: any, n: number): void {
   [now.gain[1], now.gain[7], now.externalNoise, now.states.agc] = [was.gain[1], was.gain[7], was.externalNoise, was.states.agc];
 }
 
+/** Samples 77 to 79 are in a signal outage. The original stayed locked through it; fixed here. */
+function checkOutageLock(actual: any, recorded: any, i: number): void {
+  if (i < 77 || i > 79) return;
+  const [now, was] = [actual.states.gpsdo, recorded.states.gpsdo];
+  expect([now.isInHoldover, now.isLocked]).toEqual([true, false]);
+  now.isLocked = was.isLocked;
+}
+
 describe('RF front end parity', () => {
   it('matches the recorded session', () => {
     const samples = JSON.parse(JSON.stringify(rfFrontEndScript(rfFrontEndDriver()))) as unknown[];
@@ -117,6 +125,7 @@ describe('RF front end parity', () => {
     const inverted = new Set<string>();
     for (let i = 0; i < recorded.length && found.length === 0; i++) {
       checkInversion(samples[i], recorded[i], inverted);
+      checkOutageLock(samples[i], recorded[i], i);
       checkTransmitTiming(samples[i], recorded[i], recorded[i + 1], i);
       // Sample 69 has had its noise figures checked above.
       if (i !== 69) checkNoiseLosses(samples[i], recorded[i], i);

@@ -45,6 +45,12 @@ describe('the receive chain of the S-band station', () => {
     expect(chain.receiveView().conditions).toContain('lnb.powered-off');
   });
 
+  it('reports the GPSDO unlocked in holdover, with the LNB still locked to its 10 MHz', () => {
+    const { chain, run } = rig(); run(1000); run(10_000);
+    chain.equipment.gpsdo.setGnssSwitch(false); run(1000);
+    expect(chain.receiveView()).toMatchObject({ lnb: { referenceLocked: true }, gpsdo: { locked: false, warmingUp: false } });
+  });
+
   it('counts time beyond the catch-up cap for timers', () => {
     const { chain, run } = rig(); run(1000);
     chain.equipment.gpsdo.setPower(false); run(100); chain.equipment.gpsdo.setPower(true); run(100);
