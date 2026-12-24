@@ -1,0 +1,174 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A43"
+ ],
+ "about": "An outdoor upconverter sits on the roof, after the amplifier.",
+ "patch": [
+  {
+   "op": "addModel",
+   "model": "roof-upconverter",
+   "data": {
+    "kind": "upconverter",
+    "ports": [
+     {
+      "id": "IF input",
+      "connector": "N",
+      "gender": "female",
+      "signalClass": "IF",
+      "direction": "in",
+      "impedanceOhm": 50,
+      "frequencyMHz": [
+       575,
+       1150
+      ],
+      "levelDbm": null,
+      "damageDbm": null,
+      "dc": null,
+      "ref10MHz": null,
+      "powerRating": null,
+      "required": true
+     },
+     {
+      "id": "RF output",
+      "connector": "CPR-137G",
+      "gender": null,
+      "signalClass": "waveguide",
+      "direction": "out",
+      "impedanceOhm": null,
+      "frequencyMHz": [
+       5850,
+       6425
+      ],
+      "levelDbm": {
+       "min": null,
+       "max": 46,
+       "nominal": null
+      },
+      "damageDbm": null,
+      "dc": null,
+      "ref10MHz": null,
+      "powerRating": null,
+      "required": true
+     }
+    ],
+    "paths": [
+     {
+      "from": "IF input",
+      "to": "RF output",
+      "gainDb": null
+     }
+    ]
+   }
+  },
+  {
+   "op": "addUnit",
+   "unit": {
+    "id": "roof-upconverter",
+    "model": "roof-upconverter",
+    "settings": {
+     "loMHz": 7000
+    },
+    "notes": {
+     "area": "roof-hub"
+    }
+   }
+  },
+  {
+   "op": "removeLink",
+   "id": "L030"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "waveguide-run",
+     "port": "To the antenna"
+    },
+    "to": {
+     "unit": "roof-upconverter",
+     "port": "IF input"
+    },
+    "signalClass": "waveguide",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": 0,
+    "bidirectional": false,
+    "lossBasis": "assumed"
+   }
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X2",
+    "from": {
+     "unit": "roof-upconverter",
+     "port": "RF output"
+    },
+    "to": {
+     "unit": "pressure-window",
+     "port": "Room side"
+    },
+    "signalClass": "waveguide",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": 0,
+    "bidirectional": false,
+    "lossBasis": "assumed"
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "chain-order",
+   "severity": "error",
+   "units": [
+    "hpa.A",
+    "roof-upconverter"
+   ],
+   "ports": [
+    "roof-upconverter:IF input"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {}
+  },
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "waveguide-run",
+    "roof-upconverter"
+   ],
+   "ports": [
+    "roof-upconverter:IF input"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {}
+  },
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "waveguide-run",
+    "roof-upconverter"
+   ],
+   "ports": [
+    "roof-upconverter:IF input"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {
+    "fromClass": "waveguide",
+    "toClass": "IF"
+   }
+  }
+ ]
+}

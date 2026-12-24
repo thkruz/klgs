@@ -1,0 +1,65 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A51",
+  "A71"
+ ],
+ "about": "The trip is set above the rating of the weakest parts (diplexer and pressure window, 1 kW = 60 dBm).",
+ "patch": [
+  {
+   "op": "setUnit",
+   "unit": "hpa.A",
+   "settings": {
+    "tripDbm": 61.0
+   }
+  },
+  {
+   "op": "setUnit",
+   "unit": "hpa.B",
+   "settings": {
+    "tripDbm": 61.0
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "trip-above-rating",
+   "severity": "error",
+   "units": [
+    "omt",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "omt:Transmit port"
+   ],
+   "links": [],
+   "values": {
+    "tripDbm": 61.0,
+    "ratingW": 1000,
+    "ratingDbm": 60.0
+   }
+  },
+  {
+   "code": "trip-above-rating",
+   "severity": "error",
+   "units": [
+    "pressure-window",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "pressure-window:Room side",
+    "pressure-window:Antenna side"
+   ],
+   "links": [],
+   "values": {
+    "tripDbm": 61.0,
+    "ratingW": 1000,
+    "ratingDbm": 60.0
+   }
+  }
+ ]
+}

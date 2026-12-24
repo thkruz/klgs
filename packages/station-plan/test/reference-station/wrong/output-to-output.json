@@ -1,0 +1,54 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [],
+ "about": "Two modem outputs are wired together.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L007"
+  },
+  {
+   "op": "removeLink",
+   "id": "L008"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "tx-modem.3",
+     "port": "Transmit IF out (J7)"
+    },
+    "to": {
+     "unit": "tx-modem.4",
+     "port": "Transmit IF out (J7)"
+    },
+    "signalClass": "IF",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "output-to-output",
+   "severity": "error",
+   "units": [
+    "tx-modem.3",
+    "tx-modem.4"
+   ],
+   "ports": [
+    "tx-modem.3:Transmit IF out (J7)",
+    "tx-modem.4:Transmit IF out (J7)"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {}
+  }
+ ]
+}

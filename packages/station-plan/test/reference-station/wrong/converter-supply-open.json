@@ -1,0 +1,29 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A33"
+ ],
+ "about": "Upconverter B has no upstream power feed.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L153"
+  }
+ ],
+ "expect": [
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "upconverter.B"
+   ],
+   "ports": [
+    "upconverter.B:AC power inlet"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

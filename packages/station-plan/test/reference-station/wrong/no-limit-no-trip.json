@@ -1,0 +1,135 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A49",
+  "A50",
+  "A51",
+  "A67",
+  "A71"
+ ],
+ "about": "The amplifier has no output limit and no trip; parts after it are rated below its possible output.",
+ "patch": [
+  {
+   "op": "setUnit",
+   "unit": "hpa.A",
+   "settings": {
+    "outputLimitDbm": null,
+    "tripDbm": null
+   }
+  },
+  {
+   "op": "setUnit",
+   "unit": "hpa.B",
+   "settings": {
+    "outputLimitDbm": null,
+    "tripDbm": null
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "wg-section-a",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "wg-section-a:Amplifier end"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "wg-section-b",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "wg-section-b:Amplifier end"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "waveguide-run",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "waveguide-run:To the antenna"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "coupler",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "coupler:Main line, input"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "omt",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "omt:Transmit port"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1000,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "pressure-window",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "pressure-window:Room side"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1000,
+    "amplifierMaxDbm": 64.1
+   }
+  }
+ ]
+}

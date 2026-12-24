@@ -1,0 +1,43 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A34",
+  "A54"
+ ],
+ "about": "The standby load takes 500 W.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "dummy-load",
+   "port": "Waveguide input",
+   "values": {
+    "powerRating": {
+     "watts": 500,
+     "kind": "cw",
+     "basis": "stated"
+    }
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "rating-below-limit",
+   "severity": "error",
+   "units": [
+    "dummy-load",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "dummy-load:Waveguide input"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 500,
+    "outputLimitDbm": 59.0
+   }
+  }
+ ]
+}

@@ -1,0 +1,125 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A27"
+ ],
+ "about": "The serial ports of both amplifiers are cabled to the contact inputs of the switchover controller.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L076"
+  },
+  {
+   "op": "removeLink",
+   "id": "L077"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "hpa.A",
+     "port": "Computer interface (J2)"
+    },
+    "to": {
+     "unit": "redundancy-controller",
+     "port": "External alarms (J8)"
+    },
+    "signalClass": "serial",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X2",
+    "from": {
+     "unit": "hpa.B",
+     "port": "Computer interface (J2)"
+    },
+    "to": {
+     "unit": "redundancy-controller",
+     "port": "External alarms (J8)"
+    },
+    "signalClass": "serial",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "hpa.A",
+    "redundancy-controller"
+   ],
+   "ports": [
+    "hpa.A:Computer interface (J2)",
+    "redundancy-controller:External alarms (J8)"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {
+    "fromClass": "serial",
+    "toClass": "control"
+   }
+  },
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "hpa.B",
+    "redundancy-controller"
+   ],
+   "ports": [
+    "hpa.B:Computer interface (J2)",
+    "redundancy-controller:External alarms (J8)"
+   ],
+   "links": [
+    "X2"
+   ],
+   "values": {
+    "fromClass": "serial",
+    "toClass": "control"
+   }
+  },
+  {
+   "code": "required-link-missing",
+   "severity": "error",
+   "units": [
+    "hpa.A",
+    "redundancy-controller"
+   ],
+   "ports": [
+    "hpa.A:Discrete control (J1)",
+    "redundancy-controller:External alarms (J8)"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-link-missing",
+   "severity": "error",
+   "units": [
+    "hpa.B",
+    "redundancy-controller"
+   ],
+   "ports": [
+    "hpa.B:Discrete control (J1)",
+    "redundancy-controller:External alarms (J8)"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

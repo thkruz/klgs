@@ -1,0 +1,38 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A09"
+ ],
+ "about": "An upconverter is set to an oscillator frequency it does not have.",
+ "patch": [
+  {
+   "op": "setUnit",
+   "unit": "upconverter.A",
+   "settings": {
+    "loMHz": 6900
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "setting-out-of-range",
+   "severity": "error",
+   "units": [
+    "upconverter.A"
+   ],
+   "ports": [],
+   "links": [],
+   "values": {
+    "setting": "loMHz",
+    "value": 6900,
+    "options": [
+     7000,
+     7100,
+     7500
+    ]
+   }
+  }
+ ]
+}

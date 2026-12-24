@@ -1,0 +1,64 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A11",
+  "A62"
+ ],
+ "about": "The pad is gone, a straight adapter remains.",
+ "patch": [
+  {
+   "op": "setPathGain",
+   "model": "pad-drive",
+   "from": "Input",
+   "to": "Output",
+   "gainDb": {
+    "min": 0,
+    "max": 0
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "level-over-limit",
+   "severity": "error",
+   "units": [
+    "upconverter.A",
+    "pad-drive.A",
+    "hpa.A"
+   ],
+   "ports": [
+    "hpa.A:RF input (J7)"
+   ],
+   "links": [
+    "L012"
+   ],
+   "values": {
+    "worstDbm": 28.69,
+    "limitDbm": 15.0,
+    "overDb": 13.69
+   }
+  },
+  {
+   "code": "level-over-limit",
+   "severity": "error",
+   "units": [
+    "upconverter.B",
+    "pad-drive.B",
+    "hpa.B"
+   ],
+   "ports": [
+    "hpa.B:RF input (J7)"
+   ],
+   "links": [
+    "L016"
+   ],
+   "values": {
+    "worstDbm": 28.15,
+    "limitDbm": 15.0,
+    "overDb": 13.15
+   }
+  }
+ ]
+}

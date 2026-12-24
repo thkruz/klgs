@@ -1,0 +1,101 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A02"
+ ],
+ "about": "With its oscillator at 7000 MHz the upconverter takes 950 to 1150 MHz; the modems send 1300 to 1400 MHz.",
+ "patch": [
+  {
+   "op": "setUnit",
+   "unit": "tx-modem.1",
+   "settings": {
+    "frequencyMHz": [
+     1300,
+     1400
+    ]
+   }
+  },
+  {
+   "op": "setUnit",
+   "unit": "tx-modem.2",
+   "settings": {
+    "frequencyMHz": [
+     1300,
+     1400
+    ]
+   }
+  },
+  {
+   "op": "setUnit",
+   "unit": "tx-modem.3",
+   "settings": {
+    "frequencyMHz": [
+     1300,
+     1400
+    ]
+   }
+  },
+  {
+   "op": "setUnit",
+   "unit": "tx-modem.4",
+   "settings": {
+    "frequencyMHz": [
+     1300,
+     1400
+    ]
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "frequency-range-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.A"
+   ],
+   "ports": [
+    "upconverter.A:RF output"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "frequency-range-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.A"
+   ],
+   "ports": [
+    "upconverter.A:RF sample output"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "frequency-range-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.B"
+   ],
+   "ports": [
+    "upconverter.B:RF output"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "frequency-range-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.B"
+   ],
+   "ports": [
+    "upconverter.B:RF sample output"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

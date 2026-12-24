@@ -1,0 +1,51 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A05"
+ ],
+ "about": "The waveguide switch is cabled to a serial port of the controller in place of its discrete control.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L074"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "redundancy-controller",
+     "port": "Main serial port (J4)"
+    },
+    "to": {
+     "unit": "wg-switch",
+     "port": "Control connector"
+    },
+    "signalClass": "serial",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "redundancy-controller",
+    "wg-switch"
+   ],
+   "ports": [
+    "wg-switch:Control connector"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {}
+  }
+ ]
+}

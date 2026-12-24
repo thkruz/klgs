@@ -1,0 +1,35 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [],
+ "about": "One sample input has a BNC jack; the cable to it ends in SMA.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "loop-translator",
+   "port": "RF input A",
+   "values": {
+    "connector": "BNC"
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "upconverter.A",
+    "loop-translator"
+   ],
+   "ports": [
+    "upconverter.A:RF sample output",
+    "loop-translator:RF input A"
+   ],
+   "links": [
+    "L013"
+   ],
+   "values": {}
+  }
+ ]
+}

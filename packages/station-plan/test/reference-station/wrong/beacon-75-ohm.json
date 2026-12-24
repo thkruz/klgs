@@ -1,0 +1,89 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A24"
+ ],
+ "about": "The 75 ohm tracking input is fed from the 50 ohm tap without a matching pad.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L083"
+  },
+  {
+   "op": "removeLink",
+   "id": "L084"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "lnb-plate",
+     "port": "Beacon tap"
+    },
+    "to": {
+     "unit": "acu",
+     "port": "RF input (J11)"
+    },
+    "signalClass": "IF",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false,
+    "connectors": {
+     "from": "N",
+     "to": "N"
+    }
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "impedance-mismatch",
+   "severity": "error",
+   "units": [
+    "lnb-plate",
+    "acu"
+   ],
+   "ports": [
+    "acu:RF input (J11)"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {
+    "fromOhm": 50,
+    "toOhm": 75
+   }
+  },
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "lnb-plate",
+    "acu"
+   ],
+   "ports": [
+    "acu:RF input (J11)"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "pad-match"
+   ],
+   "ports": [
+    "pad-match:Output"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

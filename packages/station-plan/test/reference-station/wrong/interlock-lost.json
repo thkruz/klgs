@@ -1,0 +1,61 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A07"
+ ],
+ "about": "The over-temperature contact of the high-power load is not connected to either amplifier.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L034"
+  },
+  {
+   "op": "removeLink",
+   "id": "L038"
+  }
+ ],
+ "expect": [
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "dummy-load"
+   ],
+   "ports": [
+    "dummy-load:Over-temperature contact"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-link-missing",
+   "severity": "error",
+   "units": [
+    "dummy-load",
+    "hpa.A"
+   ],
+   "ports": [
+    "dummy-load:Over-temperature contact",
+    "hpa.A:Discrete control (J1)"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-link-missing",
+   "severity": "error",
+   "units": [
+    "dummy-load",
+    "hpa.B"
+   ],
+   "ports": [
+    "dummy-load:Over-temperature contact",
+    "hpa.B:Discrete control (J1)"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

@@ -1,0 +1,30 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A07"
+ ],
+ "about": "A link ends at a unit that is not in the description.",
+ "patch": [
+  {
+   "op": "removeUnit",
+   "id": "if-filter"
+  }
+ ],
+ "expect": [
+  {
+   "code": "unknown-end",
+   "severity": "error",
+   "units": [
+    "if-filter"
+   ],
+   "ports": [],
+   "links": [
+    "L045",
+    "L046"
+   ],
+   "values": {}
+  }
+ ]
+}

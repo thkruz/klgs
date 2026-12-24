@@ -1,0 +1,53 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A40"
+ ],
+ "about": "The LNB can only be set to 60 dB; the station sets 62 dB.",
+ "patch": [
+  {
+   "op": "setPathGain",
+   "model": "lnb",
+   "from": "Waveguide input",
+   "to": "IF output",
+   "gainDb": {
+    "min": 60,
+    "max": 60
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "setting-out-of-range",
+   "severity": "error",
+   "units": [
+    "lnb.A"
+   ],
+   "ports": [],
+   "links": [],
+   "values": {
+    "setting": "gainDb",
+    "value": 62,
+    "min": 60,
+    "max": 60
+   }
+  },
+  {
+   "code": "setting-out-of-range",
+   "severity": "error",
+   "units": [
+    "lnb.B"
+   ],
+   "ports": [],
+   "links": [],
+   "values": {
+    "setting": "gainDb",
+    "value": 62,
+    "min": 60,
+    "max": 60
+   }
+  }
+ ]
+}

@@ -1,0 +1,55 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A25",
+  "A44"
+ ],
+ "about": "The modems have a 25-contact parallel data input; the encryptors put out 50-contact HSSI.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "tx-modem",
+   "port": "HSSI data and clock (slot 2, J1)",
+   "values": {
+    "connector": "D-sub-25",
+    "gender": "female"
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "link-encryptor.A",
+    "tx-modem.1"
+   ],
+   "ports": [
+    "link-encryptor.A:Network side (TO NET)",
+    "tx-modem.1:HSSI data and clock (slot 2, J1)"
+   ],
+   "links": [
+    "L003"
+   ],
+   "values": {}
+  },
+  {
+   "code": "connector-mismatch",
+   "severity": "error",
+   "units": [
+    "link-encryptor.B",
+    "tx-modem.2"
+   ],
+   "ports": [
+    "link-encryptor.B:Network side (TO NET)",
+    "tx-modem.2:HSSI data and clock (slot 2, J1)"
+   ],
+   "links": [
+    "L004"
+   ],
+   "values": {}
+  }
+ ]
+}

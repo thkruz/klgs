@@ -1,0 +1,208 @@
+{
+ "format": "klgs-station-plan/1",
+ "base": "c-band-reference.station.json",
+ "expect": [
+  {
+   "code": "rating-below-amplifier",
+   "severity": "warning",
+   "units": [
+    "wg-section-a",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "wg-section-a:Amplifier end"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1,
+    "reliesOn": [
+     "outputLimitDbm",
+     "tripDbm"
+    ]
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "warning",
+   "units": [
+    "wg-section-b",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "wg-section-b:Amplifier end"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1,
+    "reliesOn": [
+     "outputLimitDbm",
+     "tripDbm"
+    ]
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "warning",
+   "units": [
+    "waveguide-run",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "waveguide-run:To the antenna"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1,
+    "reliesOn": [
+     "outputLimitDbm",
+     "tripDbm"
+    ]
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "warning",
+   "units": [
+    "coupler",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "coupler:Main line, input"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1,
+    "reliesOn": [
+     "outputLimitDbm",
+     "tripDbm"
+    ]
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "warning",
+   "units": [
+    "omt",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "omt:Transmit port"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1000,
+    "amplifierMaxDbm": 64.1,
+    "reliesOn": [
+     "outputLimitDbm",
+     "tripDbm"
+    ]
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "warning",
+   "units": [
+    "pressure-window",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "pressure-window:Room side"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1000,
+    "amplifierMaxDbm": 64.1,
+    "reliesOn": [
+     "outputLimitDbm",
+     "tripDbm"
+    ]
+   }
+  },
+  {
+   "code": "rating-unknown",
+   "severity": "info",
+   "units": [
+    "omt"
+   ],
+   "ports": [
+    "omt:Common port"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "rating-unknown",
+   "severity": "info",
+   "units": [
+    "horn"
+   ],
+   "ports": [
+    "horn:connection"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "shared-single-point",
+   "severity": "info",
+   "units": [
+    "if-hybrid"
+   ],
+   "ports": [],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "shared-single-point",
+   "severity": "info",
+   "units": [
+    "splitter-2way"
+   ],
+   "ports": [],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "shared-single-point",
+   "severity": "info",
+   "units": [
+    "ref-switch"
+   ],
+   "ports": [],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "shared-single-point",
+   "severity": "info",
+   "units": [
+    "if-filter",
+    "notch-filter"
+   ],
+   "ports": [],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "shared-single-point",
+   "severity": "info",
+   "units": [
+    "wg-switch",
+    "omt"
+   ],
+   "ports": [],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

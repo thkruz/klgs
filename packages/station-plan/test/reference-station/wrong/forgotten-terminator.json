@@ -1,0 +1,41 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A58"
+ ],
+ "about": "The high-power load is not on the load port of the waveguide switch, so that port has no termination.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L026"
+  }
+ ],
+ "expect": [
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "waveguide-run"
+   ],
+   "ports": [
+    "waveguide-run:Load joint"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "dummy-load"
+   ],
+   "ports": [
+    "dummy-load:Waveguide input"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

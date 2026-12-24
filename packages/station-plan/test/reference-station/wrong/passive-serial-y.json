@@ -1,0 +1,68 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A28"
+ ],
+ "about": "One controller serial port is joined to both amplifiers by a passive Y cable.",
+ "patch": [
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "redundancy-controller",
+     "port": "Main serial port (J4)"
+    },
+    "to": {
+     "unit": "hpa.A",
+     "port": "Computer interface (J2)"
+    },
+    "signalClass": "serial",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X2",
+    "from": {
+     "unit": "redundancy-controller",
+     "port": "Main serial port (J4)"
+    },
+    "to": {
+     "unit": "hpa.B",
+     "port": "Computer interface (J2)"
+    },
+    "signalClass": "serial",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "port-used-twice",
+   "severity": "error",
+   "units": [
+    "redundancy-controller",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "redundancy-controller:Main serial port (J4)"
+   ],
+   "links": [
+    "X1",
+    "X2"
+   ],
+   "values": {}
+  }
+ ]
+}

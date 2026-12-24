@@ -1,0 +1,272 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A52"
+ ],
+ "about": "A twistable flexible section rated 2 kW is in the run; no limit, no trip.",
+ "patch": [
+  {
+   "op": "addModel",
+   "model": "twist-section",
+   "data": {
+    "kind": "waveguide",
+    "ports": [
+     {
+      "id": "Input",
+      "connector": "CPR-137",
+      "gender": null,
+      "signalClass": "waveguide",
+      "direction": "in",
+      "impedanceOhm": null,
+      "frequencyMHz": [
+       5850,
+       8200
+      ],
+      "levelDbm": null,
+      "damageDbm": null,
+      "dc": null,
+      "ref10MHz": null,
+      "powerRating": {
+       "watts": 2000,
+       "kind": "cw",
+       "basis": "stated"
+      },
+      "required": true,
+      "notes": "1550 W: rigid WR-137 table, 25 C rise, at the lower band edge. Matched load."
+     },
+     {
+      "id": "Output",
+      "connector": "CPR-137",
+      "gender": null,
+      "signalClass": "waveguide",
+      "direction": "out",
+      "impedanceOhm": null,
+      "frequencyMHz": [
+       5850,
+       8200
+      ],
+      "levelDbm": null,
+      "damageDbm": null,
+      "dc": null,
+      "ref10MHz": null,
+      "powerRating": {
+       "watts": 2000,
+       "kind": "cw",
+       "basis": "stated"
+      },
+      "required": true,
+      "notes": "1550 W: rigid WR-137 table, 25 C rise, at the lower band edge. Matched load."
+     }
+    ],
+    "paths": [
+     {
+      "from": "Input",
+      "to": "Output",
+      "gainDb": {
+       "min": 0,
+       "max": 0
+      },
+      "basis": {
+       "gainDb": "assumed"
+      },
+      "notes": "Loss not stated by any source: counted as 0 dB. The lowest gain is not known."
+     }
+    ]
+   }
+  },
+  {
+   "op": "addUnit",
+   "unit": {
+    "id": "twist-section",
+    "model": "twist-section",
+    "settings": {},
+    "notes": {
+     "area": "roof-hub"
+    }
+   }
+  },
+  {
+   "op": "removeLink",
+   "id": "L030"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "waveguide-run",
+     "port": "To the antenna"
+    },
+    "to": {
+     "unit": "twist-section",
+     "port": "Input"
+    },
+    "signalClass": "waveguide",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": 0,
+    "bidirectional": false,
+    "lossBasis": "assumed"
+   }
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X2",
+    "from": {
+     "unit": "twist-section",
+     "port": "Output"
+    },
+    "to": {
+     "unit": "pressure-window",
+     "port": "Room side"
+    },
+    "signalClass": "waveguide",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": 0,
+    "bidirectional": false,
+    "lossBasis": "assumed"
+   }
+  },
+  {
+   "op": "setUnit",
+   "unit": "hpa.A",
+   "settings": {
+    "outputLimitDbm": null,
+    "tripDbm": null
+   }
+  },
+  {
+   "op": "setUnit",
+   "unit": "hpa.B",
+   "settings": {
+    "outputLimitDbm": null,
+    "tripDbm": null
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "twist-section",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "twist-section:Input"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 2000,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "wg-section-a",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "wg-section-a:Amplifier end"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "wg-section-b",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "wg-section-b:Amplifier end"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "waveguide-run",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "waveguide-run:To the antenna"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "coupler",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "coupler:Main line, input"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1550,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "omt",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "omt:Transmit port"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1000,
+    "amplifierMaxDbm": 64.1
+   }
+  },
+  {
+   "code": "rating-below-amplifier",
+   "severity": "error",
+   "units": [
+    "pressure-window",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "pressure-window:Room side"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 1000,
+    "amplifierMaxDbm": 64.1
+   }
+  }
+ ]
+}

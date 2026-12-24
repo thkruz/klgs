@@ -1,0 +1,29 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A07"
+ ],
+ "about": "The 10 MHz reference cable of the backup transmit modem was not fitted.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L066"
+  }
+ ],
+ "expect": [
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "tx-modem.2"
+   ],
+   "ports": [
+    "tx-modem.2:External reference in (J3)"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

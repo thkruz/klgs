@@ -1,0 +1,47 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [],
+ "about": "One receive input has a plug where the cable also ends in a plug.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "rx-modem",
+   "port": "Receiver A input",
+   "values": {
+    "gender": "male"
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "gender-mismatch",
+   "severity": "error",
+   "units": [
+    "rx-modem.A"
+   ],
+   "ports": [
+    "rx-modem.A:Receiver A input"
+   ],
+   "links": [
+    "L049"
+   ],
+   "values": {}
+  },
+  {
+   "code": "gender-mismatch",
+   "severity": "error",
+   "units": [
+    "rx-modem.B"
+   ],
+   "ports": [
+    "rx-modem.B:Receiver A input"
+   ],
+   "links": [
+    "L053"
+   ],
+   "values": {}
+  }
+ ]
+}

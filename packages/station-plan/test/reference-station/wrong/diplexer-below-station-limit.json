@@ -1,0 +1,42 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A49"
+ ],
+ "about": "The diplexer takes 500 W; the output limit is about 800 W.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "omt",
+   "port": "Transmit port",
+   "values": {
+    "powerRating": {
+     "watts": 500,
+     "kind": "not-stated",
+     "basis": "stated"
+    }
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "rating-below-limit",
+   "severity": "error",
+   "units": [
+    "omt",
+    "hpa.A",
+    "hpa.B"
+   ],
+   "ports": [
+    "omt:Transmit port"
+   ],
+   "links": [],
+   "values": {
+    "ratingW": 500,
+    "outputLimitDbm": 59.0
+   }
+  }
+ ]
+}

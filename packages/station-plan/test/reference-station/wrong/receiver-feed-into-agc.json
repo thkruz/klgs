@@ -1,0 +1,48 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A03"
+ ],
+ "about": "The LNB supply of the receive modem inputs is switched on and puts 18 V on the gain control outputs.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "rx-modem",
+   "port": "Receiver A input",
+   "values": {
+    "dc": {
+     "role": "supplies",
+     "volts": 18
+    }
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "dc-feed-without-load",
+   "severity": "warning",
+   "units": [
+    "rx-modem.A"
+   ],
+   "ports": [
+    "rx-modem.A:Receiver A input"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "dc-feed-without-load",
+   "severity": "warning",
+   "units": [
+    "rx-modem.B"
+   ],
+   "ports": [
+    "rx-modem.B:Receiver A input"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

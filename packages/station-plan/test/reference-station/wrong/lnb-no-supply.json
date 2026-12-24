@@ -1,0 +1,46 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A16",
+  "A17",
+  "A19"
+ ],
+ "about": "The controller harness reaches the waveguide switch only; nothing powers the LNB plate.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L075"
+  }
+ ],
+ "expect": [
+  {
+   "code": "dc-supply-missing",
+   "severity": "error",
+   "units": [
+    "lnb.A",
+    "lnb.B",
+    "lnb-plate"
+   ],
+   "ports": [
+    "lnb.A:IF output",
+    "lnb.B:IF output"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "lnb-plate"
+   ],
+   "ports": [
+    "lnb-plate:Control and power"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

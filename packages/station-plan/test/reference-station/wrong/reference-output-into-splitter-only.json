@@ -1,0 +1,82 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A18"
+ ],
+ "about": "The reference output meant for upconverter A goes to the transmit IF splitter instead.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L070"
+  },
+  {
+   "op": "removeLink",
+   "id": "L009"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "ref-switch",
+     "port": "10 MHz out 6"
+    },
+    "to": {
+     "unit": "splitter-2way",
+     "port": "IF input"
+    },
+    "signalClass": "10MHz",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "signal-class-mismatch",
+   "severity": "error",
+   "units": [
+    "ref-switch",
+    "splitter-2way"
+   ],
+   "ports": [
+    "splitter-2way:IF input"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {
+    "fromClass": "10MHz",
+    "toClass": "IF"
+   }
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "upconverter.A"
+   ],
+   "ports": [
+    "upconverter.A:10 MHz input"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "if-hybrid"
+   ],
+   "ports": [
+    "if-hybrid:Combiner output"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

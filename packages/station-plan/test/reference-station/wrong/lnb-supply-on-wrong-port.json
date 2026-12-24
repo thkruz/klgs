@@ -1,0 +1,84 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A19"
+ ],
+ "about": "The 15 V is on the receive cable to the rack instead of the cables to the LNBs.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "lnb-plate",
+   "port": "IF input A",
+   "values": {
+    "dc": {
+     "role": "blocks"
+    }
+   }
+  },
+  {
+   "op": "setPort",
+   "model": "lnb-plate",
+   "port": "IF input B",
+   "values": {
+    "dc": {
+     "role": "blocks"
+    }
+   }
+  },
+  {
+   "op": "setPort",
+   "model": "lnb-plate",
+   "port": "IF common output",
+   "values": {
+    "dc": {
+     "role": "supplies",
+     "volts": 15
+    }
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "dc-supply-missing",
+   "severity": "error",
+   "units": [
+    "lnb.A",
+    "lnb.B"
+   ],
+   "ports": [
+    "lnb.A:IF output",
+    "lnb.B:IF output"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "value-unknown",
+   "severity": "info",
+   "units": [
+    "if-filter"
+   ],
+   "ports": [
+    "if-filter:Port 1"
+   ],
+   "links": [],
+   "values": {
+    "missing": "paths.dc"
+   }
+  },
+  {
+   "code": "dc-feed-without-load",
+   "severity": "warning",
+   "units": [
+    "lnb-plate"
+   ],
+   "ports": [
+    "lnb-plate:IF common output"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

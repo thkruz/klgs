@@ -1,0 +1,43 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A19"
+ ],
+ "about": "The reference cable to the feed is not connected.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L072"
+  }
+ ],
+ "expect": [
+  {
+   "code": "reference-missing",
+   "severity": "error",
+   "units": [
+    "lnb.A",
+    "lnb.B",
+    "lnb-plate"
+   ],
+   "ports": [
+    "lnb-plate:10 MHz input"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "lnb-plate"
+   ],
+   "ports": [
+    "lnb-plate:10 MHz input"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

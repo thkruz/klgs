@@ -1,0 +1,113 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A04"
+ ],
+ "about": "The gain control is set to 0 dBm out; a receive modem takes at most -10 dBm in total.",
+ "patch": [
+  {
+   "op": "setPort",
+   "model": "agc",
+   "port": "Module 1 output",
+   "values": {
+    "levelDbm": {
+     "min": null,
+     "max": 0,
+     "nominal": 0,
+     "basis": "stated"
+    }
+   }
+  },
+  {
+   "op": "setPort",
+   "model": "agc",
+   "port": "Module 2 output",
+   "values": {
+    "levelDbm": {
+     "min": null,
+     "max": 0,
+     "nominal": 0,
+     "basis": "stated"
+    }
+   }
+  },
+  {
+   "op": "setPort",
+   "model": "agc",
+   "port": "Module 3 output",
+   "values": {
+    "levelDbm": {
+     "min": null,
+     "max": 0,
+     "nominal": 0,
+     "basis": "stated"
+    }
+   }
+  },
+  {
+   "op": "setPort",
+   "model": "agc",
+   "port": "Module 4 output",
+   "values": {
+    "levelDbm": {
+     "min": null,
+     "max": 0,
+     "nominal": 0,
+     "basis": "stated"
+    }
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "level-over-limit",
+   "severity": "error",
+   "units": [
+    "rx-modem.A"
+   ],
+   "ports": [
+    "rx-modem.A:Receiver A input"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "level-over-limit",
+   "severity": "error",
+   "units": [
+    "rx-modem.A"
+   ],
+   "ports": [
+    "rx-modem.A:Receiver B input"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "level-over-limit",
+   "severity": "error",
+   "units": [
+    "rx-modem.B"
+   ],
+   "ports": [
+    "rx-modem.B:Receiver A input"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "level-over-limit",
+   "severity": "error",
+   "units": [
+    "rx-modem.B"
+   ],
+   "ports": [
+    "rx-modem.B:Receiver B input"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

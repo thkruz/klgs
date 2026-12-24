@@ -1,0 +1,41 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [
+  "A58"
+ ],
+ "about": "The removable waveguide section of amplifier A is out, and the joint is left open.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L020"
+  }
+ ],
+ "expect": [
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "wg-section-a"
+   ],
+   "ports": [
+    "wg-section-a:Far end"
+   ],
+   "links": [],
+   "values": {}
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "waveguide-run"
+   ],
+   "ports": [
+    "waveguide-run:Joint with section A"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}

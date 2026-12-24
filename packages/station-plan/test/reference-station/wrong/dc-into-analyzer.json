@@ -1,0 +1,67 @@
+{
+ "format": "klgs-station-plan/1",
+ "kind": "patch",
+ "base": "../c-band-reference.station.json",
+ "findings": [],
+ "about": "A feed-side cable that carries DC goes straight to the spectrum analyzer.",
+ "patch": [
+  {
+   "op": "removeLink",
+   "id": "L042"
+  },
+  {
+   "op": "removeLink",
+   "id": "L059"
+  },
+  {
+   "op": "addLink",
+   "link": {
+    "id": "X1",
+    "from": {
+     "unit": "lnb-plate",
+     "port": "IF input A"
+    },
+    "to": {
+     "unit": "spectrum-analyzer",
+     "port": "RF input"
+    },
+    "signalClass": "IF",
+    "cable": null,
+    "lengthM": null,
+    "lossDb": null,
+    "bidirectional": false
+   }
+  }
+ ],
+ "expect": [
+  {
+   "code": "dc-into-port",
+   "severity": "error",
+   "units": [
+    "lnb-plate",
+    "spectrum-analyzer"
+   ],
+   "ports": [
+    "spectrum-analyzer:RF input"
+   ],
+   "links": [
+    "X1"
+   ],
+   "values": {
+    "volts": 15
+   }
+  },
+  {
+   "code": "required-port-open",
+   "severity": "error",
+   "units": [
+    "lnb.A"
+   ],
+   "ports": [
+    "lnb.A:IF output"
+   ],
+   "links": [],
+   "values": {}
+  }
+ ]
+}
