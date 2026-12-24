@@ -1,5 +1,6 @@
 import { byStart, stationConflicts } from './conflicts';
 import type { Contact, StationConflict } from './conflicts';
+import { contactGaps, mergeSpans } from './contactTimes';
 
 export interface CoverageRow {
   craft: string;
@@ -49,24 +50,8 @@ const BITS_PER_BYTE = 8;
 /** Decimal megabytes moved in the given seconds at a net rate in Mbit/s. */
 export const volumeMb = (contactS: number, rateMbps: number): number => (contactS * rateMbps) / BITS_PER_BYTE;
 
-const union = (contacts: Contact[]): Array<{ startMs: number; endMs: number }> => {
-  const merged: Array<{ startMs: number; endMs: number }> = [];
-
-  for (const { startMs, endMs } of [...contacts].sort(byStart)) {
-    const last = merged.at(-1);
-
-    if (last && startMs <= last.endMs) {
-      last.endMs = Math.max(last.endMs, endMs);
-    } else {
-      merged.push({ startMs, endMs });
-    }
-  }
-
-  return merged;
-};
-
 /** Time in contact, not rounded; simultaneous contacts count once. */
-const unionSeconds = (contacts: Contact[]): number => union(contacts).reduce((sum, c) => sum + c.endMs - c.startMs, 0) / 1000;
+const unionSeconds = (contacts: Contact[]): number => mergeSpans(contacts).reduce((sum, c) => sum + c.endMs - c.startMs, 0) / 1000;
 
 /** Each site alone, each pair, and all sites, without repeating a group. */
 const siteGroups = (sites: string[]): string[][] => {
@@ -93,20 +78,9 @@ export const computeCoverage = (contacts: Contact[], crafts: string[], sites: st
       const own = contacts
         .filter((c) => c.craft === craft && group.includes(c.site) && c.endMs > window.startMs && c.startMs < window.endMs)
         .map((c) => ({ ...c, startMs: Math.max(c.startMs, window.startMs), endMs: Math.min(c.endMs, window.endMs) }));
-      const covered = union(own);
-      let gapStartMs = window.startMs;
-      let gapEndMs = window.startMs;
-      let from = window.startMs;
+      const longest = contactGaps(own, window).reduce((a, b) => (b.endMs - b.startMs > a.endMs - a.startMs ? b : a), { startMs: window.startMs, endMs: window.startMs });
 
-      for (const next of [...covered.map((c) => [c.startMs, c.endMs]), [window.endMs, window.endMs]]) {
-        if (next[0] - from > gapEndMs - gapStartMs) {
-          gapStartMs = from;
-          gapEndMs = next[0];
-        }
-        from = next[1];
-      }
-
-      return { craft, sites: group, contacts: own.length, contactS: Math.round(unionSeconds(own)), gapStartMs, gapEndMs };
+      return { craft, sites: group, contacts: own.length, contactS: Math.round(unionSeconds(own)), gapStartMs: longest.startMs, gapEndMs: longest.endMs };
     })
   );
 
