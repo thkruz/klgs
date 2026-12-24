@@ -13,7 +13,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 | `packages/equipment` | Radios, amplifiers, receive and transmit chain, antenna. See its [README](packages/equipment/README.md) | In use |
 | `packages/station` | One ground station: dish, receive and transmit chain, contact record. Station and receiver state contracts | In use |
 | `packages/mission` | Command and telemetry views, limits, procedures, timeline | In use |
-| `packages/passes` | Orbit, contact and eclipse prediction, schedules | In use |
+| `packages/passes` | Orbit, contact and eclipse prediction, schedules, contact plans for several spacecraft | In use |
 | `packages/space-link` | Modeled radio path to a simulated craft: link budget and frame loss | In use |
 | `packages/file-delivery` | CCSDS File Delivery Protocol (CFDP), classes 1 and 2. See its [conformance table](packages/file-delivery/CONFORMANCE.md) | Experimental, used by the server when the craft sends pictures as files |
 | `packages/link-frames` | CCSDS space packets, time codes and transfer frames of the space link. See its [conformance table](packages/link-frames/CONFORMANCE.md) | Experimental, used by the server |
@@ -171,6 +171,14 @@ The sites belong to the ground, not to a spacecraft. Each dish follows one space
 - Both craft run on one mission time. A schedule for a later craft starts at the time of the one that runs, and setting the time moves both.
 - The view field `sites[].follows` names the craft of each dish. `dishPlan.conflicts` lists the next times at which both craft are above the mask of one site, from the schedules. The time that the dish needs to turn from one craft to the other is not part of it. `isSameTime` is false, and the list empty, while the mission times differ.
 - The host option `orbits` gives the ground another orbit for a craft, by the id in its hello. It must be the one that the craft flies.
+
+## Contact plans
+
+`@klgs/passes/contactPlan` plans the contacts of several spacecraft over several sites. It takes contacts (`craft`, `site`, `startMs`, `endMs`) from any source and loads no orbit library.
+
+- `computeCoverage` gives the contact time and the longest gap of each spacecraft, for each site, for each pair of up to five sites and for all sites. Time in view of two sites counts once.
+- `buildContactPlan` suggests a schedule: one spacecraft per site at a time, one site per spacecraft at a time, a setup time between spacecraft and a shortest contact. It can use a part of a pass. With a data rate and the data that each spacecraft needs, it also gives the volume and the shortfall. It is a good schedule, not a proven best one, so each spacecraft also has its upper bound.
+- `stationConflicts` in `@klgs/passes/conflicts` is the one conflict check. `passConflicts` uses it for the passes over one site.
 
 ## Several sites
 

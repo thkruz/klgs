@@ -22,4 +22,11 @@ describe('passes that need one dish at the same time', () => {
     expect(passConflicts(both, 599)).toHaveLength(1);
     expect(passConflicts(both, 600)).toEqual([]);
   });
+
+  it('counts the setup time only when it is given', () => {
+    const near = [{ craft: 'a', passes: [pass(0, 600_000)] }, { craft: 'b', passes: [pass(620_000, 900_000)] }];
+    expect(passConflicts(near)).toEqual([]);
+    expect(passConflicts(near, -Infinity, 20)).toEqual([]);
+    expect(passConflicts(near, -Infinity, 30).map((c) => [c.fromMs, c.toMs])).toEqual([[620_000, 630_000]]);
+  });
 });
