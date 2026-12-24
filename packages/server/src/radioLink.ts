@@ -50,6 +50,8 @@ export class RadioLink {
   private readonly runMs: () => number;
   /** UTC of the craft, which the dish follows. */
   private missionMs: number;
+  /** Server time of that UTC: on a cable without a state the station's clock goes on from there. */
+  private missionAt: number;
   /** The station's own clock: mission time by which it points the dish. */
   get missionTimeMs() { return this.missionMs; }
   /** Extra noise from outside the station model, in dB of lost Eb/N0. */
@@ -64,14 +66,18 @@ export class RadioLink {
   private changedStep = 0;
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
+  /** Restored, and no craft has given its time yet. */
+  private isRestored = false;
+
   /** `saved` puts the station back as it was. Time without a server does not count as running time of the equipment. */
   constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved, private contacts = new ContactRecorder(), config: Readonly<GroundStationConfig> = S_BAND_LEO_STATION) {
     this.random = seededRandom(seed); this.stationRandom = randomStreams(fnv1a(seed));
-    this.missionMs = now(); const startMs = now() - (saved?.station.runMs ?? 0);
+    this.missionMs = this.missionAt = now(); const startMs = now() - (saved?.station.runMs ?? 0);
     this.runMs = () => this.now() - startMs;
     this.station = new GroundStation({ clock: { runMs: this.runMs, nowMs: () => this.missionMs }, random: this.stationRandom }, config, saved?.station);
     // After the devices: some draw a number when they are made.
     if (saved) this.stationRandom.restore(saved.random);
+    this.isRestored = saved !== undefined;
     this.changedStep = this.step();
   }
 
@@ -88,6 +94,9 @@ export class RadioLink {
     if (!state) return false;
     // The receiver meets a craft that was unknown until now in the next step.
     if (!this.truth) this.changedStep = this.step();
+    // Until now a restored station ran on the server's clock, which can be far from the time of the craft.
+    if (this.isRestored) this.station.clockChanged();
+    this.isRestored = false;
     this.truth = { state, at: this.now() }; this.cached = null;
     return true;
   }
@@ -101,21 +110,35 @@ export class RadioLink {
     return now;
   }
 
+  /** The ground's own prediction for this station. */
+  private predicted(station: ScheduleMeta['station']): OrbitModel {
+    const key = JSON.stringify(station);
+    if (this.model?.key !== key) this.model = { key, orbit: new OrbitModel(KLSAT_TLE, station) };
+    return this.model.orbit;
+  }
+
+  private utcOfCraft(at: number): number {
+    const { state, at: stated } = this.truth!;
+    return advance(state, ((at - stated) / 1000) * state.rate).utcMs;
+  }
+
   /** Joins the craft, the predicted orbit and the station for one moment. */
   private join(at: number): Now | null {
     const meta = this.meta(); const { downlink, uplink, lineLossDb } = this.craft;
     const tuned = { uplinkHz: uplink.frequencyHz, downlinkHz: downlink.frequencyHz };
     if (!this.truth || this.truth.state.linkMode !== 'MISSION' || meta.generator !== 'ootk-live') {
-      this.station.update({ ...tuned, predict: null, target: null });
+      // The dish takes commands also here. It follows the ground's prediction, which needs no craft, where there is one.
+      this.missionMs = this.truth ? this.utcOfCraft(at) : this.missionMs + (at - this.missionAt);
+      this.missionAt = at;
+      const orbit = meta.generator === 'ootk-live' ? this.predicted(meta.station) : null;
+      this.station.update({ ...tuned, predict: orbit && ((utcMs) => orbit.look(utcMs)), target: null });
       // On a cable the antenna and the receiver do nothing for the link. Before the first state it is not known which link it is.
       if (this.truth) this.reading = null;
       return null;
     }
-    const key = JSON.stringify(meta.station);
-    if (this.model?.key !== key) this.model = { key, orbit: new OrbitModel(KLSAT_TLE, meta.station) };
-    const { orbit } = this.model;
+    const orbit = this.predicted(meta.station);
     const craft = advance(this.truth.state, ((at - this.truth.at) / 1000) * this.truth.state.rate);
-    this.missionMs = craft.utcMs;
+    this.missionMs = craft.utcMs; this.missionAt = at;
     const g = geometry(craft, meta.station);
     // Visibility, the craft's antenna and the Doppler shift; its two budgets for a plain dish are not used.
     const link = linkState(this.craft, DEFAULT_GROUND_RADIO, g, g);

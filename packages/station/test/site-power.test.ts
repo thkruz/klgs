@@ -106,6 +106,14 @@ describe('the loads behind the UPS', () => {
     expect(power.snapshot()).not.toHaveProperty('shed');
   });
 
+  it('drain the battery with what stays on, also with every load shed', () => {
+    const { power, pass } = loaded({ ...CONFIG, loads: LOADS, baseDraw: 4 });
+    pass(10_000); expect(power.batteryCharge).toBeCloseTo(0.9, 9);
+    power.setLoad('amplifier', false); power.setLoad('racks', false);
+    pass(20_000); expect(power.batteryCharge).toBeCloseTo(0.8, 9);
+    for (const baseDraw of [-1, Infinity]) expect(() => loaded({ ...CONFIG, baseDraw })).toThrow(RangeError);
+  });
+
   it('need different names and a draw above 0', () => {
     for (const loads of [[{ name: '', draw: 1 }], [{ name: 'a', draw: 0 }], [{ name: 'a', draw: 1 }, { name: 'a', draw: 2 }]]) {
       expect(() => loaded({ ...CONFIG, loads })).toThrow(RangeError);
@@ -113,8 +121,8 @@ describe('the loads behind the UPS', () => {
   });
 
   it('show in the view of the station only where the site has them', () => {
-    expect(rig().station.equipmentView().power).not.toHaveProperty('loads');
-    const base = rig().station.config;
+    const { sitePower: _sitePower, ...base } = rig().station.config;
+    expect(rig(undefined, base).station.equipmentView().power).not.toHaveProperty('loads');
     const r = rig(undefined, { ...base, sitePower: { ...CONFIG, loads: LOADS } });
     r.station.power.setLoad('racks', false);
     expect(r.station.equipmentView().power.loads).toEqual([{ name: 'amplifier', on: true }, { name: 'racks', on: false }]);

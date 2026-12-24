@@ -200,6 +200,20 @@ describe('the station of a restarted server', () => {
     second.state(second.now());
     expect(second.snap().view!.radio!.dish).toEqual(before.radio!.dish);
   });
+  it('drives a dish on its way back from stow, also when the craft has another time than the server', () => {
+    const first = stopped();
+    first.g.handleMessage('operator', { type: 'station_dish', mode: 'stow' }, 'COMMS');
+    for (let i = 0; i < 60; i++) { first.step(1000); first.state(first.now()); first.g.radioTick(); }
+    first.g.handleMessage('operator', { type: 'station_dish', mode: 'track' }, 'COMMS'); first.g.radioTick(); first.g.close();
+    for (const offMs of [-60_000, 3_600_000]) {
+      const second = make(true, { dir: first.dir, utcMs: first.now() });
+      // One tick on the server's clock, before the craft gives its own time.
+      second.step(250); second.g.radioTick(); second.state(second.now() + offMs); second.g.radioTick();
+      const { dish, transmit } = second.snap('operator').view!.stationEquipment!;
+      expect(dish.elDeg, `${offMs}`).toBeGreaterThan(80); expect(transmit.conditions).toContain('transmit.dish-stow');
+      second.g.close();
+    }
+  });
   it('saves the station every minute, so a killed server loses no more', () => {
     const r = make(); r.state(r.now());
     const runMs = () => JSON.parse(readFileSync(file(r.dir), 'utf8')).stations.sim?.station.runMs;
@@ -324,6 +338,45 @@ describe('the ground station under control', () => {
     fly(r, 40); expect(r.snap().view!.radio!.dish!.elDeg).toBeCloseTo(90, 0);
     expect(r.g.handleMessage('operator', { type: 'station_dish', mode: 'track' }, 'COMMS')).toBeNull();
     fly(r, 60); expect(r.snap().view!.radio!.state).toBe('locked');
+  });
+
+  it('sheds and restores a load for COMMS, FLIGHT and the instructor, and refuses what its load keeps off', () => {
+    const r = tracking(); const drop: Message = { type: 'station_load', load: 'Transmitter', on: false };
+    expect(r.g.handleMessage('operator', drop, 'CYBER')).toContain('belongs to COMMS');
+    expect(r.g.handleMessage('operator', drop, 'WALL')).toBe('the wall display is read-only');
+    expect(r.snap('operator').view!.stationEquipment!.power.loads![0]).toEqual({ name: 'Transmitter', on: true });
+    expect(r.g.handleMessage('operator', drop, 'COMMS')).toBeNull();
+    expect(r.g.handleMessage('operator', { ...drop, on: true }, 'FLIGHT')).toBeNull();
+    expect(r.g.handleMessage('instructor', drop)).toBeNull();
+    for (const device of ['buc', 'hpa'] as const) {
+      expect(r.g.handleMessage('operator', { type: 'station_switch', device, on: true }, 'COMMS')).toBe('the Transmitter load is off');
+    }
+    expect(r.g.handleMessage('operator', { type: 'station_switch', device: 'hpa', on: false }, 'COMMS')).toBeNull();
+    expect(r.g.handleMessage('operator', { type: 'station_load', load: 'Dish drive', on: false }, 'COMMS')).toBeNull();
+    expect(r.g.handleMessage('operator', { type: 'station_dish', mode: 'stow' }, 'COMMS')).toBe('the Dish drive load is off');
+    for (const m of [{ type: 'station_load', load: 'Lights', on: false }, { type: 'station_load', load: 'Receiver', on: 'no' }, { type: 'station_load', on: false }]) {
+      expect(r.g.handleMessage('instructor', m as unknown as Message), JSON.stringify(m)).toBe('bad arguments');
+    }
+    expect(r.snap('operator').view!.stationEquipment!.power.loads!.filter((l) => !l.on).map((l) => l.name)).toEqual(['Transmitter', 'Dish drive']);
+  });
+
+  it('drives the dish in ENGINEERING mode and before the first state of the craft', () => {
+    const tick = (r: ReturnType<typeof make>, seconds: number) => { for (let i = 0; i < seconds; i++) { r.step(1000); r.g.radioTick(); } };
+    const dish = (r: ReturnType<typeof make>) => r.snap('operator').view!.stationEquipment!.dish;
+    const command = (r: ReturnType<typeof make>, mode: 'stow' | 'track') => expect(r.g.handleMessage('operator', { type: 'station_dish', mode }, 'COMMS')).toBeNull();
+    for (const linkMode of ['ENGINEERING', null]) {
+      const r = make(); r.step(r.pass().mid - r.now());
+      if (linkMode) r.state(r.now(), { linkMode });
+      tick(r, 60);
+      const tracked = dish(r);
+      expect(tracked.elDeg).toBeLessThan(85);
+      command(r, 'stow'); tick(r, 60);
+      expect(dish(r)).toMatchObject({ mode: 'stow', moving: false, elDeg: expect.closeTo(90, 0) });
+      expect(r.snap('operator').view!.stationEquipment!.transmit.conditions).toContain('transmit.dish-stow');
+      command(r, 'track'); tick(r, 60);
+      expect(dish(r).mode).toBe('track'); expect(dish(r).elDeg).toBeLessThan(85);
+      expect(r.snap('operator').view!.stationEquipment!.transmit.conditions).not.toContain('transmit.dish-stow');
+    }
   });
 
   it('keeps a fault and a mute over a restart', () => {

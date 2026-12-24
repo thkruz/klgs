@@ -9,12 +9,19 @@ export interface SitePowerConfig {
   batteryChargeMs: number;
   /** The loads behind the UPS, each shed and restored by itself. Default: one combined load that is always on. */
   loads?: readonly SiteLoad[];
+  /** What stays on whatever is shed, in the unit of the loads' draws. It drains the battery too. Default 0. */
+  baseDraw?: number;
 }
+
+/** The devices of a station that a load can feed. */
+export type SiteDevice = 'buc' | 'hpa' | 'lnb' | 'pedestal';
 
 export interface SiteLoad {
   name: string;
-  /** What it takes, in any one unit: only its part of the sum of all loads counts. `batteryRunMs` is with all on. */
+  /** What it takes, in any one unit: only its part of the sum of all draws counts. `batteryRunMs` is with all on. */
   draw: number;
+  /** The devices that lose their power while it is shed. Default: none. */
+  feeds?: readonly SiteDevice[];
 }
 
 /**
@@ -51,7 +58,7 @@ export interface SitePowerSnapshot {
  * The supply of the site: mains, a generator that starts when the mains is out, and a UPS whose battery carries the
  * equipment until then. The generator stops as soon as the mains is back. Without `loads` in the configuration everything
  * on the site is one load behind the UPS. With them, the battery drains in proportion to the draw of the loads still on.
- * A shed load changes only that: the station does not tie a load name to one of its devices.
+ * A load that names devices in `feeds` also takes their power while it is shed.
  */
 export class SitePower {
   private faults: Record<SupplyFault, boolean> = { mains: false, generator: false };
@@ -62,7 +69,8 @@ export class SitePower {
   private readonly shed = new Set<string>();
 
   constructor(private readonly ctx: EquipmentContext, private readonly config: Readonly<SitePowerConfig> = DEFAULT_SITE_POWER) {
-    const { loads, ...times } = config;
+    const { loads, baseDraw = 0, ...times } = config;
+    if (!(baseDraw >= 0 && Number.isFinite(baseDraw))) throw new RangeError('site power needs a base draw of 0 or more');
     if (!Object.values(times).every((ms) => ms > 0)) throw new RangeError('site power needs times above 0');
     const isNamed = loads?.every(({ name, draw }) => name !== '' && draw > 0 && Number.isFinite(draw)) ?? true;
     if (!isNamed || new Set(loads?.map((l) => l.name)).size !== (loads?.length ?? 0)) {
@@ -104,12 +112,17 @@ export class SitePower {
     return true;
   }
 
+  /** The shed load that takes the power from a device, or null while the device is fed. */
+  shedLoadOf(device: SiteDevice): string | null {
+    return this.config.loads?.find((l) => this.shed.has(l.name) && l.feeds?.includes(device))?.name ?? null;
+  }
+
   /** The part of the full draw that is still on, 0 to 1. */
   private get drawOn(): number {
-    const { loads } = this.config;
+    const { loads, baseDraw = 0 } = this.config;
     if (!loads?.length) return 1;
     const sum = (list: readonly SiteLoad[]) => list.reduce((total, l) => total + l.draw, 0);
-    return sum(loads.filter((l) => !this.shed.has(l.name))) / sum(loads);
+    return (baseDraw + sum(loads.filter((l) => !this.shed.has(l.name)))) / (baseDraw + sum(loads));
   }
 
   hasFault(supply: SupplyFault): boolean {

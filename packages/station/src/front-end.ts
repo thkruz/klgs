@@ -2,6 +2,7 @@ import { LNB_FRONT_END_GAIN_DB, RfFrontEnd, SignalOrigin, SimulationClock, TapPo
 import type { EquipmentContext, HpaState, IfCarrier, Polarization, RfCarrier, RfFrontEndInput, RfFrontEndSnapshot } from '@klgs/equipment';
 import { cascadeNoise, noiseFigureDbToTemperatureK } from 'rftk';
 import { linkCarrier } from './link';
+import type { SiteDevice } from './site-power';
 import type { ReceiveChainView, StationEquipmentView } from './types';
 
 /** Steps that the station's equipment runs in a second. */
@@ -68,7 +69,9 @@ export class StationFrontEnd {
   private switches: Switches = {};
   private readonly faults = new Set<FrontEndDevice>();
 
-  constructor(private readonly ctx: EquipmentContext, receive: ReceiveSettings, private readonly transmit: TransmitSettings) {
+  /** `isFed` says whether the site's loads give a device power, `isInhibited` whether the output is held back. */
+  constructor(private readonly ctx: EquipmentContext, receive: ReceiveSettings, private readonly transmit: TransmitSettings, private readonly isFed: (device: SiteDevice) => boolean = () => true,
+    private readonly isInhibited: () => boolean = () => false) {
     this.equipment = new RfFrontEnd({ clock: { runMs: () => this.clock.runMs(), nowMs: () => ctx.clock.nowMs() }, random: ctx.random });
     this.setUpTransmit();
     const { lnb, omt } = this.equipment;
@@ -122,7 +125,7 @@ export class StationFrontEnd {
   }
 
   /**
-   * The devices lose power with the plant, and a broken one by itself. When it returns, their switches are where they
+   * The devices lose power with the plant or with the load that feeds them, and a broken one by itself. When it returns, their switches are where they
    * were, with one exception: a broken converter leaves the amplifier switched off until an operator switches it on,
    * because an amplifier must not start to radiate by itself. An amplifier with supply switches itself off; for one
    * without, its kept switch is turned off here.
@@ -133,7 +136,7 @@ export class StationFrontEnd {
     for (const device of ['buc', 'hpa'] as const) {
       const { state } = this.equipment[device];
       const kept = switches[device];
-      if (!isPlantPowered || this.faults.has(device)) {
+      if (!isPlantPowered || !this.isFed(device) || this.faults.has(device)) {
         switches[device] = kept ?? state.isPowered;
         state.isPowered = false;
       } else if (kept !== undefined) {
@@ -198,10 +201,10 @@ export class StationFrontEnd {
     return isPowered && isExtRefLocked && !isMuted;
   }
 
-  /** The uplink behind the OMT as of the last step. Empty while the transmit chain gives no power. */
+  /** The uplink behind the OMT as of the last step. Empty while the transmit chain gives no power or is inhibited. */
   get transmitted(): readonly RfCarrier[] {
     const { hpa, omt } = this.equipment;
-    return this.canSend && hpa.state.isPowered && hpa.state.isHpaEnabled ? omt.outputs.tx : [];
+    return !this.isInhibited() && this.isFed('buc') && this.isFed('hpa') && this.canSend && hpa.state.isPowered && hpa.state.isHpaEnabled ? omt.outputs.tx : [];
   }
 
   private skip(steps: number): void {
@@ -215,7 +218,7 @@ export class StationFrontEnd {
    */
   get receiverK(): number | null {
     const { lnb } = this.equipment;
-    return lnb.isLivePowered ? lnb.state.noiseTemperature : null;
+    return this.isFed('lnb') && lnb.isLivePowered ? lnb.state.noiseTemperature : null;
   }
 
   receiveView(): ReceiveChainView {
@@ -264,7 +267,7 @@ export class StationFrontEnd {
       },
       transmit: { carriers: isPlantPowered && this.canSend ? [uplink] : [], loopbackCarriers: [] },
       gnss: { isSignalAvailable: true, disturbance: null },
-      plant: { isLnbSupplyPowered: isPlantPowered && !this.faults.has('lnb'), preLnaLossDb: 0, postLnaLossDb: 0 },
+      plant: { isLnbSupplyPowered: isPlantPowered && this.isFed('lnb') && !this.faults.has('lnb'), preLnaLossDb: 0, postLnaLossDb: 0 },
     };
   }
 }
