@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SimulationClock } from '../src/clock';
 import {
-  externalNoiseDbm, gainToTapDb, type IfCarrier, MODEM_BOOT_MS, Modulator, MODULATOR_INTERNAL_REFERENCE_PPM, randomStreams, ReceiveModem,
+  externalNoiseDbm, gainToTapDb, type IfCarrier, MODEM_BOOT_MS, Modulator, MODULATOR_INTERNAL_REFERENCE_PPM, preAgcNoiseDbm, randomStreams, ReceiveModem,
   RECEIVE_MODEM_INTERNAL_REFERENCE_PPM, RfChain, type RfChainInput, type RfChainSnapshot, RfFrontEnd, SignalOrigin, TapPoint,
 } from '../src/index';
 
@@ -196,6 +196,17 @@ describe('station faults', () => {
       expect([front.tapLines().a.notches, front.receiveLine().notches]).toMatchObject([{ length: 1 }, { length: 1 }]);
       run(1, { openIfSegments: ['filterToAgc'] });
       expect([front.tapLines().a.notches, front.receiveLine().notches]).toEqual([[], []]);
+    });
+
+    it('takes the dip of a notch off the noise at the AGC only when the break is ahead of the notch', () => {
+      const { front, run, ifHz } = rig();
+      const widthMHz = front.filter.state.bandwidth;
+      const noise = (segment: 'lnbToFilter' | 'filterToAgc') => { run(0.1, { openIfSegments: [segment] }); return preAgcNoiseDbm(front.pathState()); };
+      const flat = noise('lnbToFilter');
+      expect(flat).toBeCloseTo(KTB_290_1HZ_DBM + 10 * Math.log10(widthMHz * 1e6), 6);
+      front.notchFilter.setNotch(0, { centerFrequency: (ifHz / 1e6) as never, bandwidth: (widthMHz / 2) as never, depth: 40 as never, enabled: true });
+      expect(noise('lnbToFilter')).toBeLessThan(flat - 2);
+      expect(noise('filterToAgc')).toBeCloseTo(flat, 6);
     });
 
     it('behind the analyzer tap takes the signal from the modems only', () => {
