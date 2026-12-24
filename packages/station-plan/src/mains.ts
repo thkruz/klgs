@@ -36,12 +36,12 @@ interface Load {
   unknown: PortNode[];
 }
 
-function loadBehind(graph: Graph, ups: PortNode, outlets: PortNode[]): Load {
+function loadBehind(graph: Graph, outlets: PortNode[]): Load {
   const reached = new Map<string, Set<PortNode>>(), followed = new Set(outlets);
   const queue = [...outlets];
   for (const outlet of queue) {
     for (const p of graph.partners(outlet)) {
-      if (p.unit === ups.unit || p.port.mains?.role === 'supplies') continue;
+      if (p.unit === outlets[0]!.unit || p.port.mains?.role === 'supplies') continue;
       reached.set(p.unit.id, (reached.get(p.unit.id) ?? new Set()).add(p));
       for (const next of mainsPorts(graph, p, 'supplies')) if (!followed.has(next)) { followed.add(next); queue.push(next); }
     }
@@ -85,17 +85,23 @@ function checkUps(graph: Graph, report: Report): void {
     if (!outlets.length) continue;
     const inputs = nodes.filter((n) => n.port.mains?.role === 'needs');
     // The rating of the whole UPS is stated on its mains input, the rating of an outlet on that outlet.
-    const whole = inputs.find((n) => n.port.powerRating) ?? inputs[0] ?? outlets[0]!;
-    const rated = [...(whole.port.powerRating ? [{ at: whole, behind: outlets }] : []), ...outlets.filter((o) => o !== whole && o.port.powerRating).map((o) => ({ at: o, behind: [o] }))];
-    for (const o of outlets) if (!whole.port.powerRating && !o.port.powerRating) report.unknown(whole, 'powerRating', undefined, o);
-    for (const p of loadBehind(graph, whole, outlets).unknown) report.unknown(p, 'mains.watts', undefined, whole);
+    const whole = inputs.find((n) => n.port.powerRating) ?? inputs[0];
+    const rated = [...(whole?.port.powerRating ? [{ at: whole, behind: outlets }] : []), ...outlets.filter((o) => o.port.powerRating).map((o) => ({ at: o, behind: [o] }))];
+    for (const o of outlets) if (!whole?.port.powerRating && !o.port.powerRating) report.unknown(whole ?? o, 'powerRating', undefined, whole && o);
+    for (const p of loadBehind(graph, outlets).unknown) report.unknown(p, 'mains.watts', undefined, whole ?? outlets[0]);
     for (const { at, behind } of rated) {
-      const { watts, kind } = at.port.powerRating!;
+      const { watts, kind, seconds } = at.port.powerRating!;
       // A peak rating says nothing about what can be drawn all the time.
       if (watts === null || kind === 'peak') { report.unknown(at, 'powerRating.watts'); continue; }
-      const load = loadBehind(graph, at, behind);
+      if (kind === 'not-stated') report.unknown(at, 'powerRating.kind');
+      if (kind === 'time-limited' && seconds == null) report.unknown(at, 'powerRating.seconds');
+      const load = loadBehind(graph, behind);
       // The margin keeps the dust of floating point sums out.
-      if (load.total <= watts + 1e-9) continue;
+      if (load.total <= watts + 1e-9) {
+        // The loads of a UPS stay on.
+        if (kind === 'time-limited' && seconds != null && load.total > 0) report.add('rating-time-limited', 'warning', [at], [], { seconds, ratingW: watts, loadW: load.total });
+        continue;
+      }
       report.add('ups-over-load', load.certain > watts + 1e-9 ? 'error' : 'warning', [at, ...load.counted], load.counted.flatMap((n) => n.links), { ratingW: watts, loadW: load.total });
     }
   }

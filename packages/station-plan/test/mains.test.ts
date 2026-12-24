@@ -113,6 +113,27 @@ describe('UPS load', () => {
     expect(ups(p)).toEqual(['error ups-over-load ups:2 300']);
   });
 
+  it('judges each outlet by its own load when the UPS has no mains input in its model', () => {
+    const p = upsPlan(null, 100);
+    p.models.ups.ports.shift(); p.links.shift();
+    for (const port of p.models.ups.ports) port.powerRating = { watts: 350, kind: 'cw', basis: 'stated' };
+    expect(ups(p)).toEqual([]);
+    p.models.ups.ports[0].powerRating.watts = 250;
+    expect(ups(p)).toEqual(['error ups-over-load ups:1 300']);
+    delete p.models.ups.ports[1].powerRating;
+    expect(ups(p)).toEqual(['error ups-over-load ups:1 300', 'info value-unknown ups:2 powerRating']);
+  });
+
+  it('warns for a rating that holds only for a time, and reports when the time is not known', () => {
+    const p = upsPlan(1000, 100);
+    const limit = (seconds?: number) => {
+      p.models.ups.ports[0].powerRating = { watts: 1000, kind: 'time-limited', basis: 'stated', ...(seconds && { seconds }) };
+      return check(p).filter((f) => f.code === 'rating-time-limited' || String(f.values.missing).startsWith('powerRating'));
+    };
+    expect(limit(60)).toMatchObject([{ severity: 'warning', ports: ['ups:IN'], values: { seconds: 60, loadW: 600 } }]);
+    expect(limit()).toMatchObject([{ code: 'value-unknown', values: { missing: 'powerRating.seconds' } }]);
+  });
+
   it('reports a load or a rating that is not known', () => {
     expect(ups(upsPlan(600, null))).toEqual(['info value-unknown meter:AC mains.watts']);
     expect(ups(upsPlan(400, null))).toEqual(['error ups-over-load ups:IN 500', 'info value-unknown meter:AC mains.watts']);
