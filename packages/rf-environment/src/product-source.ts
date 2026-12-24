@@ -29,12 +29,12 @@ export function receiverCapabilities(product: Product, options: SourceOptions): 
     finite: false,
     deterministic: !options.live,
     tuneRangeHz: [range.minHz, range.maxHz],
-    sampleRatesHz: { min: Math.min(...rates.map((r) => r.min)), max: Math.max(...rates.map((r) => r.max)) },
+    sampleRatesHz: rates.length === 1 ? rates[0]! : rates,
     basebandFiltersHz: radio.basebandFiltersHz.value ?? [],
     gainStages: stages.map((s): GainStage => ({
       name: s.name,
       ...('stepsDb' in s
-        ? { minDb: Math.min(...s.stepsDb), maxDb: Math.max(...s.stepsDb), stepDb: smallestStep(s.stepsDb) }
+        ? { minDb: Math.min(...s.stepsDb), maxDb: Math.max(...s.stepsDb), ...steps(s.stepsDb) }
         : { minDb: s.minDb, maxDb: s.maxDb, stepDb: s.stepDb }),
       ...(options.lockedStages?.includes(s.name) ? { locked: true } : {}),
     })),
@@ -45,7 +45,9 @@ export function receiverCapabilities(product: Product, options: SourceOptions): 
   };
 }
 
-function smallestStep(steps: readonly number[]): number {
-  const sorted = [...steps].sort((a, b) => a - b);
-  return Math.round(10 * Math.min(...sorted.slice(1).map((s, i) => s - sorted[i]!))) / 10;
+function steps(settings: readonly number[]): Pick<GainStage, 'stepDb' | 'stepsDb'> {
+  const sorted = [...settings].sort((a, b) => a - b);
+  const [first, ...rest] = sorted.slice(1).map((s, i) => s - sorted[i]!);
+  if (first !== undefined && rest.every((d) => Math.abs(d - first) < 1e-6)) return { stepDb: first };
+  return { stepDb: null, stepsDb: sorted };
 }
