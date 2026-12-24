@@ -51,6 +51,14 @@ describe('the modeled radio link in a ground session', () => {
     expect(r.snap().instructor!.link!.counts.down).toEqual({ arrived: 20, lost: 20 });
   });
 
+  it('gives the predicted margin of the pass to its host, and nothing without a radio', () => {
+    const r = make(); expect(r.g.linkPrediction('sim')).toBeNull();
+    r.state(r.pass().mid);
+    expect(r.g.linkPrediction('sim')!.pass.aosMs).toBeCloseTo(r.pass().aos, 0); expect(r.g.linkPrediction('phone')).toBeNull();
+    const cable = make(false); cable.state(cable.pass().mid);
+    expect(cable.g.linkPrediction('sim')).toBeNull();
+  });
+
   it('gives the symbol error rate for coded frames, and takes extra noise from outside', () => {
     const r = make(); const { mid, aos } = r.pass(); r.state(mid);
     const radio = (r.g as any).t.sim.radio, rate = (d: 'up' | 'down') => radio.symbolErrorRate(d) as number, margin = () => r.snap().instructor!.link!.now!.downMarginDb!;
