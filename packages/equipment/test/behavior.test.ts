@@ -60,7 +60,7 @@ describe('Gpsdo', () => {
     clock.step(3600 * 60);
     run(1);
     expect(unit.state.holdoverError).toBeCloseTo(1.67, 2);
-    expect(codes(unit)).toEqual(['gpsdo.gnss-lost', 'gpsdo.holdover']);
+    expect(codes(unit)).toEqual(['gpsdo.not-locked', 'gpsdo.gnss-lost', 'gpsdo.holdover']);
   });
 
   it('reaches the same holdover and satellite state across a time skip as by stepping', () => {
@@ -90,6 +90,101 @@ describe('Gpsdo', () => {
     run(1);
     expect(unit.outputs).toMatchObject({ isPresent: false, condition: 'off', fractionalFrequencyError: 0 });
     expect(unit.conditions()).toEqual([]);
+  });
+});
+
+describe('Gpsdo holdover', () => {
+  const losses: [string, (u: Gpsdo) => void][] = [
+    ['the GNSS signal drops', (u) => u.setGnssSignalPresent(false)],
+    ['the GNSS switch goes down', (u) => u.setGnssSwitch(false)],
+  ];
+
+  it.each(losses)('is not locked or stable when %s', (_, lose) => {
+    const { unit, run } = gpsdo();
+    run(20);
+    lose(unit);
+    run(20);
+    expect(unit.state).toMatchObject({ isLocked: false, isInHoldover: true, lockDuration: 0 });
+    expect(unit.outputs).toMatchObject({ isStable: false, condition: 'holdover' });
+    expect(codes(unit)).toEqual(['gpsdo.not-locked', 'gpsdo.gnss-lost', 'gpsdo.holdover']);
+  });
+
+  it('keeps counting operating hours through a signal outage', () => {
+    const { unit, run } = gpsdo();
+    unit.setGnssSignalPresent(false);
+    run(3600);
+    expect(unit.state.operatingHours).toBeCloseTo(7, 2);
+    expect(unit.state.satelliteCount).toBe(0);
+  });
+
+  it.each([true, false])('loads a save that was locked and in holdover at once (with timers: %s)', (hasMemory) => {
+    const { ctx, clock } = context();
+    const source = new Gpsdo(ctx);
+    source.setGnssSignalPresent(false);
+    const { memory } = source.snapshot();
+    delete memory.holdsOperatingHours;
+    const state = { ...source.state, isLocked: true, lockDuration: 40 };
+    const unit = new Gpsdo(ctx, state, hasMemory ? memory : undefined);
+    const restored = new Gpsdo(ctx);
+    restored.restore({ state, memory: hasMemory ? memory : undefined });
+    for (const u of [unit, restored]) expect(u.state).toMatchObject({ isLocked: false, lockDuration: 0, isInHoldover: true });
+    for (let n = 0; n < 600 * 60; n++) {
+      clock.step();
+      unit.update({ disturbance: null });
+    }
+    expect(unit.state.holdoverDuration).toBe(600);
+    expect(unit.state.operatingHours).toBeCloseTo(6 + 600 / 3600, 2);
+    expect(unit.referenceCondition()).toBe('holdover');
+  });
+
+  it('does not enter holdover from an outage before the first lock', () => {
+    const { unit, run } = gpsdo({ isLocked: false, warmupTimeRemaining: 3, temperature: 40 });
+    unit.setGnssSignalPresent(false);
+    run(10);
+    expect(unit.state).toMatchObject({ isLocked: false, isInHoldover: false, holdoverDuration: 0, holdoverError: 0 });
+  });
+
+  it('keeps the holdover through switch moves and repeated calls during an outage', () => {
+    const { unit, run } = gpsdo();
+    unit.setGnssSignalPresent(false);
+    run(100);
+    for (const move of [false, false, true, true]) {
+      unit.setGnssSwitch(move);
+      unit.setGnssSignalPresent(false);
+      run(10);
+      expect(unit.state.isInHoldover).toBe(true);
+    }
+    expect(unit.state.holdoverDuration).toBe(140);
+    expect(unit.state.holdoverError).toBeCloseTo((140 * 1.67) / 3600, 9);
+    unit.setGnssSignalPresent(true);
+    expect(unit.state).toMatchObject({ isLocked: true, isInHoldover: false, holdoverError: 0 });
+  });
+
+  it.each(losses)('counts a new holdover from zero after %s again', (_, lose) => {
+    const { unit, run } = gpsdo({ agingRate: 1 });
+    lose(unit);
+    run(1000);
+    const first = unit.state.holdoverError;
+    unit.setGnssSignalPresent(true);
+    unit.setGnssSwitch(true);
+    run(10);
+    expect(unit.state.isLocked).toBe(true);
+    expect(unit.state.holdoverDuration).toBeGreaterThanOrEqual(1000);
+    lose(unit);
+    expect(unit.state).toMatchObject({ holdoverDuration: 0, holdoverError: 0 });
+    run(1000);
+    expect(unit.state.holdoverDuration).toBe(1000);
+    expect(unit.state.holdoverError).toBeCloseTo(first, 9);
+  });
+
+  it('integrates the signed frequency error and judges the limit by magnitude', () => {
+    const { unit, run, clock } = gpsdo({ agingRate: -10 });
+    unit.setGnssSignalPresent(false);
+    clock.step(36000 * 60);
+    run(1);
+    expect(unit.state.holdoverError).toBeLessThan(-30);
+    expect(unit.outputs.timeErrorUs).toBe(unit.state.holdoverError);
+    expect(unit.conditions()).toContainEqual({ code: 'gpsdo.holdover-near-limit', errorUs: unit.state.holdoverError });
   });
 });
 

@@ -165,6 +165,21 @@ describe('RfFrontEnd', () => {
     expect(rf.gpsdo.isGnssOutage).toBe(false);
   });
 
+  it('keeps the converters locked to the 10 MHz through holdover', () => {
+    const { clock, rf } = rig();
+    const run = (seconds: number, isAvailable: boolean) => {
+      for (let n = seconds * 60; n > 0; n--) {
+        clock.step();
+        rf.update(toInput(newWorld(), isAvailable));
+      }
+    };
+    run(10, true);
+    expect([rf.states.lnb.isExtRefLocked, rf.states.buc.isExtRefLocked]).toEqual([true, true]);
+    run(10, false);
+    expect(rf.states.gpsdo).toMatchObject({ isLocked: false, isInHoldover: true });
+    expect([rf.states.lnb.isExtRefLocked, rf.states.buc.isExtRefLocked]).toEqual([true, true]);
+  });
+
   it('continues identically from a save taken at any point of the session', () => {
     const view = (station: ReturnType<typeof rig>['rf']) =>
       roundTrip({ sample: sample(station), conditions: station.conditions(), outputs: station.tapOutputs, snapshot: station.snapshot() });

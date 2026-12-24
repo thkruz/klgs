@@ -54,3 +54,24 @@ describe('GPSDO warm-up duration', () => {
     expect(new Gpsdo(context().ctx, state, memory).state.warmupDurationS).toBe(20);
   });
 });
+
+describe('a repeated switch-on command', () => {
+  it('leaves a running, locked unit alone', () => {
+    const { ctx } = context();
+    const gpsdo = new Gpsdo(ctx);
+    const before = gpsdo.snapshot();
+    gpsdo.setPower(true);
+    expect(gpsdo.snapshot()).toEqual(before);
+    gpsdo.setGnssSwitch(true);
+    expect(gpsdo.snapshot()).toEqual(before);
+    expect(gpsdo.outputs.condition).toBe('locked');
+  });
+
+  it('keeps a holdover under way', () => {
+    const { ctx } = context();
+    const gpsdo = new Gpsdo(ctx);
+    gpsdo.setGnssSignalPresent(false);
+    gpsdo.setPower(true);
+    expect(gpsdo.outputs.condition).toBe('holdover');
+  });
+});
