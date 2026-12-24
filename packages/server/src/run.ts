@@ -1,9 +1,11 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { WHITE_SANDS_STATION } from '@klgs/passes';
 import { startServer } from './app';
 import type { HostRoutes } from './app';
 import type { NetworkExtras } from './commandNetwork';
+import type { GroundSite } from './ground';
 import { StartError } from './startError';
 import { Station } from './station';
 
@@ -22,6 +24,16 @@ export interface RunOptions {
   networkExtras?: NetworkExtras;
 }
 
+/** Ground sites that KLGS_SITES can add to the first one. */
+const SITES: GroundSite[] = [{ id: 'white-sands', station: WHITE_SANDS_STATION }];
+function siteList(names = ''): GroundSite[] {
+  return names.split(',').map((n) => n.trim()).filter(Boolean).map((name) => {
+    const site = SITES.find((s) => s.id === name);
+    if (!site) { console.error(`KLGS_SITES: there is no site "${name}". Known: ${SITES.map((s) => s.id).join(', ')}.`); process.exit(1); }
+    return site;
+  });
+}
+
 /** Starts the ground server from the environment and stops it on SIGINT or SIGTERM. */
 export async function run(opts: RunOptions = {}) {
   const env = process.env;
@@ -38,6 +50,7 @@ export async function run(opts: RunOptions = {}) {
     // (also needs KLSAT_SCHEDULE_FILE when its mission.json lacks the schedule)
     newSession: env.KLSAT_NEW_SESSION === '1', listenS: env.KLSAT_LISTEN_S ? Number(env.KLSAT_LISTEN_S) : undefined,
     resumeSession: env.KLSAT_RESUME_SESSION || undefined, network: env.KLSAT_NETWORK === '1', routes: opts.routes, networkExtras: opts.networkExtras,
+    furtherSites: siteList(env.KLGS_SITES),
   }).catch((e: unknown) => {
     // The text says what to do; a stack would hide it.
     if (!(e instanceof StartError)) throw e;

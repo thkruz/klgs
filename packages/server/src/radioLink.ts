@@ -3,10 +3,10 @@ import { FIRST_SITE_ID } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
 import { advance, frameChance, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
-import { ContactRecorder, S_BAND_LEO_STATION, StationSite } from '@klgs/station';
+import { CONTACTS_KEPT, ContactRecorder, S_BAND_LEO_STATION, StationSite } from '@klgs/station';
 import type { ContactRecorderSnapshot, GroundStation, GroundStationConfig, GroundStationOutput, LinkPrediction, ResourceEvent, ResourceView, SiteSaved } from '@klgs/station';
 import type { LinkTruthView, RadioView, SiteView } from '@klgs/mission/api';
-import type { PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
+import type { ContactRecord, PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
 import { CODED_UPLINK_EBN0_DB, SitePath } from './sitePath';
 
 export type LinkDirection = 'down' | 'up';
@@ -36,6 +36,9 @@ const predictedPasses = ({ startIso }: ScheduleMeta, passes: ScheduleMeta['passe
 
 interface Now { craft: CraftState; geometry: LinkGeometry; link: LinkState; station: GroundStationOutput; up: Direction | null }
 
+/** The contacts of each site have their own range of numbers, so a number names one contact of one site. */
+const CONTACT_RANGE = 1_000_000;
+
 /** One site with what is its own: equipment, path to the craft, contact record and the noise at its receiver. */
 interface Unit { id: string; site: StationSite; path: SitePath; contacts: ContactRecorder; noiseDownDb: number }
 
@@ -59,6 +62,15 @@ export class RadioLink {
   get station(): GroundStation { return this.unit.site.station; }
   /** The station's own clock: mission time by which it points the dish. */
   get missionTimeMs() { return this.unit.site.missionTimeMs; }
+  /** The contacts of all sites, newest first. With several sites each says which one it is. */
+  contacts(max = CONTACTS_KEPT): ContactRecord[] {
+    if (this.units.length === 1) return this.unit.contacts.records(max);
+    const startMs = (c: ContactRecord) => c.predicted?.aosMs ?? c.measured.aosMs ?? 0;
+    return this.units.flatMap((u) => u.contacts.records(max).map((c) => ({ ...c, site: u.id }))).sort((a, b) => startMs(b) - startMs(a)).slice(0, max);
+  }
+  /** The answer counts at every site that sent the command. */
+  commandAnswered(commandId: number, isRejected: boolean) { for (const u of this.units) u.contacts.commandAnswered(commandId, isRejected); }
+
   /** The contact record of the selected site. */
   get contactRecorder(): ContactRecorder { return this.unit.contacts; }
   /** Extra noise at the craft's receiver from outside the model, in dB of lost Eb/N0: the same for whichever site transmits. */
@@ -77,7 +89,7 @@ export class RadioLink {
     for (const { id, config: own } of further) {
       if (this.units.some((u) => u.id === id)) throw new RangeError(`two sites have the id ${id}`);
       const kept = saved?.sites?.[id];
-      this.units.push({ id, site: new StationSite(`${seed} ${id}`, now, own, kept), path: new SitePath(), contacts: new ContactRecorder(kept?.contacts), noiseDownDb: 0 });
+      this.units.push({ id, site: new StationSite(`${seed} ${id}`, now, own, kept), path: new SitePath(), contacts: new ContactRecorder(kept?.contacts ?? { nextId: this.units.length * CONTACT_RANGE + 1, entries: [] }), noiseDownDb: 0 });
     }
     this.selection = Math.max(0, this.units.findIndex((u) => u.id === saved?.selected));
   }
@@ -227,12 +239,17 @@ export class RadioLink {
 
   /**
    * Simulation hook: extra noise at one receiver, as a loss of Eb/N0 in dB. It stays until it is set again, and the operators
-   * see it only by its effects. `down` is local noise at the selected site's receiver, `up` is noise at the spacecraft.
+   * see it only by its effects. `down` is local noise at the receiver of one site, else of the
+   * selected one; `up` is noise at the spacecraft.
    */
-  setNoise(direction: LinkDirection, db: number) {
+  setNoise(direction: LinkDirection, db: number, site = this.selectedSite) {
     if (!Number.isFinite(db) || db < 0) throw new RangeError('extra noise is 0 dB or more');
     if (direction === 'up') this.upNoiseDb = db;
-    else this.unit.noiseDownDb = db;
+    else {
+      const unit = this.units.find((u) => u.id === site);
+      if (!unit) throw new RangeError(`unknown site ${site}`);
+      unit.noiseDownDb = db;
+    }
     this.cached = null;
   }
 

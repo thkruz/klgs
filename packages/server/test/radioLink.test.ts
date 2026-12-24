@@ -2,17 +2,18 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
+import { KLSAT_TLE, OrbitModel, WHITE_SANDS_STATION } from '@klgs/passes';
 import { OPCODE, SequenceCounter, decode, encode } from '@klgs/mission-klsat/codec';
 import type { Command, Packet } from '@klgs/mission-klsat/codec';
 import { Ground } from '../src/ground';
+import type { GroundOptions } from '../src/ground';
 
 const hello = JSON.parse(JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')).find((f: any) => f.name === 'hello-sim-klsat-2').text);
 const model = new OrbitModel(KLSAT_TLE);
 
-function rig(radio = true, earlier?: { dir: string; utcMs: number }) {
+function rig(radio = true, earlier?: { dir: string; utcMs: number }, options: Partial<GroundOptions> = {}) {
   const dir = earlier?.dir ?? mkdtempSync(join(tmpdir(), 'klsat-rl-')); let t = earlier?.utcMs ?? Date.UTC(2026, 11, 19, 6);
-  const g = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t });
+  const g = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t, ...options });
   const sent: (string | Uint8Array)[] = []; const seq = new SequenceCounter();
   const link = { send: (d: any) => { sent.push(d); }, close: () => undefined };
   g.flightConnected('sim', link);
@@ -36,9 +37,9 @@ function rig(radio = true, earlier?: { dir: string; utcMs: number }) {
   };
   const received = () => snap().interfaces.targets.find((x) => x.target === 'sim')!.packetsRx;
   const pass = () => { const c = info(); const p = c.currentMeta.passes[0]; return { aos: c.current.startUtcMs + p.aosS * 1000, mid: c.current.startUtcMs + ((p.aosS + p.losS) / 2) * 1000, los: c.current.startUtcMs + p.losS * 1000 }; };
-  return { g, dir, now: () => t, sent, seq, text, snap, state, att, hk, received, pass, step: (ms: number) => { t += ms; }, commands: () => sent.filter((d): d is Uint8Array => typeof d !== 'string').map((d) => decode(d) as Command) };
+  return { g, dir, info, now: () => t, sent, seq, text, snap, state, att, hk, received, pass, step: (ms: number) => { t += ms; }, commands: () => sent.filter((d): d is Uint8Array => typeof d !== 'string').map((d) => decode(d) as Command) };
 }
-const rigs: ReturnType<typeof rig>[] = []; const make = (radio?: boolean, earlier?: Parameters<typeof rig>[1]) => { const r = rig(radio, earlier); rigs.push(r); return r; };
+const rigs: ReturnType<typeof rig>[] = []; const make = (...args: Parameters<typeof rig>) => { const r = rig(...args); rigs.push(r); return r; };
 afterAll(() => { for (const r of rigs) rmSync(r.dir, { recursive: true, force: true }); });
 
 describe('the modeled radio link in a ground session', () => {
@@ -519,5 +520,78 @@ describe('the station functions in a ground session', () => {
 
   it('gives no functions without a modeled station', () => {
     expect(make(false).snap().view).not.toHaveProperty('resources');
+  });
+});
+
+describe('a second ground site in a ground session', () => {
+  type Message = Parameters<Ground['handleMessage']>[1];
+  const WS = 'white-sands';
+  const two = { furtherSites: [{ id: WS, station: WHITE_SANDS_STATION }] };
+  const select = (site: unknown) => ({ type: 'station_select', site }) as Message;
+  const fly = (r: ReturnType<typeof make>, toMs: number) => { for (; r.now() < toMs; r.step(1000)) { r.state(r.now()); r.hk(); r.g.radioTick(); } };
+  /** The first pass of White Sands that is not over at the start. */
+  const west = (r: ReturnType<typeof make>) => {
+    const c = r.info(); const p = c.currentMeta.sites[1].passes.find((x: { aosS: number }) => x.aosS > 300);
+    return { aos: c.current.startUtcMs + p.aosS * 1000, los: c.current.startUtcMs + p.losS * 1000 };
+  };
+  const radiating = (r: ReturnType<typeof make>) => r.snap('operator').view!.sites!.filter((v) => v.radiates).map((v) => v.id);
+
+  it('shows both sites, and only then', () => {
+    const r = make(true, undefined, two); r.state(r.now());
+    expect(r.snap('operator').view!.sites!.map(({ id, name, radiates }) => ({ id, name, radiates }))).toEqual([
+      { id: 'primary', name: r.info().currentMeta.station.name, radiates: true }, { id: WS, name: WHITE_SANDS_STATION.name, radiates: false }]);
+    const one = make(); one.state(one.now());
+    expect(one.snap('operator').view).not.toHaveProperty('sites'); expect(one.info().currentMeta.sites).toBeUndefined();
+    expect(one.g.handleMessage('operator', select(WS), 'COMMS')).toBe('there is no such ground site');
+  });
+
+  it('hands over for COMMS, FLIGHT and the instructor only, and refuses a site that does not exist', () => {
+    const r = make(true, undefined, two); r.state(r.now());
+    for (const position of ['CYBER', 'WALL'] as const) expect(r.g.handleMessage('operator', select(WS), position)).not.toBeNull();
+    expect(radiating(r)).toEqual(['primary']);
+    for (const bad of ['elsewhere', 7, undefined]) expect(r.g.handleMessage('operator', select(bad), 'COMMS')).not.toBeNull();
+    expect(r.g.handleMessage('operator', select(WS), 'COMMS')).toBeNull(); expect(radiating(r)).toEqual([WS]);
+    expect(r.g.handleMessage('operator', select('primary'), 'FLIGHT')).toBeNull(); expect(radiating(r)).toEqual(['primary']);
+    expect(r.g.handleMessage('instructor', select(WS))).toBeNull(); expect(radiating(r)).toEqual([WS]);
+  });
+
+  it('keeps the contacts of both sites apart, also over an upload and a restart', () => {
+    const r = make(true, undefined, two); r.g.handleMessage('instructor', { type: 'schedule_send' } as never);
+    const { aos, los } = west(r); r.step(aos - 200_000 - r.now()); r.state(r.now());
+    r.g.handleMessage('operator', select(WS), 'COMMS');
+    fly(r, (aos + los) / 2);
+    const ping = r.g.command('operator', { type: 'command', name: 'PING' } as never)!;
+    r.g.flightBinary('sim', encode({ kind: 'verification', seq: r.seq.next(9), utcMs: r.now(), playback: false, commandId: ping.commandId, stage: 2, reason: 0, payload: { type: 'none' } } as never));
+    fly(r, los + 200_000);
+    const contacts = r.snap('operator').view!.contacts!; const own = contacts.find((c) => c.site === WS)!;
+    expect(own.downlinkFrames.received).toBeGreaterThan(100); expect(own.commands).toMatchObject({ sent: 1, acknowledged: 1 });
+    expect(new Set(contacts.map((c) => c.id)).size).toBe(contacts.length); expect(contacts.every((c) => c.site)).toBe(true);
+    expect(r.g.passRecord('sim')!.contacts).toEqual(contacts);
+    r.g.handleMessage('instructor', { type: 'schedule_send' } as never);
+    expect(r.g.passRecord('sim')!.contacts!.filter((c) => !c.open)).toEqual([]);
+    r.g.close(); const second = make(true, { dir: r.dir, utcMs: r.now() }, two);
+    second.state(second.now());
+    expect(radiating(second)).toEqual([WS]); expect(second.snap().view!.contacts!.find((c) => c.id === own.id)).toEqual(own);
+    expect(second.g.passRecord('sim')!.contacts!.filter((c) => !c.open)).toEqual([]);
+  });
+
+  it('leaves the extra noise at the site where it began, over a handover and a new connection', () => {
+    const r = make(true, undefined, two); const { mid } = r.pass(); r.step(mid - 60_000 - r.now()); fly(r, mid);
+    const margin = () => r.snap('operator').view!.sites![0]!.marginDb;
+    const quiet = margin()!;
+    r.g.linkInterference('sim', { downDb: 3 }); expect(margin()).toBeCloseTo(quiet - 3, 1);
+    r.g.handleMessage('operator', select(WS), 'COMMS'); r.text(hello); r.state(r.now()); r.step(1000); r.state(r.now());
+    expect(margin()!).toBeLessThan(quiet - 2);
+    r.g.handleMessage('operator', select('primary'), 'COMMS'); expect(margin()!).toBeLessThan(quiet - 2);
+    r.g.handleMessage('operator', select(WS), 'COMMS'); r.g.linkInterference('sim', { downDb: 0 });
+    expect(margin()!).toBeGreaterThan(quiet - 1);
+  });
+
+  it('has the passes of both sites in every schedule that the ground makes', () => {
+    const r = make(true, undefined, two); r.state(r.now());
+    expect(r.g.handleMessage('instructor', { type: 'schedule_generate', options: { rate: 1 } } as never)).toBeNull();
+    expect(r.info().pendingMeta.sites).toHaveLength(2);
+    expect(r.g.handleMessage('instructor', { type: 'time_set', utcMs: r.now() + 86_400_000 } as never)).toBeNull();
+    expect(r.info().currentMeta.sites).toHaveLength(2);
   });
 });

@@ -164,7 +164,10 @@ One control center can use several sites for one spacecraft. All of them follow 
 - `RadioLink` in `packages/server` takes the further sites with their equipment configuration. Positions and passes come from the schedule by id. Each site has its own equipment, random numbers and contact record, and the saved state keeps them and the selection.
 - `selectSite` hands over. `siteViews` gives for each site what the ground can know: signal, margin, dish and the next pass.
 - A frame arrives on the ground if at least one site receives it, with one draw against the combined chance. The symbol error rate is that of the best site, which ignores the small gain of combining. Extra noise on the downlink is local to the selected site's receiver.
-- The server does not offer this yet.
+- `furtherSites` of a ground session, or `KLGS_SITES=white-sands` for the server, adds sites. Every schedule that the ground makes then has their passes. The view field `sites` shows them; it is absent with one site.
+- The message `station_select` hands over (FLIGHT, COMMS or the instructor). It needs no pass: a site can be selected before its AOS.
+- `contacts` has the contacts of all sites, and each says its `site`. Their numbers do not repeat between sites.
+- Tracking data, the margin log and the link prediction are those of the selected site.
 
 ## Contact record
 
