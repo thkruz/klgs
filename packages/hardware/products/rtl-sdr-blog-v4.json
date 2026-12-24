@@ -1,0 +1,205 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "rtl-sdr-blog-v4",
+  "name": "RTL-SDR Blog V4",
+  "maker": "RTL-SDR Blog",
+  "category": "sdr",
+  "sources": {
+    "datasheet": {
+      "title": "RTL-SDR Blog V4 Datasheet",
+      "url": "https://www.rtl-sdr.com/wp-content/uploads/2024/12/RTLSDR_V4_Datasheet_V_1_0.pdf",
+      "revision": "1.0",
+      "read": "2026-12-23"
+    },
+    "driver": {
+      "title": "RTL-SDR Blog driver, src/librtlsdr.c and src/tuner_r82xx.c",
+      "url": "https://github.com/rtlsdrblog/rtl-sdr-blog",
+      "revision": "81c394da3c97542734d16899d8b34c2fb62d76ba",
+      "read": "2026-12-23"
+    },
+    "librtlsdr": {
+      "title": "librtlsdr, src/librtlsdr.c",
+      "url": "https://github.com/osmocom/rtl-sdr/blob/master/src/librtlsdr.c",
+      "revision": "797f8143266d983c56d8f35d2d442527529dd8a5",
+      "read": "2026-12-23"
+    }
+  },
+  "usb": {
+    "ids": [
+      {
+        "vendorId": "0bda",
+        "productId": "2838"
+      }
+    ],
+    "source": "librtlsdr",
+    "names": {
+      "value": {
+        "manufacturer": "RTLSDRBlog",
+        "product": "Blog V4"
+      },
+      "basis": "stated",
+      "source": "driver"
+    }
+  },
+  "radio": {
+    "receiveChannels": {
+      "value": 1,
+      "basis": "assumed",
+      "note": "An RTL2832U stick has one receiver."
+    },
+    "transmits": {
+      "value": false,
+      "basis": "stated",
+      "source": "datasheet"
+    },
+    "tuning": [
+      {
+        "minHz": 28800000,
+        "maxHz": 1766000000,
+        "by": "tuner",
+        "basis": "stated",
+        "source": "datasheet"
+      },
+      {
+        "minHz": 500000,
+        "maxHz": 28800000,
+        "by": "upconverter",
+        "basis": "stated",
+        "source": "datasheet",
+        "note": "Mixed up by 28.8 MHz inside the stick."
+      }
+    ],
+    "sampleRatesHz": {
+      "value": [
+        {
+          "min": 225001,
+          "max": 300000
+        },
+        {
+          "min": 900001,
+          "max": 3200000
+        }
+      ],
+      "basis": "stated",
+      "source": "librtlsdr"
+    },
+    "usableRateHz": {
+      "value": 2560000,
+      "basis": "stated",
+      "source": "datasheet"
+    },
+    "resolutionBits": {
+      "value": 8,
+      "basis": "stated",
+      "source": "datasheet"
+    },
+    "sampleFormat": {
+      "value": "cu8",
+      "basis": "stated",
+      "source": "librtlsdr",
+      "note": "The driver hands on unsigned bytes, I then Q."
+    },
+    "gainStages": {
+      "value": [
+        {
+          "name": "tuner",
+          "stepsDb": [
+            0,
+            0.9,
+            1.4,
+            2.7,
+            3.7,
+            7.7,
+            8.7,
+            12.5,
+            14.4,
+            15.7,
+            16.6,
+            19.7,
+            20.7,
+            22.9,
+            25.4,
+            28.0,
+            29.7,
+            32.8,
+            33.8,
+            36.4,
+            37.2,
+            38.6,
+            40.2,
+            42.1,
+            43.4,
+            43.9,
+            44.5,
+            48.0,
+            49.6
+          ]
+        }
+      ],
+      "basis": "stated",
+      "source": "librtlsdr",
+      "note": "Gain of the tuner as the driver counts it, relative to its lowest step. Not an absolute gain."
+    },
+    "basebandFiltersHz": {
+      "value": null,
+      "basis": "not-stated"
+    },
+    "tuner": {
+      "value": "R828D",
+      "basis": "stated",
+      "source": "datasheet"
+    },
+    "clockErrorPpm": {
+      "value": 1,
+      "basis": "stated",
+      "source": "datasheet"
+    }
+  },
+  "antennaPower": {
+    "value": {
+      "volts": 4.5,
+      "maxMilliamps": 180
+    },
+    "basis": "stated",
+    "source": "datasheet",
+    "note": "Off until software switches it on."
+  },
+  "supplyMilliamps": {
+    "value": {
+      "min": 250,
+      "max": 270
+    },
+    "basis": "stated",
+    "source": "datasheet"
+  },
+  "modelSources": [
+    "datasheet"
+  ],
+  "model": {
+    "kind": "receiver",
+    "ports": [
+      {
+        "id": "ANT",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "RF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          0.5,
+          1766
+        ],
+        "required": true
+      },
+      {
+        "id": "USB",
+        "connector": "USB-A",
+        "gender": "male",
+        "signalClass": "usb",
+        "direction": "bidirectional",
+        "required": true
+      }
+    ],
+    "paths": []
+  }
+}
