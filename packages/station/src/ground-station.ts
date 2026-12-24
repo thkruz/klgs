@@ -135,6 +135,7 @@ export class GroundStation {
       power: {
         source: power.source, mainsAvailable: !power.hasFault('mains'), generator: power.generator,
         batteryPercent: Math.round(power.batteryCharge * 100), equipmentPowered: power.isPlantPowered,
+        ...(power.loads.length > 0 ? { loads: power.loads } : {}),
       },
       dish: this.mount.view(),
       rain: this.weather.gaugeReading(),
