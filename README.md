@@ -84,6 +84,7 @@ Set `KLSAT_NETWORK=1` to send commands through a simulated ground network: signe
 
 - When the mains goes out, the battery of the UPS carries the whole site and the generator starts. The generator takes over after 15 s, fills the battery and stops when the mains is back.
 - A full battery lasts 10 minutes and takes 4 hours to fill. `sitePower` in the configuration changes these times.
+- Everything on the site is one load behind the UPS unless `sitePower.loads` names separate loads, each with a draw. `station.power.setLoad(name, on)` sheds or restores one. The battery then lasts in proportion to the draw still on. The times above are with all loads on. A shed load changes only the battery: it does not switch a device of the station off. No server message sheds a load yet.
 - With an empty battery and no generator, the equipment and the dish lose their power. When the power returns, the switches are where they were, the converter locks again and the dish drives start up.
 - The run file carries the charge, the faults and a generator that is starting.
 
