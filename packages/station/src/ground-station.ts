@@ -9,8 +9,8 @@ import type { FrontEndSnapshot, ReceiveSettings, TransmitSettings } from './fron
 import { downlinkReading, linkCarrier } from './link';
 import type { Channel, DownlinkReading } from './link';
 import { SitePower } from './site-power';
-import type { SitePowerConfig, SitePowerSnapshot } from './site-power';
-import { STATION_FAULTS } from './types';
+import type { SiteDevice, SitePowerConfig, SitePowerSnapshot } from './site-power';
+import { LOAD_OFF, STATION_FAULTS } from './types';
 import type { ReceiveChainView, StationEquipmentView, StationFault, StationSwitch, StationTruthView } from './types';
 import { Weather } from './weather';
 import type { WeatherConfig, WeatherSnapshot } from './weather';
@@ -108,7 +108,7 @@ export class GroundStation {
     this.antenna = new Antenna(ctx, config.dish);
     this.environment = new PathEnvironment(ctx, config.path);
     this.mount = new DishMount(ctx, config.pedestal);
-    this.front = new StationFrontEnd(ctx, config.receive, config.transmit);
+    this.front = new StationFrontEnd(ctx, config.receive, config.transmit, (device) => this.power.shedLoadOf(device) === null);
     this.weather = new Weather(ctx, config.weather);
     this.power = new SitePower(ctx, config.sitePower);
     if (saved) this.restore(saved);
@@ -124,20 +124,26 @@ export class GroundStation {
   }
 
   receiveView(): ReceiveChainView {
-    return this.front.receiveView();
+    const view = this.front.receiveView();
+    return { ...view, conditions: [...view.conditions, ...this.loadOff('lnb')] };
+  }
+
+  private loadOff(...devices: SiteDevice[]): string[] {
+    return devices.some((d) => this.power.shedLoadOf(d) !== null) ? [LOAD_OFF] : [];
   }
 
   /** What the station's own panels show, apart from the receive chain. */
   equipmentView(): StationEquipmentView {
     const { power } = this;
+    const transmit = this.front.transmitView(), dish = this.mount.view();
     return {
-      transmit: this.front.transmitView(),
+      transmit: { ...transmit, conditions: [...transmit.conditions, ...this.loadOff('buc', 'hpa')] },
       power: {
         source: power.source, mainsAvailable: !power.hasFault('mains'), generator: power.generator,
         batteryPercent: Math.round(power.batteryCharge * 100), equipmentPowered: power.isPlantPowered,
         ...(power.loads.length > 0 ? { loads: power.loads } : {}),
       },
-      dish: this.mount.view(),
+      dish: { ...dish, conditions: [...dish.conditions, ...this.loadOff('pedestal')] },
       rain: this.weather.gaugeReading(),
     };
   }
@@ -150,13 +156,14 @@ export class GroundStation {
 
   /** An operator's switch. `mute` is on when the converter is muted. False: refused. */
   setSwitch(device: StationSwitch, isOn: boolean): boolean {
-    if (device !== 'mute') return this.front.setSwitch(device, isOn);
+    if (device !== 'mute') return !(isOn && this.power.shedLoadOf(device) !== null) && this.front.setSwitch(device, isOn);
     this.front.setMuted(isOn);
     return true;
   }
 
   /** False: refused, because the dish has no power or its control unit is broken or still starts up. */
   setDishMode(mode: 'stow' | 'track'): boolean {
+    if (this.power.shedLoadOf('pedestal') !== null) return false;
     return mode === 'stow' ? this.mount.stow() : this.mount.track();
   }
 
@@ -179,7 +186,7 @@ export class GroundStation {
     const isPlantPowered = hasSitePower && (input.isPlantPowered ?? true);
     this.front.start({ uplinkHz: input.uplinkHz, isPlantPowered });
     if (input.predict) {
-      this.mount.update(input.predict, { hasSupply: isPlantPowered, beamwidthDeg: beamwidthDeg(dish, dishReferenceHz(dish)), patternLossDb: (off) => this.antenna.pointingLossDb(off) });
+      this.mount.update(input.predict, { hasSupply: isPlantPowered && this.power.shedLoadOf('pedestal') === null, beamwidthDeg: beamwidthDeg(dish, dishReferenceHz(dish)), patternLossDb: (off) => this.antenna.pointingLossDb(off) });
     }
     const pointingErrorDeg = target && this.mount.pedestal.separationDeg(target.direction);
     this.propagate({ ...input, isPlantPowered }, pointingErrorDeg ?? 0);

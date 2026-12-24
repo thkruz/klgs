@@ -737,6 +737,8 @@ export type ClientMessage =
   /** The ground station's equipment (FLIGHT, COMMS or the instructor). `mute` is on when the converter sends nothing. */
   | { type: 'station_switch'; device: StationSwitch; on: boolean; target?: 'sim' | 'phone' }
   | { type: 'station_dish'; mode: 'stow' | 'track'; target?: 'sim' | 'phone' }
+  /** Shed (`on` false) or restore a load behind the UPS, named as in `stationEquipment.power.loads` (FLIGHT, COMMS or the instructor). */
+  | { type: 'station_load'; load: string; on: boolean; target?: 'sim' | 'phone' }
   /** Break or repair a part of the ground station, and start or stop a shower over it (instructor). */
   | { type: 'station_fault'; fault: StationFault; active: boolean; target?: 'sim' | 'phone' }
   | { type: 'station_rain'; action: 'start' | 'stop'; peakMmH?: number; durationS?: number; target?: 'sim' | 'phone' }

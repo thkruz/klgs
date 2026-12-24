@@ -4,6 +4,7 @@ import type { GasLoss } from '@klgs/rf-environment';
 import { P676_MIN_GHZ, gasSlantAttenuation } from 'ootk';
 import type { Degrees, Hertz } from 'ootk';
 import type { GroundStationConfig } from './ground-station';
+import { DEFAULT_SITE_POWER } from './site-power';
 
 /**
  * Clear-sky gas loss from ITU-R P.676-13 Annex 1 in the global mean reference atmosphere, for a station at sea level.
@@ -41,6 +42,18 @@ export const S_BAND_LEO_STATION: Readonly<GroundStationConfig> = Object.freeze({
     polarization: 'RHCP', modemDbm: -20,
     buc: { loMHz: 1000, filterHz: [2025e6, 2110e6], gainDb: 25, saturationDbm: 15 },
     hpa: { type: 'sspa', p1dbDbm: 45.5, smallSignalGainDb: 50, backOffDb: 5 },
+  },
+  // Assumed, all of them: the draws of the loads and of what stays on (the frequency reference and the control
+  // computers), in watts. Only the parts of the sum count: with everything on the battery lasts `batteryRunMs`.
+  sitePower: {
+    ...DEFAULT_SITE_POWER,
+    baseDraw: 300,
+    loads: [
+      { name: 'Transmitter', draw: 250, feeds: ['buc', 'hpa'] },
+      { name: 'Receiver', draw: 50, feeds: ['lnb'] },
+      { name: 'Dish drive', draw: 400, feeds: ['pedestal'] },
+      { name: 'Building services', draw: 1000 },
+    ],
   },
   // Assumed: a rain height of 4 km for middle latitudes in summer. ITU-R P.839 gives a yearly mean from a map of the
   // 0 degree isotherm, not one summer value. 1 degree is the floor of the path calculation, chosen so that a pass is

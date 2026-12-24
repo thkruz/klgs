@@ -68,7 +68,7 @@ import { RadioLink } from './radioLink';
 import { TrackingRecorder } from './trackingRecorder';
 import type { RadioSaved } from './radioLink';
 import { ContactRecorder, DEFAULT_SHOWER } from '@klgs/station';
-import type { ContactRecord } from '@klgs/station';
+import type { ContactRecord, SiteDevice } from '@klgs/station';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
@@ -107,7 +107,7 @@ function writeDurably(path: string, data: Uint8Array) {
 }
 const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
 /** The messages that act on the modeled ground station. */
-type StationMessage = Extract<ClientMessage, { type: 'station_switch' | 'station_dish' | 'station_fault' | 'station_rain' }>;
+type StationMessage = Extract<ClientMessage, { type: 'station_switch' | 'station_dish' | 'station_load' | 'station_fault' | 'station_rain' }>;
 const byTarget = <T>(create: (id: TargetId) => T): Record<TargetId, T> => ({
   sim: create('sim'), phone: create('phone'), replay: create('replay'), bench: create('bench'), hackrf: create('hackrf'),
 });
@@ -1567,7 +1567,7 @@ export class Ground implements ReplayHost {
 
   // ---------- equipment of the modeled ground station ----------
   private isStationMessage(m: ClientMessage): m is StationMessage {
-    return m.type === 'station_switch' || m.type === 'station_dish' || m.type === 'station_fault' || m.type === 'station_rain';
+    return m.type === 'station_switch' || m.type === 'station_dish' || m.type === 'station_load' || m.type === 'station_fault' || m.type === 'station_rain';
   }
   private handleStation(role: Role, position: ConsolePosition, m: StationMessage, isReplay: boolean): string | null {
     const isInstructorOnly = m.type === 'station_fault' || m.type === 'station_rain';
@@ -1588,13 +1588,23 @@ export class Ground implements ReplayHost {
   }
   private applyStation(radio: RadioLink, m: StationMessage): string | null {
     const bad = 'bad arguments';
+    const shed = (device: SiteDevice) => {
+      const load = radio.station.power.shedLoadOf(device);
+      return load === null ? null : `the ${load} load is off`;
+    };
     switch (m.type) {
-      case 'station_switch':
+      case 'station_switch': {
         if (!STATION_SWITCHES.includes(m.device) || typeof m.on !== 'boolean') return bad;
+        const off = m.device !== 'mute' && m.on ? shed(m.device) : null;
+        if (off) return off;
         return radio.operate((s) => s.setSwitch(m.device, m.on)) ? null : 'the power amplifier does not start without the frequency converter';
+      }
+      case 'station_load':
+        if (typeof m.load !== 'string' || typeof m.on !== 'boolean') return bad;
+        return radio.operate((s) => s.power.setLoad(m.load, m.on)) ? null : bad;
       case 'station_dish':
         if (m.mode !== 'stow' && m.mode !== 'track') return bad;
-        return radio.operate((s) => s.setDishMode(m.mode)) ? null : 'the dish control does not answer';
+        return shed('pedestal') ?? (radio.operate((s) => s.setDishMode(m.mode)) ? null : 'the dish control does not answer');
       case 'station_fault':
         if (!STATION_FAULTS.includes(m.fault) || typeof m.active !== 'boolean') return bad;
         radio.operate((s) => s.setFault(m.fault, m.active));

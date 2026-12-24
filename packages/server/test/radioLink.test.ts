@@ -326,6 +326,26 @@ describe('the ground station under control', () => {
     fly(r, 60); expect(r.snap().view!.radio!.state).toBe('locked');
   });
 
+  it('sheds and restores a load for COMMS, FLIGHT and the instructor, and refuses what its load keeps off', () => {
+    const r = tracking(); const drop: Message = { type: 'station_load', load: 'Transmitter', on: false };
+    expect(r.g.handleMessage('operator', drop, 'CYBER')).toContain('belongs to COMMS');
+    expect(r.g.handleMessage('operator', drop, 'WALL')).toBe('the wall display is read-only');
+    expect(r.snap('operator').view!.stationEquipment!.power.loads![0]).toEqual({ name: 'Transmitter', on: true });
+    expect(r.g.handleMessage('operator', drop, 'COMMS')).toBeNull();
+    expect(r.g.handleMessage('operator', { ...drop, on: true }, 'FLIGHT')).toBeNull();
+    expect(r.g.handleMessage('instructor', drop)).toBeNull();
+    for (const device of ['buc', 'hpa'] as const) {
+      expect(r.g.handleMessage('operator', { type: 'station_switch', device, on: true }, 'COMMS')).toBe('the Transmitter load is off');
+    }
+    expect(r.g.handleMessage('operator', { type: 'station_switch', device: 'hpa', on: false }, 'COMMS')).toBeNull();
+    expect(r.g.handleMessage('operator', { type: 'station_load', load: 'Dish drive', on: false }, 'COMMS')).toBeNull();
+    expect(r.g.handleMessage('operator', { type: 'station_dish', mode: 'stow' }, 'COMMS')).toBe('the Dish drive load is off');
+    for (const m of [{ type: 'station_load', load: 'Lights', on: false }, { type: 'station_load', load: 'Receiver', on: 'no' }, { type: 'station_load', on: false }]) {
+      expect(r.g.handleMessage('instructor', m as unknown as Message), JSON.stringify(m)).toBe('bad arguments');
+    }
+    expect(r.snap('operator').view!.stationEquipment!.power.loads!.filter((l) => !l.on).map((l) => l.name)).toEqual(['Transmitter', 'Dish drive']);
+  });
+
   it('keeps a fault and a mute over a restart', () => {
     const first = tracking(); first.g.handleMessage('instructor', { type: 'schedule_send' });
     first.g.handleMessage('instructor', { type: 'station_fault', fault: 'mains', active: true });

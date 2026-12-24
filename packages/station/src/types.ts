@@ -69,6 +69,9 @@ export type StationFault = (typeof STATION_FAULTS)[number];
 export const STATION_SWITCHES = ['buc', 'hpa', 'mute'] as const;
 export type StationSwitch = (typeof STATION_SWITCHES)[number];
 
+/** Condition of a function whose site load an operator has shed. */
+export const LOAD_OFF = 'site.load-off';
+
 /** What the panels of the station show, apart from the receive chain. A dead device shows no reason. */
 export interface StationEquipmentView {
   transmit: {
