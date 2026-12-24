@@ -5,7 +5,7 @@
   "maker": "Cisco",
   "category": "network",
   "sources": {},
-  "document": "4000 series hardware installation guide",
+  "document": "4000 series hardware installation guide; data sheet",
   "usb": null,
   "radio": null,
   "antennaPower": {
@@ -195,9 +195,17 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": 100,
+          "maxV": 240,
+          "watts": null
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "42 W without modules. The draw of the LTE module is not stated."
       }
     ],
     "paths": []

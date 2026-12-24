@@ -5,7 +5,7 @@
   "maker": "Stanford Research Systems",
   "category": "reference",
   "sources": {},
-  "document": "FS752 user manual, pages 37-42, figures 8 and 9",
+  "document": "FS752 user manual, pages 37-42, figures 8 and 9; page xii",
   "usb": null,
   "radio": null,
   "antennaPower": {
@@ -356,9 +356,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": 90,
+          "maxV": 264,
+          "watts": 30,
+          "wattsKind": "maximum"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "The maker states less than 30 W."
       }
     ],
     "kind": "reference-source",

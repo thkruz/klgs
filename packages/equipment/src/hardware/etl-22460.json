@@ -296,9 +296,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": 85,
+          "maxV": 264,
+          "watts": 35,
+          "wattsKind": "maximum"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "The maker states less than 35 W, with the most LNB current. The two inputs share it."
       },
       {
         "id": "AC in 2",
@@ -311,9 +320,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": 85,
+          "maxV": 264,
+          "watts": 35,
+          "wattsKind": "maximum"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "The maker states less than 35 W, with the most LNB current. The two inputs share it."
       }
     ],
     "paths": [

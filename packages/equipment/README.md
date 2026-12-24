@@ -220,6 +220,8 @@ import { findProduct, listProducts } from '@klgs/equipment/hardware/products'; /
 
 A record holds only what is the product's. What a station assumes or changes stays in its station plan.
 
+`mains` on a supply input gives the power that the unit takes. `wattsKind` says whether the maker states it as `typical` or as the `maximum`, and `notes` says in which condition. `watts: null` means that no power is published, or only the rating of the power supply, a current or a VA figure. Do not read it as 0 W. Two inputs of one unit share the power.
+
 ## Receiver profiles
 
 `src/receivers` describes two receive-only radios for the sample-level receiver model in `rftk/rx-frontend` (Experimental): gain steps, noise, clipping, frequency error, passband and 8-bit output.

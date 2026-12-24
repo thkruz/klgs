@@ -47,6 +47,13 @@ describe('mains voltage', () => {
     expect(mains(p)).toContain('info value-unknown strip:OUT mains.volts');
   });
 
+  it('keeps the kind of a stated power, and refuses one without a power', () => {
+    const port = (o: Fields) => Object.values(readStationPlan(plan(230, o)).models).flatMap((m) => m.ports).find((p) => p.mains?.role === 'needs' && p.mains.wattsKind);
+    expect(port({ watts: 40, wattsKind: 'maximum' })?.mains).toMatchObject({ watts: 40, wattsKind: 'maximum' });
+    expect(() => readStationPlan(plan(230, { wattsKind: 'typical' }))).toThrow('wattsKind');
+    expect(() => readStationPlan(plan(230, { watts: 40, wattsKind: 'rating' }))).toThrow('wattsKind');
+  });
+
   it('refuses a role that it does not know', () => {
     expect(() => readStationPlan(plan(230, { role: 'passes' }))).toThrow(StationPlanError);
   });

@@ -46,6 +46,16 @@ describe('equipment records', () => {
     expect(findProduct('no-such-product')).toBeNull();
   });
 
+  it('says of every mains inlet what the unit takes, or that the maker does not say', () => {
+    type Mains = { role: string; watts?: number | null; wattsKind?: string };
+    const inlets = HARDWARE.flatMap((p) => (p.model.ports as { id: string; connector: string | null; mains?: Mains; notes?: string }[])
+      .filter((x) => /mains inlet|cord, NEMA/.test(x.connector ?? '')).map((x) => ({ at: `${p.id}:${x.id}`, ...x })));
+    expect(inlets.length).toBeGreaterThan(20);
+    expect(inlets.filter((x) => x.mains?.role !== 'needs' || x.mains.watts === undefined).map((x) => x.at)).toEqual([]);
+    // A number without its kind cannot be told from the rating of a power supply.
+    expect(inlets.filter((x) => (x.mains!.watts === null) !== (x.mains!.wattsKind === undefined)).map((x) => x.at)).toEqual([]);
+  });
+
   it('refuses a category that the format does not have', () => {
     expect(() => readProduct({ ...structuredClone(HARDWARE[0]!), category: 'toaster' })).toThrow('product.category');
   });

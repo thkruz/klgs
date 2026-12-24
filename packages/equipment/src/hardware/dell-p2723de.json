@@ -5,7 +5,7 @@
   "maker": "Dell",
   "category": "display",
   "sources": {},
-  "document": "P2723DE user's guide, pages 10-20",
+  "document": "P2723DE user's guide, pages 10-20; specifications",
   "usb": null,
   "radio": null,
   "antennaPower": {
@@ -30,9 +30,18 @@
         "levelDbm": null,
         "damageDbm": null,
         "dc": null,
+        "mains": {
+          "role": "needs",
+          "volts": null,
+          "minV": null,
+          "maxV": null,
+          "watts": 26,
+          "wattsKind": "typical"
+        },
         "ref10MHz": null,
         "powerRating": null,
-        "required": true
+        "required": true,
+        "notes": "On mode. 175 W at most, with devices on its USB ports."
       },
       {
         "id": "HDMI",
