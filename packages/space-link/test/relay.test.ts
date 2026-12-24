@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calcGmst } from 'ootk';
-import { nadirBody, relayDelayMs, relayGeometry, relayLinkState } from '../src';
+import { nadirBody, parseRelay, relayDelayMs, relayGeometry, relayLinkState } from '../src';
 import type { CraftRadio, CraftState, Relay, RelayGeometry } from '../src';
 
 const craft: CraftRadio = {
@@ -80,6 +80,13 @@ describe('the budget over a relay, worked by hand', () => {
   it('takes the better antenna, and has no budget out of view', () => {
     expect(relayLinkState(craft, relay, seen({ toRelayBody: [0, 0, -1] })).antenna.index).toBe(1);
     expect(relayLinkState(craft, relay, seen({ isInView: false }))).toMatchObject({ forward: null, return: null });
+  });
+});
+
+describe('a relay from JSON', () => {
+  it('reads a complete one and leaves unknown fields out', () => { expect(parseRelay({ ...JSON.parse(JSON.stringify(relay)), note: 'x' })).toEqual(relay); });
+  it('refuses one with a part that is missing or not possible', () => {
+    for (const bad of [null, [], {}, { ...relay, id: '' }, { ...relay, lonDeg: 400 }, { ...relay, extraLossDb: -1 }, { ...relay, terminal: undefined }, { ...relay, forward: { eirpDbw: '48' } }, { ...relay, return: { gOverTDbK: Number.NaN } }, { ...relay, feeder: { forwardCn0DbHz: 90 } }]) expect(parseRelay(bad)).toBeNull();
   });
 });
 

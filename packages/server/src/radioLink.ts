@@ -394,10 +394,14 @@ export class RadioLink {
 
   /**
    * Records a received frame in one contact record only, as the ground keeps one copy: that of the selected site if it has
-   * a signal, else of the site that receives best. What came only through a relay is in none. `lost` as in `ContactRecorder.frameReceived`.
+   * a signal, else of the site that receives best. What came only through a relay is in none: with one in use, a site
+   * whose signal is too weak to read gets no frame. `lost` as in `ContactRecorder.frameReceived`.
    */
   frameReceived(stream: number, lost: number) {
-    const margins = this.all().map((n) => (n?.station.hasSignal ? n.station.downlink?.marginDb ?? null : null));
+    const margins = this.all().map((n) => {
+      const marginDb = n?.station.hasSignal ? n.station.downlink?.marginDb ?? null : null;
+      return this.relay && marginDb !== null && marginDb < 0 ? null : marginDb;
+    });
     if (this.relay && margins.every((m) => m === null) && this.current()) return;
     const best = margins[this.index] !== null ? this.index
       : margins.reduce<number>((found, m, i) => (m !== null && (margins[found] === null || m > margins[found]!) ? i : found), this.index);
@@ -426,10 +430,12 @@ export class RadioLink {
   /**
    * Whether the ground can expect an answer from the craft: the selected site has a signal or a cable, or another site has a
    * signal while the craft is in a pass of the selected one, whose dish follows it and whose amplifier gives power.
+   * With a relay in use: the relay or a site can read the craft.
    */
   get isTwoWay(): boolean {
     const relayed = this.relayed();
-    if (relayed) return relayed.down !== null && relayed.down.marginDb >= 0;
+    // Commands go through the relay, and the answer may come back through it or straight to any site.
+    if (relayed) return (relayed.down !== null && relayed.down.marginDb >= 0) || (this.isInView && this.siteViews().some((v) => v.state === 'locked'));
     if (this.current() && !this.holds(this.index)) return false;
     const isUp = (state: RadioView['state']) => state === 'locked' || state === 'cable';
     if (isUp(this.view().state)) return true;

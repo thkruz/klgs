@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import { nadirBody } from '@klgs/space-link';
 import type { Relay } from '@klgs/space-link';
 import { Ground } from '../src/ground';
+import { relaysOf } from '../src/run';
 import { RadioLink } from '../src/radioLink';
 
 const fixtures = JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')) as { name: string; text: string }[];
@@ -139,6 +140,27 @@ describe('a relay spacecraft in a ground session', () => {
     // Without a signal the usual rate of 1 Mbit/s stands: 10 log10(125) dB less.
     r.fly(at, { transmitting: false }); expect(only(r)).toMatchObject({ state: 'none', marginDb: null, expected: { bitRateBps: 1e6 } });
     expect(only(r).expected!.return.marginDb).toBeCloseTo(expected!.return.marginDb - 20.97, 1);
+  });
+
+  it('leaves the frames that a site can read, and only those, to the record of the site', async () => {
+    // This relay sees the craft during passes of the site.
+    const r = rig([relay(-90)]); await Promise.resolve();
+    r.fly(r.startMs); r.g.handleMessage('operator', use('east'), 'COMMS');
+    const both = () => only(r).isInView && r.view().radio!.state === 'locked';
+    const at = r.passes.flatMap((p) => Array.from({ length: 12 }, (_, i) => r.startMs + (p.aosS + ((i + 1) * (p.losS - p.aosS)) / 13) * 1000)).find((ms) => { r.fly(ms); return both(); });
+    expect(at).toBeDefined();
+    const record = vi.spyOn((r.radio as any).unit.contacts, 'frameReceived');
+    // At the usual rate the relay cannot read the craft, but the site can.
+    r.fly(at!, { downlinkBitRateBps: 1_000_000 }); expect(only(r).state).not.toBe('locked'); expect(r.view().radio!.state).toBe('locked'); expect(r.radio.isTwoWay).toBe(true);
+    r.radio.frameReceived(1, 0); expect(record).toHaveBeenCalledTimes(1);
+    r.radio.setNoise('down', 60); r.fly(at!, { downlinkBitRateBps: 1_000_000 }); expect(r.view().radio!.state).not.toBe('locked'); expect(r.radio.isTwoWay).toBe(false);
+    r.radio.frameReceived(1, 0); expect(record).toHaveBeenCalledTimes(1);
+  });
+
+  it('comes from a file with one description or a list', () => {
+    const file = join(dir, 'relays.json'), put = (v: unknown) => { writeFileSync(file, JSON.stringify(v)); return () => relaysOf(file); };
+    expect(put(relay(60))()).toEqual([relay(60)]); expect(put([relay(60)])()).toEqual([relay(60)]);
+    expect(put([relay(60), relay(70)])).toThrow('same id'); expect(put([relay(60), {}])).toThrow('relay 2 is not a complete description');
   });
 
   it('is still in use after a restart', () => {
