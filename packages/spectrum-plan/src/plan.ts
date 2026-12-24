@@ -241,7 +241,8 @@ function coordination(plan: SpectrumPlanInput, placed: readonly Placed[], now: E
       const open = overlaps.find((o) => !arcsFor(o).length);
       if (close) say('within-coordination-arc', close.o, { arcDeg: close.r.arcDeg });
       else if (noiseRisePercent !== null && rise !== null && rise > noiseRisePercent) say('noise-rise-above-limit', overlaps[0]!, { limitPercent: noiseRisePercent });
-      else if (open && (noiseRisePercent === null || rise === null)) say('coordination-not-checked', open);
+      // The noise rise is a second check outside the arc, and the only one in a band without an arc.
+      else if (noiseRisePercent === null ? open : rise === null) say('coordination-not-checked', open ?? overlaps[0]!);
     }
   });
 }

@@ -200,6 +200,10 @@ describe('coordination', () => {
     expect(rise).toBeGreaterThan(0);
     expect(codes(pair(8, { coordinationArcs: arcs, noiseRisePercent: rise * 0.9 }))).toEqual(['noise-rise-above-limit']); expect(codes(pair(8, { coordinationArcs: arcs, noiseRisePercent: rise * 1.1 }))).toEqual([]);
   });
+  it('says so when it has a limit for the noise rise and no carrier to work it out with', () => {
+    const empty = (limits: object) => codes(run({ satellites: [satellite('A', -91), satellite('B', -99)], limits: { coordinationArcs: arcs, ...limits } }));
+    expect(empty({ noiseRisePercent: 6 })).toEqual(['coordination-not-checked']); expect(empty({})).toEqual([]);
+  });
   it('says so when it has no limit', () => { expect(codes(pair(3, {}))).toEqual(['coordination-not-checked']); });
 });
 
