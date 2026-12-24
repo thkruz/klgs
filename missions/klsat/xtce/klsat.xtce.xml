@@ -411,6 +411,7 @@
         <EnumerationList>
           <Enumeration value="0" label="HIGH"/>
           <Enumeration value="1" label="LOW"/>
+          <Enumeration value="2" label="RELAY"/>
           <Enumeration value="255" label="NOT_FITTED"/>
         </EnumerationList>
       </EnumeratedParameterType>
@@ -1211,7 +1212,7 @@
           <Alias nameSpace="dictionary" alias="gyroSetting"/>
         </AliasSet>
       </Parameter>
-      <Parameter name="CRAFT_downlinkRateSetting" parameterTypeRef="enum_downlinkRateSetting" shortDescription="Bit rate of the transmitter: high or low.">
+      <Parameter name="CRAFT_downlinkRateSetting" parameterTypeRef="enum_downlinkRateSetting" shortDescription="Bit rate of the transmitter: high, low, or the rate for a relay satellite.">
         <AliasSet>
           <Alias nameSpace="dictionary" alias="downlinkRateSetting"/>
         </AliasSet>
@@ -2120,7 +2121,7 @@
         </BaseMetaCommand>
         <ArgumentList>
           <Argument name="item" argumentTypeRef="enum_item" shortDescription="Which equipment."/>
-          <Argument name="setting" argumentTypeRef="SET_EQUIPMENT_setting" shortDescription="HEATER: 0 automatic, 1 on, 2 off. GYRO: 0 main, 1 spare. DOWNLINK_RATE: 0 high, 1 low. CAMERA_COVER: 0 open, 1 closed."/>
+          <Argument name="setting" argumentTypeRef="SET_EQUIPMENT_setting" shortDescription="HEATER: 0 automatic, 1 on, 2 off. GYRO: 0 main, 1 spare. DOWNLINK_RATE: 0 high, 1 low, 2 relay. CAMERA_COVER: 0 open, 1 closed."/>
         </ArgumentList>
         <CommandContainer name="SET_EQUIPMENT_Container">
           <EntryList>

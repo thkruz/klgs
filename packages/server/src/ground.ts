@@ -408,6 +408,7 @@ export class Ground implements ReplayHost {
       dir: this.missionDir, now: () => this.now(), clock: () => this.clock(),
       event: (kind, target, detail) => this.event(kind, target, detail),
       contact: (id) => this.fileContact(this.t[id]),
+      dataDelayMs: (id, octets) => this.t[id].radio?.pictureDelayMs(octets) ?? 0,
       canSend: (id) => { const { space } = this.t[id]; return !!space && !space.link.busy && !this.releases.has(id) && space.link.refusal() === null; },
       send: (id, pdu) => this.sendFilePdu(id, pdu),
       store: (id, picture) => this.storeFilePicture(this.t[id], picture),
@@ -2251,7 +2252,8 @@ export class Ground implements ReplayHost {
     }
     const history: HistoryPoint[] = s.tm.trend.map((h) => ({ t: h.t, v: h.effective, playback: h.playback }));
     // The message that ends a transfer can be lost like any other: silence ends it too.
-    for (const a of s.assemblies.values()) if (a.status === 'receiving' && this.now() - Math.max(a.lastChunkAt, a.askedAt ?? 0) > IMAGE_SILENCE_MS) { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
+    const silenceMs = IMAGE_SILENCE_MS + (s.radio?.pictureDelayMs(0) ?? 0);
+    for (const a of s.assemblies.values()) if (a.status === 'receiving' && this.now() - Math.max(a.lastChunkAt, a.askedAt ?? 0) > silenceMs) { a.status = 'incomplete'; a.detail = `${a.chunks.size}/${a.chunkCount} chunks`; }
     const chunked: ImageInfo[] = [...s.assemblies].map(([imageId, a]) => ({
       imageId, status: a.status, chunksHave: a.chunks.size, chunksTotal: a.chunkCount, length: a.totalLength, crc32Hex: hex32(a.crc),
       computedCrc32Hex: a.computed === null ? null : hex32(a.computed), capturedUtcMs: s.imageList.get(imageId)?.capturedUtcMs ?? null,
@@ -2262,7 +2264,7 @@ export class Ground implements ReplayHost {
     const images = [...chunked.filter((c) => !byFile.some((f) => f.imageId === c.imageId)), ...byFile].sort((a, b) => a.imageId - b.imageId);
     const pb = s.tm.recorded;
     const refuseReason = this.commanding[s.id].refusal(OPCODE.PING, 'operator');
-    const functions = s.radio?.resources(), dishPlan = this.dishPlan(), equipment = equipmentOf(craftStatus?.equipment), relays = s.radio?.relayViews(equipment?.downlinkRate === 'LOW');
+    const functions = s.radio?.resources(), dishPlan = this.dishPlan(), equipment = equipmentOf(craftStatus?.equipment), relays = s.radio?.relayViews(equipment?.downlinkRate);
     return {
       target: id, sourceLabel: id === 'bench' ? 'SIM RX' : id === 'hackrf' ? 'HACKRF' : id === 'sim' ? 'SIM' : id === 'replay' ? 'REPLAY' : 'PHONE', connected: this.connected(s), build: s.hello?.build ?? null,
       mode: hk ? name('mode', hk.mode) : null, linkMode: hk ? name('linkMode', hk.linkMode) : null,

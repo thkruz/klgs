@@ -26,6 +26,11 @@ export interface Settings {
   nakTimeoutMs: number;
   nakLimit: number;
   inactivityMs: number;
+  /**
+   * More time for `ackTimeoutMs` and `nakTimeoutMs`, asked for when such a timer starts: for a link whose rate or length
+   * changes. `octets`: the file data that the peer still has to send, 0 for an ACK.
+   */
+  extraDelayMs?: (octets: number) => number;
   /** Class 1: wait for late data, or for a Finished PDU when closure was asked for. */
   checkTimeoutMs: number;
   checkLimit: number;
@@ -124,6 +129,7 @@ export abstract class Transaction {
   /** True when a deadline in active time has passed. */
   protected due(deadline: number | undefined): boolean { return deadline !== undefined && this.active >= deadline; }
   protected after(ms: number): number { return this.active + ms; }
+  protected extra(octets = 0): number { return this.settings.extraDelayMs?.(octets) ?? 0; }
 
   /** Loss of contact (4.12): nothing is sent and no timer runs. */
   freeze(nowMs: number): void { this.advance(nowMs); this.frozen = true; }

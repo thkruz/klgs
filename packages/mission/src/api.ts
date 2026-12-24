@@ -389,7 +389,8 @@ export interface CraftThermal {
 export interface CraftEquipment {
   heater: 'AUTO' | 'ON' | 'OFF' | 'UNKNOWN' | null;
   gyro: 'MAIN' | 'SPARE' | 'UNKNOWN' | null;
-  downlinkRate: 'HIGH' | 'LOW' | 'UNKNOWN' | null;
+  /** RELAY is the lowest rate, for the way over a relay spacecraft. A craft without it refuses the setting (RadioView.relayBitRateBps). */
+  downlinkRate: 'HIGH' | 'LOW' | 'RELAY' | 'UNKNOWN' | null;
   cameraCover: 'OPEN' | 'CLOSED' | 'UNKNOWN' | null;
 }
 
@@ -398,6 +399,8 @@ export interface RadioView {
   /** cable: nothing is modeled, every frame arrives. none: no signal. weak: a signal, but under what the decoder needs. */
   state: 'cable' | 'none' | 'weak' | 'locked';
   frequencyHz: number; bitRateBps: number; requiredEbN0Db: number;
+  /** The rate of the setting RELAY; absent when the craft has none. */
+  relayBitRateBps?: number;
   /** Where the dish points now. While it tracks it follows the station's prediction of the craft; stowed, off or broken, it can point elsewhere. Null while nothing is modeled. */
   dish: { azDeg: number; elDeg: number } | null;
   /** Signal power at the LNA input. */

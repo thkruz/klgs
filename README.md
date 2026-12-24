@@ -187,7 +187,7 @@ One control center can use several sites for one spacecraft. All of them follow 
 
 ## Relay spacecraft
 
-A spacecraft in geostationary orbit can repeat the signals between a ground terminal and a spacecraft that no site sees. It decodes and stores nothing. `Relay` in `packages/space-link` describes one, and the host option `relays` of a ground session lists them. For the server, `KLGS_RELAYS` names a JSON file with one description or a list. There is none by default.
+A spacecraft in geostationary orbit can repeat the signals between a ground terminal and a spacecraft that no site sees. It decodes and stores nothing. `Relay` in `packages/space-link` describes one, and the host option `relays` of a ground session lists them. For the server, `KLGS_RELAYS` names a JSON file with one description or a list. A description that says what the spacecraft repeats, as in `missions/klsat/protocol/REPEATER.md`, is read too; `missions/klsat/relays` has an example. There is none by default.
 
 - `relayGeometry` gives the hop between relay and craft: distance, Doppler shift, the angle off the direction to Earth's center, Earth between the two, and the field of view of the relay's antenna. The atmosphere is left out.
 - `relayLinkState` gives the budget in both directions. The noise of the hop to the ground terminal adds to that of the hop to the craft. The relay sends to the craft with the same power whatever it receives, and its antenna is taken as pointed exactly.
