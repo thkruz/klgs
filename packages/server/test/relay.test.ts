@@ -39,8 +39,9 @@ function rig(relays: Relay[] | undefined = [relay(60)]) {
   let t = START;
   const g = new Ground({ sessionsDir: join(dir, String(runs++)), schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t, relays });
   const h = named('hello-sim-klsat-2'); h.capabilities.link = { ...named('hello-sim-link-listens-always').capabilities.link, listensAlways: true };
-  const sent: unknown[] = [];
+  const sent: unknown[] = [], order: string[] = [];
   g.flightConnected('sim', { send: (d: unknown) => {
+    order.push(typeof d === 'string' ? JSON.parse(d).action ?? JSON.parse(d).type : 'frame');
     if (typeof d !== 'string') sent.push(d);
     else if (JSON.parse(d).type === 'link_reset') queueMicrotask(() => g.flightText('sim', JSON.stringify({ type: 'link_reset_ack', ok: true })));
   }, close: () => undefined } as never);
@@ -48,7 +49,7 @@ function rig(relays: Relay[] | undefined = [relay(60)]) {
   g.handleMessage('instructor', { type: 'link_mode', mode: 'MISSION' } as never);
   const { current, currentMeta } = (g.snapshot('instructor', 0, 'FLIGHT').instructor!.schedule as any);
   const rig = {
-    g, sent, startMs: current.startUtcMs as number, passes: currentMeta.passes as { aosS: number; losS: number }[],
+    g, sent, order, startMs: current.startUtcMs as number, passes: currentMeta.passes as { aosS: number; losS: number }[],
     get radio(): RadioLink { return (g as any).t.sim.radio; },
     fly(utcMs: number, o: object = {}) {
       const e = model.sat.eci(new Date(utcMs))!, rKm: [number, number, number] = [e.position.x, e.position.y, e.position.z], vKmS: [number, number, number] = [e.velocity.x, e.velocity.y, e.velocity.z];
@@ -106,12 +107,21 @@ describe('a relay spacecraft in a ground session', () => {
     try {
       const r = rig(); await Promise.resolve();
       r.fly(r.startMs); r.g.handleMessage('operator', use('east'), 'COMMS');
-      r.find(() => (only(r).expected?.forward.marginDb ?? 0) > 4);
+      r.find(() => { const e = only(r).expected; return !!e && e.forward.marginDb > 4 && e.return.marginDb > 2; });
       const { delayMs } = only(r); expect(delayMs!).toBeGreaterThan(230); expect(delayMs!).toBeLessThan(275);
       const before = r.sent.length;
       expect(r.g.command('operator', { type: 'command', name: 'PING' } as never, { expedited: true } as never)!.stage).toBe('sent');
       expect(r.sent.length).toBe(before); vi.advanceTimersByTime(delayMs! - 5); expect(r.sent.length).toBe(before);
       vi.advanceTimersByTime(10); expect(r.sent.length).toBe(before + 1);
+      // A release that follows a command at once reaches the craft after it.
+      const from = r.order.length;
+      r.g.command('operator', { type: 'command', name: 'PING' } as never, { expedited: true } as never);
+      (r.g as any).applyHold((r.g as any).t.sim, { state: (r.g as any).t.sim.hold, send: { type: 'contact_instruction', action: 'RELEASE' } });
+      expect(r.order.length).toBe(from); vi.advanceTimersByTime(delayMs! + 5); expect(r.order.slice(from)).toEqual(['frame', 'RELEASE']);
+      // What the craft says about a contact takes the same time.
+      const asleep = () => (r.g as any).t.sim.sleeping as boolean;
+      r.g.flightText('sim', JSON.stringify({ type: 'sleep_notice', reason: 'released' })); expect(asleep()).toBe(false);
+      vi.advanceTimersByTime(delayMs! + 5); expect(asleep()).toBe(true);
       // T1 allows for the way there and back and for two frames of 1.115 s.
       expect(r.radio.answerDelayMs).toBeCloseTo(2 * delayMs! + 2230, -1);
     } finally { vi.useRealTimers(); }

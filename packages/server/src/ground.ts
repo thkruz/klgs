@@ -1026,24 +1026,30 @@ export class Ground implements ReplayHost {
     } else if (m.type === 'sim_state') {
       // Simulator truth: never an event, so it reaches neither the log files nor an operator.
       if (s.radio && !s.radio.stateMessage(m)) this.event('bad_control', id, 'sim_state');
-    } else if ((m.type === 'contact_request' || m.type === 'sleep_notice') && s.radio && !s.radio.passes('down')) {
-      return;
+    } else if (m.type === 'contact_request' || m.type === 'sleep_notice') {
+      const { link } = s;
+      if (s.radio?.passes('down') ?? true) this.travel(s, 'down', () => { if (s.link === link) this.contactMessage(id, m); });
     } else if (m.type === 'link_reset_ack') {
       if (!s.space?.security.resetAnswer(m)) this.event('bad_control', id, 'link_reset_ack');
     } else if (m.type === 'schedule_ack') {
       if (s.scheduleSent) s.scheduleSent.ackAtMs = this.now();
       this.event('schedule_ack', id, m);
       this.saveRun();
-    } else if (m.type === 'contact_request') {
+    } else this.event('control', id, m);
+  }
+  /** What the craft says about a contact, once it is here. It takes as long as the frames, so it stays behind those sent before it. */
+  private contactMessage(id: TargetId, m: any) {
+    const s = this.t[id];
+    if (m.type === 'contact_request') {
       const r = answerContact(s.hold, this.procedureRunning(id), this.now(), this.consolePos.size > 0 ? this.opts.listenS ?? LISTEN_S : 0);
       this.event('contact_request', id);
       this.applyHold(s, r);
-    } else if (m.type === 'sleep_notice') {
-      s.sleeping = true;
-      s.radioOffUntilMs = m.radioOff === true && Number.isFinite(m.wakeInS) ? this.now() + m.wakeInS * 1000 : null;
-      if (s.hold.untilMs !== null) { s.hold = { ...s.hold, untilMs: null, procedure: false }; this.saveRun(); }
-      this.event('craft_sleeping', id, { reason: String(m.reason).slice(0, 20), radioOff: m.radioOff === true, wakeInS: m.wakeInS ?? null });
-    } else this.event('control', id, m);
+      return;
+    }
+    s.sleeping = true;
+    s.radioOffUntilMs = m.radioOff === true && Number.isFinite(m.wakeInS) ? this.now() + m.wakeInS * 1000 : null;
+    if (s.hold.untilMs !== null) { s.hold = { ...s.hold, untilMs: null, procedure: false }; this.saveRun(); }
+    this.event('craft_sleeping', id, { reason: String(m.reason).slice(0, 20), radioOff: m.radioOff === true, wakeInS: m.wakeInS ?? null });
   }
 
   // ---------- contact handshake (hold.ts) ----------
@@ -1056,7 +1062,10 @@ export class Ground implements ReplayHost {
     s.hold = r.state;
     if (r.send && s.link) {
       const { link } = s, { send } = r, go = () => {
-        const j = JSON.stringify(send); if (s.radio?.passes('up') ?? true) link.send(j); this.ifaces.tx(s.id, j.length, false);
+        const j = JSON.stringify(send);
+        // Behind the commands that are still on their way.
+        if (s.radio?.passes('up') ?? true) this.travel(s, 'up', () => { if (s.link === link) link.send(j); });
+        this.ifaces.tx(s.id, j.length, false);
         this.event('contact_instruction', s.id, { action: send.action, holdS: 'holdS' in send ? send.holdS : undefined, procedure: r.state.procedure || undefined });
       };
       this.releases.delete(s.id);
