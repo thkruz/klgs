@@ -1,13 +1,14 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { FakeFlight } from './fakeFlight';
 
 const server = fileURLToPath(new URL('..', import.meta.url));
-// The files that a page loads. The last ones wait for ground.ts, which still needs Node.
-const PAGE_FILES = [
-  '@klgs/link-security', '@klgs/mission/procedures/report', '@klgs/mission/systems/devices', '@klgs/passes/schedule', '@klgs/payload/imageCache',
-  ...['attitudeResolver', 'history', 'linkFile', 'linkKeys', 'linkSecurity', 'pairing', 'pictureFiles', 'playbackAck', 'replay', 'resume', 'runFile', 'sessionData'].map((n) => `./src/${n}`),
-];
+// A ground session, and what a page may also load by itself.
+const PAGE_FILES = ['./src/ground', './src/flightLink', '@klgs/link-security', '@klgs/mission/procedures/report'];
 const bundle = (contents: string, platform: 'browser' | 'node') => build({
   stdin: { contents, resolveDir: server, loader: 'ts' }, bundle: true, write: false, format: 'esm', platform, metafile: true, logLevel: 'silent',
   // ootk loads these only when it runs in Node.
@@ -20,6 +21,16 @@ it('bundles for a page without any part of Node', async () => {
   const outside = Object.values(metafile.outputs).flatMap((o) => o.imports).filter((i) => i.external).map((i) => i.path);
   expect(outside.filter((p) => p !== 'module' && p !== 'fs/promises')).toEqual([]);
   expect(Object.keys(metafile.inputs).some((f) => f.includes('@noble/ciphers'))).toBe(true);
+  // A page has no Buffer and no process either, and a bundler does not report them.
+  const ours = Object.keys(metafile.inputs).filter((f) => /\.ts$/.test(f) && !f.includes('node_modules'));
+  const code = (f: string) => readFileSync(resolve(f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  expect(ours.length).toBeGreaterThan(50);
+  expect(ours.filter((f) => /\bBuffer\b|\bprocess\.|\b__dirname\b|\bsetImmediate\b/.test(code(f)))).toEqual([]);
+});
+
+it('carries every device profile of the mission package', async () => {
+  const folder = fileURLToPath(new URL('../../../missions/klsat/profiles/devices/', import.meta.url)), source = readFileSync(`${server}src/ground.ts`, 'utf8');
+  for (const f of readdirSync(folder).filter((n) => n.endsWith('.json'))) expect(source).toContain(`profiles/devices/${f}'`);
 });
 
 it('keeps the cryptography of Node in Node', async () => {
@@ -53,4 +64,45 @@ it('the bundle for a page seals the same frame parts as Node, and keeps pictures
   expect(new page.ImageCache('/images', 'sim').idx.images).toEqual([]);
   page.loadFiles(saved);
   expect(new page.ImageCache('/images', 'sim').idx.images).toMatchObject([{ imageId: 1, length: 5000, crc32: crc }]);
+});
+
+it('runs a ground session in a page: commands, a picture and a restart', async () => {
+  const { outputFiles } = await bundle(`
+    export { Ground } from './src/ground'; export { acceptFlight, tickGround } from './src/flightLink';
+    export { readFileSync, loadFiles, saveFiles } from '@klgs/host/fs';`, 'browser');
+  const page = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
+  const start = () => new page.Ground({ sessionsDir: '/sessions', schedulesDir: '/none', port: 0, hosts: [], liveSchedule: true, ootkVersion: 'page' });
+  const connect = (ground: any, craft: FakeFlight) => {
+    const link = { send: (d: string | Uint8Array) => { if (typeof d === 'string') craft.messages.push(JSON.parse(d)); else (craft as any).onBinary(d.slice()); }, close: (code: number) => { craft.closeCode = code; } };
+    const receiver = page.acceptFlight(ground, link);
+    craft.ws = { readyState: WebSocket.OPEN, send: (d: string | Uint8Array) => { if (typeof d === 'string') receiver.text(d); else receiver.binary(d); } } as unknown as WebSocket;
+    return receiver;
+  };
+  const craft = new FakeFlight({ port: 0, token: '', target: 'sim' });
+  let ground = start(); ground.startLinks();
+  const stranger = new FakeFlight({ port: 0, token: '', target: 'sim' });
+  connect(ground, stranger); stranger.hello(99); expect(stranger.closeCode).toBe(4002);
+  const receiver = connect(ground, craft);
+  const step = () => { craft.beacon(); page.tickGround(ground); };
+  const run = (m: object) => { const c = ground.command('operator', { type: 'command', ...m }, { position: 'FLIGHT' }); for (let i = 0; i < 4; i++) step(); return c; };
+  craft.hello(); step();
+  expect(run({ name: 'SET_MODE', mode: 1, confirmed: true }).stage).toBe('completed');
+  expect(run({ name: 'CAPTURE' }).stage).toBe('completed');
+  run({ name: 'LIST_IMAGES' }); run({ name: 'GET_IMAGE', imageId: 1 });
+  const same = () => expect(Buffer.from(page.readFileSync(ground.imageFile('sim', 1))).equals(Buffer.from(craft.images.get(1)!.data))).toBe(true);
+  same();
+
+  // A session is resumed only when its schedule was sent.
+  ground.sendSchedule('sim'); step();
+  receiver.closed('closed by craft');
+  const mission = ground.missionId; ground.close();
+  const saved = JSON.parse(JSON.stringify(page.saveFiles()));
+  page.loadFiles(saved);
+  ground = start();
+  await ground.restoreHistory(); ground.startLinks();
+  expect([ground.resumed, ground.missionId]).toEqual([true, mission]);
+  same();
+  connect(ground, craft); craft.hello(); step();
+  expect(run({ name: 'PING' }).stage).toBe('completed');
+  ground.close();
 });

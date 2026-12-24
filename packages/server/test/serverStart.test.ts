@@ -86,3 +86,16 @@ describe('KLSAT_LINK_KEYS', () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 });
+
+describe('the settings of a session', () => {
+  afterEach(() => { delete process.env.KLSAT_SCHEDULE_FILE; delete process.env.KLSAT_LIMITS_OVERRIDE; });
+  it('come from KLSAT_SCHEDULE_FILE and KLSAT_LIMITS_OVERRIDE', async () => {
+    process.env.KLSAT_SCHEDULE_FILE = join(__dirname, '..', 'schedules', 'demo.json');
+    process.env.KLSAT_LIMITS_OVERRIDE = JSON.stringify({ BATT_V: { yellowHigh: 4.31 } });
+    const srv = await startServer({ port: 0, sessionsDir: folder(), quiet: true });
+    try {
+      expect(srv.ground['scheduleSource']).toBe('file demo.json');
+      expect(srv.ground['sysDefs'].sim.find((d) => d.mnemonic === 'BATT_V')!.limits).toMatchObject({ yellowHigh: 4.31 });
+    } finally { await srv.close(); }
+  });
+});
