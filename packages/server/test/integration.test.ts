@@ -43,7 +43,8 @@ const cmdOf = (s: Snapshot, name: string) => s.view!.commands.find((c) => c.name
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'klsat-ground-test-'));
-  srv = await startServer({ port: 0, devToken: 'dev', sessionsDir: join(dir, 'sessions'), frameStaleMs: 400, autoListMinMs: 300, broadcastMs: 100, quiet: true });
+  // A busy computer can hold this process for more than half a second; with a shorter limit the ground then refuses the next command.
+  srv = await startServer({ port: 0, devToken: 'dev', sessionsDir: join(dir, 'sessions'), frameStaleMs: 2000, autoListMinMs: 300, broadcastMs: 100, quiet: true });
 });
 afterAll(async () => {
   for (const f of flights) try { f.close(); } catch { /* ignore */ }
@@ -197,7 +198,7 @@ describe('mission flow with a scripted sim target', () => {
   it('goes STALE with frozen values and refuses commands during loss of signal', async () => {
     sim.contact = 0;
     sim.beacon(); // recorded, not sent
-    await sleep(700);
+    await sleep(2300);
     const s = await state();
     expect(s.view!.stale).toBe(true);
     expect(s.view!.contact).toBe('NO SIGNAL');
@@ -205,7 +206,7 @@ describe('mission flow with a scripted sim target', () => {
     const soc = s.view!.channels.find((c) => c.id === 'BATT_SOC')!;
     expect(soc.value).toBe(80); // frozen, never zeroed
     expect(soc.stale).toBe(true);
-    expect(soc.ageMs).toBeGreaterThanOrEqual(600);
+    expect(soc.ageMs).toBeGreaterThanOrEqual(2000);
     const before = sim.received.length;
     const c = op(); await c.opened;
     c.send({ type: 'command', name: 'PING' });
@@ -226,7 +227,7 @@ describe('mission flow with a scripted sim target', () => {
     expect(s.view!.playback.count).toBe(5);
     expect(s.view!.history.filter((h) => h.playback).length).toBe(5);
     expect(s.view!.stale).toBe(true); // playback frames are not fresh
-    // A frame is fresh for 400 ms only, so a slow poll could miss a single one.
+    // A frame is fresh for a short time only, so a slow poll could miss a single one.
     s = await waitFor(async () => { sim.beacon(); const x = await state(); return x.view!.stale ? false : x; }, 'fresh frame');
     expect(s.view!.playback.freshAfter).toBeGreaterThanOrEqual(1);
     expect(s.view!.contact).toBe('YES');

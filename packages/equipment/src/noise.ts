@@ -14,7 +14,7 @@
  * feed (plus ice) loss as a power ratio. Pure functions only: the antenna owns
  * the inputs (attenuations, spillover, feed loss), the LNB owns T_rx.
  * The radiative-transfer, attenuator and noise-figure formulas are rftk's
- * (`link/noise`); the galactic fit and the sun-rise helpers stay here.
+ * (`link/noise`); the galactic fit below 100 MHz and the sun-rise helpers stay here.
  */
 
 import {
@@ -22,6 +22,7 @@ import {
   antennaTemperatureAtReceiverInputK,
   BOLTZMANN_DBW_PER_K_HZ,
   dbToPowerRatio,
+  galacticBrightnessTemperatureK,
   noiseFigureDbToTemperatureK,
   noiseTemperatureKToNoiseFigureDb,
   REFERENCE_TEMPERATURE_K,
@@ -47,16 +48,33 @@ export const T_MR_K = 275;
 /** 10 log10(k) + 30: thermal noise density at 1 K, dBm/Hz */
 export const BOLTZMANN_DBM_PER_K_HZ = BOLTZMANN_DBW_PER_K_HZ + 30;
 
+/** The upper end of the galactic noise fit of ITU-R P.372, Hz */
+const GALACTIC_FIT_MAX_HZ = 100e6;
+
+/** Median galactic noise temperature by the fit Fa = 52 - 23 log f(MHz) dB above kT0b, K */
+function galacticFitK(frequencyHz: number): number {
+  const fMHz = Math.max(1, frequencyHz / 1e6);
+
+  return T0_K * dbToPowerRatio(52 - 23 * Math.log10(fMHz));
+}
+
 /**
- * Median galactic noise temperature (ITU-R P.372-16 §5, Fig. 2): Fa = 52 - 23 log f(MHz) dB
- * above kT0b. Dominates below ~300 MHz, is a few kelvin at L-band and
- * negligible at C-band and above.
+ * Median galactic noise temperature above the cosmic background, K.
+ *
+ * Up to 100 MHz it is the fit of ITU-R P.372. Above, where the fit is not valid, it is the brightness temperature at
+ * 100 MHz scaled with f^-2.75 (P.372, rftk `galacticBrightnessTemperatureK`), so the two meet there. The reference is
+ * the fit itself, 1155 K at 100 MHz, and not a sky map. It gives 24 K at 408 MHz; the measured sky at 408 MHz is
+ * between about 9 K and much more in the galactic plane, 32 K on average. Below 1 K from about 1.3 GHz.
  */
 export function galacticNoiseK(frequencyHz: number): number {
-  const fMHz = Math.max(1, frequencyHz / 1e6);
-  const faDb = 52 - 23 * Math.log10(fMHz);
+  if (!(frequencyHz > GALACTIC_FIT_MAX_HZ)) return galacticFitK(frequencyHz);
 
-  return T0_K * dbToPowerRatio(faDb);
+  return galacticBrightnessTemperatureK({
+    referenceBrightnessAboveBackgroundK: galacticFitK(GALACTIC_FIT_MAX_HZ),
+    referenceFrequencyHz: GALACTIC_FIT_MAX_HZ,
+    frequencyHz,
+    cosmicBackgroundK: 0, // `clearSkyNoiseK` adds it
+  });
 }
 
 /**
