@@ -43,6 +43,7 @@ C/(N+I) is worked out for carriers from ground to ground, over both hops: receiv
 - The opposite polarization toward another satellite gets no credit unless `offAxisCrossPolarIsolationDb` is given.
 - Between two beams of one satellite, or without `crossPolarIsolationDb`, the isolation is not known. That interference is left out, and a finding says so.
 - Carriers of moving satellites are compared for overlap only.
+- A carrier from a dish that is not given counts on the downlink with the full power of its channel, and not on the uplink. For an uncoordinated satellite, a finding says when interference is left out.
 
 ## Severity
 

@@ -24,11 +24,13 @@ export interface Quality {
 /** Why a carrier has no calculated quality. */
 export type NoQuality = 'outside-channel' | 'below-horizon' | 'toward-spacecraft' | 'channel-without-amplifier' | 'dish-not-given';
 
+export interface LeftOut { isolation: 'polarization' | 'beam'; dish: string | null; victim: Placed; from: Placed }
+
 export interface Evaluation {
   quality: Map<string, Quality>;
   without: Map<string, { reason: NoQuality; dish?: string }>;
-  /** Left out because an isolation is not known, by `kind:satellite or dish`. */
-  leftOut: Map<string, { isolation: 'polarization' | 'beam'; dish: string | null; carriers: [string, string] }>;
+  /** Left out because an isolation is not known: one pair of carriers, the disturbed one first, for each two satellites and dish. */
+  leftOut: Map<string, LeftOut>;
 }
 
 const siteOf = (d: Dish) => ({ latitudeDeg: d.latDeg, longitudeDeg: d.lonDeg, heightM: d.altM });
@@ -75,6 +77,19 @@ const separationDeg = (scene: Scene, dish: Dish, a: string, b: string): number =
   (a === b ? 0 : geostationaryTopocentricSeparationDeg(siteOf(dish), scene.lonDeg.get(a)!, scene.lonDeg.get(b)!));
 
 const sideOf = (p: Placed, d: Direction): RepeaterSide | null => { const s = p.slot.side[d]; return s === null ? null : p.satellite.repeater!.sides.get(s)!; };
+function sendingDish(scene: Scene, p: Placed): Dish | null {
+  const id = p.carrier ? p.carrier.sendingDish : p.own!.dish;
+  return id === null ? null : scene.dishes.get(id)!;
+}
+
+/** Why the uplink of a carrier disturbs nothing in `evaluate` although it has one from the ground. Null: it is counted. */
+export function uplinkLeftOut(scene: Scene, p: Placed): 'dish-not-given' | 'below-horizon' | null {
+  const hz = centerOf(p, 'up'), dish = sendingDish(scene, p);
+  if (hz === null || sideOf(p, 'up')?.toward === 'spacecraft') return null;
+  if (!dish) return 'dish-not-given';
+  return pathLossDb(scene, dish, p.satellite.id, hz) === null ? 'below-horizon' : null;
+}
+
 /** Part of the power of `p` inside the band of `width` around `centerHz`, with its power spread evenly. */
 function partInside(p: Placed, d: Direction, centerHz: number, width: number): number {
   const s = shared(bandOf(p, d), bandAround(centerHz, width));
@@ -88,16 +103,15 @@ function partInside(p: Placed, d: Direction, centerHz: number, width: number): n
  */
 export function evaluate(scene: Scene, placed: readonly Placed[]): Evaluation {
   const quality: Evaluation['quality'] = new Map(), without: Evaluation['without'] = new Map(), leftOut: Evaluation['leftOut'] = new Map();
-  const leaveOut = (isolation: 'polarization' | 'beam', dish: string | null, a: Placed, b: Placed): null => {
-    const key = `${isolation}:${dish ?? a.satellite.id}`;
-    if (!leftOut.has(key)) leftOut.set(key, { isolation, dish, carriers: [a.id, b.id] });
+  const leaveOut = (isolation: 'polarization' | 'beam', dish: string | null, victim: Placed, from: Placed): null => {
+    const key = [isolation, dish ?? '', victim.satellite.id, from.satellite.id].join(':');
+    if (!leftOut.has(key)) leftOut.set(key, { isolation, dish, victim, from });
     return null;
   };
 
-  const sendingDish = (p: Placed): Dish | null => { const id = p.carrier ? p.carrier.sendingDish : p.own!.dish; return id === null ? null : scene.dishes.get(id)!; };
   /** Level of the uplink of `p` at the satellite of `at`, dBW, for the receiver of `at`. Null if nothing arrives. */
   const arriving = (p: Placed, at: Placed): number | null => {
-    const dish = sendingDish(p), hz = centerOf(p, 'up'), side = sideOf(at, 'up');
+    const dish = sendingDish(scene, p), hz = centerOf(p, 'up'), side = sideOf(at, 'up');
     if (!dish || hz === null || side?.toward !== 'ground' || (p.slot.side.up !== null && sideOf(p, 'up')!.toward !== 'ground')) return null;
     const path = pathLossDb(scene, dish, at.satellite.id, hz);
     if (path === null) return null;

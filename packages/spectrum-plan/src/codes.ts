@@ -13,6 +13,7 @@ export const CODES = {
   'noise-rise-above-limit': ['coordinate', 'Two networks share frequencies outside the arc, and one raises the noise of the other by more than the limit.'],
   'coordination-not-checked': ['not-checked', 'Two networks share frequencies, and no limit was given for that band or no noise rise could be calculated.'],
   'quality-not-calculated': ['not-checked', 'The C/(N+I) of a carrier was not compared with a need. `values.reason` says why.'],
+  'uncoordinated-not-calculated': ['not-checked', 'A carrier of an uncoordinated satellite uses frequencies of the plan, and its interference is left out, fully or for the uplink. `values.reason` says why.'],
   'isolation-not-known': ['not-checked', 'Interference from the opposite polarization or from another beam is left out, because its isolation was not given.'],
 } as const satisfies Record<string, readonly [Severity, string]>;
 

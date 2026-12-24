@@ -212,6 +212,32 @@ describe('an uncoordinated satellite', () => {
     expect(p.assignments.find((x) => x.id === 'A1')).toEqual(quiet.assignments[0]); expect(errors(p)).toEqual([]);
     expect(p.findings).toMatchObject([{ code: 'uncoordinated-interference', severity: 'damage', satellites: ['R', 'A'], values: { stillWorks: false }, fix: { kind: 'move', id: 'A1', uplinkHz: 5.997e9 } }]);
   });
+  const codes = (p: SpectrumPlan) => p.findings.map((f) => [f.code, f.satellites, f.carriers, f.values.reason ?? f.values.isolation]);
+  const beacon = (o: object = {}) => ({ id: 'b', direction: 'down', frequencyHz: 3.762e9, bandwidthHz: MHZ, polarization: 'H', eirpDbw: 20, ...o });
+  const near = { dishes: [dish('big', { crossPolarIsolationDb: null })] };
+  it('says so when it cannot judge the interference, once for each two satellites and dish', () => {
+    const intruder = (id: string) => ({ id, lonDeg: -91, uncoordinated: true, ownCarriers: [beacon(), beacon({ id: 'b2', frequencyHz: 3.764e9 })] });
+    const p = run({ ...near, satellites: [satellite('A', -91), intruder('R'), intruder('S')], carriers: [carrier('A1', 'A'), carrier('A2', 'A')] });
+    expect(codes(p)).toEqual([['isolation-not-known', ['A', 'R'], ['A1', 'R:b'], 'polarization'], ['isolation-not-known', ['A', 'S'], ['A1', 'S:b'], 'polarization']]);
+    // The same gap inside the plan does not hide that of the intruder.
+    const ours = [satellite('A', -91), satellite('B', -91, [channel('c1', 0, { receivePolarization: 'V', sendPolarization: 'H' })])];
+    const q = run({ ...near, satellites: [...ours, intruder('R')], carriers: [carrier('A1', 'A'), carrier('B1', 'B')] });
+    expect(codes(q).filter((f) => f[0] === 'isolation-not-known').map((f) => f[1])).toEqual([['A', 'B'], ['A', 'R']]);
+  });
+  it.each<[string, object, object, string]>([
+    ['its uplink comes from a dish that is not given', rogue, { sendingDish: null }, 'dish-not-given'],
+    ['its dish cannot see it', { ...rogue, lonDeg: 90 }, {}, 'below-horizon'],
+  ])('says so when %s', (_, r, o, reason) => {
+    const p = run({ satellites: [satellite('A', -91), r], carriers: [carrier('A1', 'A'), { ...loud, ...o }] });
+    expect(p.findings.filter((f) => f.severity === 'not-checked')).toMatchObject([{ code: 'uncoordinated-not-calculated', satellites: ['R', 'A'], carriers: ['R1', 'A1'], values: { reason } }]);
+  });
+  it('says so when it moves, or when it covers a carrier that has no quality', () => {
+    const moving = { id: 'R', moving: true, uncoordinated: true, ownCarriers: [beacon({ polarization: 'V' })] };
+    expect(codes(run({ satellites: [satellite('A', -91), moving], carriers: [carrier('A1', 'A')], simultaneous: [['A', 'R']] }))).toEqual([['uncoordinated-not-calculated', ['R', 'A'], ['R:b', 'A1'], 'satellite-moves']]);
+    const own = (id: string, o: object = {}) => ({ id, lonDeg: -91, ownCarriers: [beacon()], ...o });
+    expect(codes(run({ satellites: [own('A'), own('R', { uncoordinated: true })] }))).toEqual([['uncoordinated-not-calculated', ['R', 'A'], ['R:b', 'A:b'], 'carrier-without-quality']]);
+  });
+
   it('needs fixed frequencies', () => { expect(() => run({ satellites: [rogue], carriers: [carrier('R1', 'R')] })).toThrow('carriers[0]: must have a fixed frequency'); });
 });
 

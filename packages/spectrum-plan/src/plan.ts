@@ -1,6 +1,6 @@
 import { CODES, type FindingCode } from './codes';
-import { evaluate } from './quality';
-import type { Evaluation } from './quality';
+import { evaluate, uplinkLeftOut } from './quality';
+import type { Evaluation, LeftOut } from './quality';
 import { arcDeg, bandAround, bandOf, centerOf, channelSlot, conflict, DIRECTIONS, fits, isOpposite, itemsOf, ROUNDING_HZ, sceneOf, shared } from './scene';
 import type { Band, Direction, Item, Placed, Scene } from './scene';
 import type { Finding, Fix, Satellite, SpectrumPlan, SpectrumPlanInput } from './types';
@@ -167,6 +167,15 @@ export function planSpectrum(plan: SpectrumPlanInput): SpectrumPlan {
     }, fix);
   }
 
+  const told = new Set<string>();
+  const tellLeftOut = ({ isolation, dish, victim, from }: LeftOut): void => {
+    const satellites = [victim.satellite.id, from.satellite.id], key = [isolation, dish ?? '', ...[...satellites].sort()].join(':');
+    if (told.has(key)) return;
+    told.add(key);
+    report('isolation-not-known', satellites, [victim.id, from.id], { isolation, dish });
+  };
+  for (const l of now.leftOut.values()) tellLeftOut(l);
+
   for (const s of plan.satellites) {
     const from = intruders.filter((p) => p.satellite.id === s.id);
     if (!from.length) continue;
@@ -179,6 +188,16 @@ export function planSpectrum(plan: SpectrumPlanInput): SpectrumPlan {
         uplinkHz: centerOf(p, 'up'), downlinkHz: centerOf(p, 'down'), cniBeforeDb: a.cniDb, cniDb: b.cniDb, requiredCniDb: need, stillWorks,
       }, stillWorks === false && a.cniDb >= need! ? tryMove(scene, p, all) : null);
     }
+    for (const l of hit.leftOut.values()) if (isOurs(l.victim) && l.from.satellite.id === s.id) tellLeftOut(l);
+    for (const i of from) {
+      const skip = (p: Placed, reason: string): void => report('uncoordinated-not-calculated', [s.id, p.satellite.id], [i.id, p.id], { reason });
+      for (const p of ours) {
+        if (!conflict(scene, i, p)) continue;
+        if (!now.quality.has(p.id)) skip(p, 'carrier-without-quality'); else if (s.lonDeg === null) skip(p, 'satellite-moves');
+      }
+      const reason = s.lonDeg === null ? null : uplinkLeftOut(scene, i), near = reason && ours.find((p) => now.quality.has(p.id) && shared(bandOf(i, 'up'), bandOf(p, 'up')));
+      if (near) skip(near, reason);
+    }
   }
 
   coordination(plan, ours, now, report);
@@ -189,7 +208,6 @@ export function planSpectrum(plan: SpectrumPlanInput): SpectrumPlan {
     // These two have a finding of their own.
     if (reason && reason !== 'below-horizon' && reason !== 'outside-channel') report('quality-not-calculated', [p.satellite.id], [p.id], { reason });
   }
-  for (const [, l] of now.leftOut) report('isolation-not-known', l.carriers.map((id) => ours.find((p) => p.id === id)!.satellite.id), l.carriers, { isolation: l.isolation, dish: l.dish });
 
   const order = Object.keys(CODES);
   return {
