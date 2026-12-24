@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -88,6 +88,12 @@ describe('pairing', () => {
 describe('mission flow with a scripted sim target', () => {
   let sim: FakeFlight;
   const op = () => consoleWs('operator');
+  /** The ground refuses a command when it has heard nothing for `frameStaleMs`, so the craft keeps sending until the test ends. */
+  const stayInContact = async () => {
+    const beacons = setInterval(() => sim.beacon(), 100);
+    onTestFinished(() => clearInterval(beacons));
+    await waitFor(async () => (await state()).view!.canCommand, 'contact');
+  };
   it('pairs, selects SIM and shows the beacon with a SIM label', async () => {
     sim = await pair('sim');
     sim.beacon();
@@ -100,6 +106,7 @@ describe('mission flow with a scripted sim target', () => {
   });
   it('acknowledges SET_MODE once and a duplicate has no second effect', async () => {
     const c = op(); await c.opened;
+    await stayInContact();
     c.send({ type: 'command', name: 'SET_MODE', mode: 1 });
     const rec = await waitFor(async () => { const r = cmdOf(await state(), 'SET_MODE'); return r?.stage === 'completed' ? r : false; }, 'completed');
     expect(sim.mode).toBe(1);
@@ -135,6 +142,7 @@ describe('mission flow with a scripted sim target', () => {
   });
   it('shows REJECTED with the craft reason in the timeline', async () => {
     const c = op(); await c.opened;
+    await stayInContact();
     c.send({ type: 'command', name: 'SET_MODE', mode: 0, confirmed: true });
     await waitFor(async () => (await state()).view!.timeline.find((r) => r.name === 'SET_MODE' && r.args.mode === 0)?.final === 'COMPLETED', 'SAFE completed');
     c.send({ type: 'command', name: 'CAPTURE' });
