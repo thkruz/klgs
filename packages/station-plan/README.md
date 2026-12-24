@@ -132,6 +132,14 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 - **An assumed value stays visible.** A finding about a level lists the values behind it that are assumed or not stated: gain, loss, saturation, source level, limit and trip. When a check passes on such values, `assumed-value` names them, once for each port.
 - **Cable ends are plugs** on coaxial and network cables unless the link says otherwise.
 
+## A cable in the wrong port
+
+`signalAtPort(port, { signalClass, levelDbm, frequencyMHz })` tells what a signal does to one port. `stationModel(product)` has the ports of a product from `findProduct` in `@klgs/equipment/hardware/products`.
+
+- `unused` names why the unit does not work with the signal, for example `output`. It is empty when nothing known speaks against it.
+- `harm` is `damage` above the known limit, `none` below it, and `unknown` where no limit is known for this signal. No output in the product data has a limit, so a signal into an output gives `unknown`.
+- `basis` tells whether the limit is stated by the maker or assumed. DC on the cable is not looked at.
+
 ## Known limits
 
 - DC current: each port counts in full at the same time. A port fed by two supplies counts in full against each, and supplies in parallel do not add up. A limit belongs to a port, so a limit that several outputs share is not checked. State the current of a port that also passes DC on to others as its own draw, or it is counted twice. A change of voltage on the way is not converted into current: without `amps` on the input of a converter, the current of its load counts there as it is.

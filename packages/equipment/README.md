@@ -160,6 +160,28 @@ Faults of single cables and supplies are optional inputs of `chain.update`. Each
 - `agcToModems` is behind the analyzer's tap, so the analyzer still sees the signal. An open analyzer cable leaves only the analyzer's own noise.
 - The IF loopback of the transmit modems joins at the filter, behind `lnbToFilter`.
 
+## Mains power in a rack
+
+`PowerFeed` tells which units have power through UPS, automatic transfer switch (ATS) and power strip. `isPowered(unit)` is what the other models take as their supply.
+
+```ts
+const feed = new PowerFeed(clock, {
+  supplies: ['mains'],
+  units: [
+    { id: 'ups', kind: 'ups', battery: APC_SMT2200RM2U_BATTERY, outlets: ['Outlet 1'], inputs: { 'Input cord': 'mains' } },
+    { id: 'modem', kind: 'load', watts: 100, inputs: { psu: 'ups/Outlet 1' } },
+  ],
+});
+feed.update({ live: { mains: false } }); // once per step
+feed.ups('ups').remainingMs;
+```
+
+- `live` names what is dead: a supply, an outlet or an input. A name that does not exist throws.
+- A load with several inputs runs while one is live and draws in equal parts from the live ones. The equal parts are an assumption.
+- A UPS switches to its battery at once. An ATS transfers within one step, so the units behind it do not notice, and goes back 30 s after its preferred input returned.
+- An overloaded UPS does not trip, and the power that recharges its battery is not in the load.
+- The supply of the whole site, with its generator, is `SitePower` in `@klgs/station`. Pass its state as one of the `supplies`.
+
 ## Radios
 
 Each radio in `src/receivers` has one record, `<id>.json`: what its maker and its driver state, with the source of every value. The HackRF One and the RTL-SDR Blog V3 also have a receiver profile, `<id>.ts`, for how they behave. A profile reads its ranges, steps, rates and filters from the record, so software that uses the real radio and software that simulates it have the same limits.
