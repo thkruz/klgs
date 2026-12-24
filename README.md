@@ -181,6 +181,33 @@ The sites belong to the ground, not to a spacecraft. Each dish follows one space
 - `buildContactPlan` suggests a schedule: one spacecraft per site at a time, one site per spacecraft at a time, a setup time between spacecraft and a shortest contact. It can use a part of a pass. With a data rate and the data that each spacecraft needs, it also gives the volume and the shortfall. It is a good schedule, not a proven best one, so each spacecraft also has its upper bound.
 - `stationConflicts` in `@klgs/passes/conflicts` is the one conflict check. `passConflicts` uses it for the passes over one site.
 
+## Contact schedulers from ootk
+
+ootk 9 keeps the orbit and visibility math and drops its two schedulers. They are here now, with the same names, options and results as in ootk 8.5.0. No option was dropped. `@klgs/passes` is not on npm yet.
+
+There is one contact scheduler with two ways to choose:
+
+- `selectContacts` in `@klgs/passes/contactSelection` takes whole contacts by priority and quality, with limits, channels per site and handovers. `ContactScheduler` is the same function for ootk stations and satellites: it finds the access windows first.
+- `buildContactPlan` in `@klgs/passes/contactPlan` divides the contact time by the data that each spacecraft needs, and can use a part of a contact.
+
+Both take the same contacts and share the conflict check and the coverage times. The files `conflicts`, `contactTimes`, `contactSelection` and `contactPlan` load no orbit library.
+
+| Export of ootk 8.5.0 | Replacement |
+|---|---|
+| `ContactScheduler`, `ContactSelectionStrategy`, types `ScheduleOptions`, `CoverageStatistics`, `SatelliteCoverageStats`, `StationCoverageStats` | Same names in `@klgs/passes/contactScheduler` |
+| `ScheduledContact`, types `ScheduledContactParams`, `TimeWindow` | Same names in `@klgs/passes/scheduledContact` |
+| `ServingSatelliteScheduler`, `ServingStrategy`, types `ServingSchedulerOptions`, `ServingSchedule`, `ServingSegment`, `ServingGap`, `ServingStats`, `ServingCandidate`, `SelectionContext`, `SelectionCallback`, `HandoverReason`, `GapReason`, `SkyTraceEntry` | Same names in `@klgs/passes/servingSatelliteScheduler` |
+| `PositionSource`, `Sgp4WasmBatchLike`, `AccessCalculator`, `AccessWindow` | Stay in ootk |
+
+```ts
+// before
+import { AccessCalculator, ContactScheduler, ServingSatelliteScheduler } from 'ootk';
+// after
+import { AccessCalculator } from 'ootk';
+import { ContactScheduler } from '@klgs/passes/contactScheduler';
+import { ServingSatelliteScheduler } from '@klgs/passes/servingSatelliteScheduler';
+```
+
 ## Several sites
 
 One control center can use several sites for one spacecraft. All of them follow it and receive, unless a dish is assigned to another spacecraft (next section). Only the selected one transmits, and the station views and commands are about it.

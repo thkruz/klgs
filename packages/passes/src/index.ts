@@ -3,3 +3,8 @@ export * from './orbit';
 export * from './schedule';
 export * from './conflicts';
 export * from './contactPlan';
+export * from './contactTimes';
+export * from './contactSelection';
+export * from './scheduledContact';
+export * from './contactScheduler';
+export * from './servingSatelliteScheduler';
