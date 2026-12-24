@@ -116,6 +116,20 @@ describe('command and limit logs, listing, labels', () => {
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
 
+  it('leaves every instructor command out, by the mark and in recordings without it', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'klsat-data-')); const sid = 'm-20260101-09';
+    try {
+      mkdirSync(join(d, sid));
+      const of = (kind: string, detail: object, instructor?: boolean) => ({ t: T0, kind, target: 'sim', detail, instructor });
+      const events = [...['SET_OVERRIDE', 'CLEAR_OVERRIDE', 'SET_GPS'].flatMap((name, i) => [of('command_sent', { commandId: i + 1, name, role: 'instructor' }), of('verification', { commandId: i + 1, stage: 'completed' })]),
+        of('command_sent', { commandId: 8, name: 'PING', role: 'operator' }), of('verification', { commandId: 9, stage: 'completed' }, true)];
+      writeFileSync(join(d, sid, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+      let t = '';
+      expect(await writeCommandsCsv(d, sid, (c) => { t += c; })).toBe(1);
+      expect(t).toContain('sent,PING');
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
   it('exports the limit event log', async () => {
     let t = '';
     const n = await writeLimitsCsv(dir, ID, (c) => { t += c; });

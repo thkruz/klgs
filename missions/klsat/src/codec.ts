@@ -12,7 +12,8 @@ const CHANNELS = 7;
 const CHANNEL_BYTES = 19;
 const TM_SEC = 9;
 const TC_SEC = 8;
-const HK_REST = 5 + 1 + 2 + 1 + 2 + 2;
+/** Housekeeping without its channels: the 8 bytes before them and the 8 after them. */
+const HK_REST = 1 + 4 + 1 + 1 + 1 + 1 + 2 + 1 + 2 + 2;
 const hkBody = (channels: number) => HK_REST + channels * CHANNEL_BYTES;
 const SENS_BODY = 12 * 4 + 1 + 4;
 /** Trailing source codes of APID 2, one u8 per field. */

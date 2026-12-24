@@ -100,17 +100,22 @@ export class TargetTelemetry<P extends TelemetryPacket, K extends P['kind'], S e
   /** The target connected again: what it reported before says nothing about contact on this connection. The values stay for display. */
   connected() { this.stateIsCurrent = false; this.heard.clear(); }
 
-  /**
-   * Take in a decoded packet of any kind: a kind that is not telemetry only counts in its sequence. `at` is the time the host received
-   * it, `points` are the numbers the host took from it.
-   */
-  receive(p: P, at: number, points: readonly ChannelPoint[] = []) {
+  /** Follows the sequence count of a packet that is otherwise not received here, so that it does not count as lost. */
+  passOver(p: P) {
     const stream = this.set.stream(p); const previous = this.sequence.get(stream);
     // a lower count in the first packet of a connection is a spacecraft that started again, and says nothing about losses
     const restarted = previous !== undefined && !this.heard.has(stream) && p.seq < previous;
     const lost = previous === undefined || restarted ? 0 : this.set.lostBetween(previous, p.seq);
     if (lost > 0) { this.gaps++; this.lost += lost; }
     this.sequence.set(stream, p.seq); this.heard.add(stream);
+  }
+
+  /**
+   * Take in a decoded packet of any kind: a kind that is not telemetry only counts in its sequence. `at` is the time the host received
+   * it, `points` are the numbers the host took from it.
+   */
+  receive(p: P, at: number, points: readonly ChannelPoint[] = []) {
+    this.passOver(p);
     for (const x of points) if (!x.pb) this.values.set(x.id, { v: x.v, at });
     if (!this.isTelemetry(p)) return;
     if (p.playback) { if (this.isState(p)) this.receiveRecorded(p, at); return; }

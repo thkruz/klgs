@@ -142,6 +142,12 @@ export interface CommandAttempt {
 /** The planned command that a sent one was, or why the plan does not have it. */
 export type AttemptPlan = { passId: string; revision: number } & ({ id: number } | { reason: string });
 
+/**
+ * What became of the last try of a planned command. sent: no answer yet, so nobody knows. failed: the ground knows that it did not go out.
+ * A rejected or failed command does not count as sent and may go out again.
+ */
+export interface PlanCommandResult { id: number; commandId: number; result: 'sent' | 'accepted' | 'completed' | 'rejected' | 'failed' }
+
 /** The passes of a target and what is planned for them. The plan itself comes from /api/plan: read it again when `changes` moved on. */
 export interface CommandPlansView {
   /** Mission time, which passes and plans use. */
@@ -155,8 +161,12 @@ export interface CommandPlansView {
       changes: number; draftNumber: number;
       /** Number of the revision in force, or null. */
       inForce: number | null;
-      /** Ids of the planned commands that went out. */
+      /** Ids of the planned commands that went out. Those that the spacecraft rejected or that the ground knows did not go out are not here. */
       sent: number[];
+      /** One for each planned command that was tried. */
+      results?: PlanCommandResult[];
+      /** The spacecraft completed every command of the revision in force that is not cancelled. */
+      complete?: boolean;
       /** The prediction of the pass changed since the revision in force was approved. */
       moved: boolean;
     } | null;
@@ -325,7 +335,7 @@ export interface SysView {
   /** Rows in caution or warning, worst first, then profile order. */
   master: { count: number; unacked: number; ackedBy: Role | null; ackedAt: ConsolePosition | null; ackedAtMs: number | null;
     items: { mnemonic: string; blockId: string; blockLabel: string; level: 'caution' | 'warning'; since: number; text: string; acked: boolean }[] };
-  /** About the last 12 events, newest first. */
+  /** About the last 12 events, newest first. Only the instructor gets those about instructor commands. */
   events: SysEvent[];
 }
 
@@ -386,7 +396,7 @@ export interface RadioView {
   /** cable: nothing is modeled, every frame arrives. none: no signal. weak: a signal, but under what the decoder needs. */
   state: 'cable' | 'none' | 'weak' | 'locked';
   frequencyHz: number; bitRateBps: number; requiredEbN0Db: number;
-  /** Where the dish points: the predicted direction of the craft. */
+  /** Where the dish points now. While it tracks it follows the station's prediction of the craft; stowed, off or broken, it can point elsewhere. Null while nothing is modeled. */
   dish: { azDeg: number; elDeg: number } | null;
   /** Signal power at the LNA input. */
   carrierDbm: number | null;
@@ -478,7 +488,7 @@ export interface View {
   parts: Record<string, Record<string, string>>;
   attitude: { q: [number, number, number, number]; stale: boolean; ageMs: number } | null;
   commands: CommandRecord[];
-  /** Command timeline, newest first, all commands of this target (operator and instructor), identical for every console. SET_FAULT is left out: the operator has to find a fault from its effects. */
+  /** Command timeline of this target, newest first. Instructor commands are only in the instructor's view, and there without SET_FAULT. */
   timeline: TimelineRow[];
   /** Set while commands to this target are on hold. */
   commandHold: CommandHold | null;

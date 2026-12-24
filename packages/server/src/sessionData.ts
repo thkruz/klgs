@@ -1,12 +1,19 @@
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { decode, fromHex } from '@klgs/mission-klsat/codec';
+import { OPCODE_NAMES, decode, fromHex } from '@klgs/mission-klsat/codec';
+import { INSTRUCTOR_OPS } from '@klgs/mission-klsat/commands';
 import type { Packet } from '@klgs/mission-klsat/codec';
 import { HistoryStore, channelCatalog } from './history';
 
 /** Session folders under ground/sessions: m-YYYYMMDD-NN. */
 export const SESSION_ID = /^m-[\w-]+$/;
+export const INSTRUCTOR_NAMES: ReadonlySet<string> = new Set([...INSTRUCTOR_OPS].map((op) => OPCODE_NAMES[op]));
+/**
+ * An event that no trainee may see. The mark says that the instructor sent the command. The name covers recordings without the mark,
+ * and a trainee's own try of an instructor command, which must not say what the instructor can do.
+ */
+export const aboutInstructor = (e: { instructor?: boolean; detail?: any }): boolean => !!e.instructor || INSTRUCTOR_NAMES.has(e.detail?.name);
 const CATALOG = channelCatalog();
 const INFO = new Map(CATALOG.map((c) => [c.id, c]));
 export const REAL_COORD_IDS = new Set(['GPS_REAL_LAT', 'GPS_REAL_LON', 'GPS_REAL_ALT']);
@@ -31,7 +38,8 @@ export function writeLabel(dir: string, id: string, label: string): void {
 }
 
 // ---------- packet log reading ----------
-export interface LogRecord { t: number; dir: 'rx' | 'tx'; target: string; hex: string }
+/** [instructor]: an instructor command or its answer, which is no traffic of the operators. */
+export interface LogRecord { t: number; dir: 'rx' | 'tx'; target: string; hex: string; instructor?: boolean }
 
 /** Every line of a packets.jsonl in file order; a torn or invalid line is skipped. */
 export async function* readLog(file: string): AsyncGenerator<LogRecord> {
@@ -46,7 +54,7 @@ export async function* readLog(file: string): AsyncGenerator<LogRecord> {
   }
 }
 
-export async function* readEvents(dir: string, id: string): AsyncGenerator<{ t: number; kind: string; target?: string; detail?: any }> {
+export async function* readEvents(dir: string, id: string): AsyncGenerator<{ t: number; kind: string; target?: string; detail?: any; instructor?: boolean }> {
   const file = join(dir, id, 'events.jsonl');
   if (!existsSync(file)) return;
   const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
@@ -63,7 +71,9 @@ const summaryCache = new Map<string, { key: string; s: Scan }>();
 async function scan(file: string): Promise<Scan> {
   let packets = 0, startMs: number | null = null, endMs: number | null = null;
   const per: Record<string, number> = {};
+  let hidden = 0;
   for await (const r of readLog(file)) {
+    if (r.instructor) { hidden += Buffer.byteLength(JSON.stringify(r)) + 1; continue; }
     packets++;
     if (r.dir === 'rx') per[r.target] = (per[r.target] ?? 0) + 1;
     if (startMs === null) startMs = r.t;
@@ -71,7 +81,7 @@ async function scan(file: string): Promise<Scan> {
   }
   const src = (['phone','sim','bench','hackrf'] as const).filter(id=>per[id]).sort((a,b)=>per[b]-per[a])[0] ?? null;
   let bytes = 0;
-  try { bytes = statSync(file).size; } catch { /* none */ }
+  try { bytes = statSync(file).size - hidden; } catch { /* none */ }
   return { startMs, endMs, durationS: startMs !== null && endMs !== null ? Math.round((endMs - startMs) / 1000) : 0, source: src, packets, bytes };
 }
 
@@ -228,7 +238,7 @@ export async function writeCsv(dir: string, id: string, o: CsvOptions, write: (c
   return rows;
 }
 
-/** Commands issued in a session, from the event log (sent and refused), as CSV. Faults the instructor injects are left out: anyone may download this file. */
+/** Commands issued in a session, from the event log (sent and refused), as CSV. Instructor commands and their answers are left out: anyone may download this file. */
 export async function writeCommandsCsv(dir: string, id: string, write: (chunk: string) => Promise<void> | void): Promise<number> {
   await write('utc,target,event,command,args,commandId,role,position,reason\n');
   let n = 0;
@@ -236,8 +246,9 @@ export async function writeCommandsCsv(dir: string, id: string, write: (chunk: s
   const hidden = new Set<unknown>();
   for await (const e of readEvents(dir, id)) {
     const d = e.detail ?? {};
-    if (d.name === 'SET_FAULT') hidden.add(d.commandId);
-    if (d.name === 'SET_FAULT' || (d.commandId !== undefined && hidden.has(d.commandId))) continue;
+    const secret = aboutInstructor(e);
+    if (secret && d.commandId !== undefined) hidden.add(d.commandId);
+    if (secret || (d.commandId !== undefined && hidden.has(d.commandId))) continue;
     if (e.kind === 'verification') {
       // Craft's answer to a command (accepted, completed, rejected, failed): one row per stage.
       await write([new Date(e.t).toISOString(), e.target ?? '', String(d.stage ?? 'verification'), names.get(d.commandId) ?? '', '',

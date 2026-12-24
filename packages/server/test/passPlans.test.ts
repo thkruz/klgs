@@ -102,6 +102,47 @@ function session(dir = folder()) {
     lines: (file: string) => readFileSync(join(dir, g.missionId, file), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
 }
 
+describe('what became of a planned command', () => {
+  type Record = ReturnType<NonNullable<ConstructorParameters<typeof PassPlans>[1]['record']>>;
+  const answer = (stage: string, extra: object = {}) => ({ stage, reason: null, sends: 1, ...extra }) as Record;
+  function tried(saved?: ConstructorParameters<typeof PassPlans>[2]) {
+    const records = new Map<number, Record>();
+    const p = new PassPlans(KLSAT_COMMANDS, { now: () => START, windows: () => [FIRST], record: (id) => records.get(id) }, saved);
+    const passId = p.passes()[0].id;
+    const approve = () => p.act('operator', 'FLIGHT', { action: 'approve', passId, draftNumber: p.plan(passId)?.draftNumber ?? 0 });
+    const add = () => p.act('operator', 'FLIGHT', { action: 'create', passId, command: PING, ...FIRST });
+    return { p, records, passId, add, approve };
+  }
+  const ping = { name: 'PING', args: {} };
+
+  it('lets a rejection stand that a duplicate repeats, but takes no completion back', () => {
+    const r = tried(); r.add(); r.approve(); r.p.sent(ping, 7);
+    r.records.set(7, answer('accepted')); r.p.refresh();
+    r.records.set(7, answer('rejected', { reason: 'DUPLICATE' }));
+    expect(r.p.plan(r.passId)).toMatchObject({ sent: [], results: [{ result: 'rejected' }] });
+  });
+  it('shows a first send that did not go out as failed, and lets it go again', () => {
+    const r = tried(); r.add(); r.approve(); r.p.sent(ping, 7);
+    r.records.set(7, answer('sent', { link: { state: 'not-sent' } }));
+    expect(r.p.plan(r.passId)).toMatchObject({ sent: [], results: [{ result: 'failed' }], complete: false });
+    expect(r.p.resendRefusal(7)).toBeNull();
+    expect(r.p.sent(ping, 8)).toMatchObject({ id: 1 });
+    expect(r.p.resendRefusal(7)).toMatch(/tried again/u);
+    const after = tried(r.p.snapshot());
+    expect(after.p.resendRefusal(7)).toMatch(/tried again/u); expect(after.p.resendRefusal(8)).toBeNull();
+  });
+  it('reads a file from before results were kept', () => {
+    const r = tried(); r.add(); r.approve(); r.p.sent(ping, 7);
+    const saved = r.p.snapshot();
+    for (const k of saved.known) delete k.results;
+    expect(tried(saved).p.plan(r.passId)).toMatchObject({ sent: [1], results: [], complete: false });
+  });
+  it('is never complete without a command', () => {
+    const r = tried(); r.add(); expect(r.p.act('operator', 'FLIGHT', { action: 'delete', passId: r.passId, id: 1 })).toHaveProperty('change'); r.approve();
+    expect(r.p.plan(r.passId)).toMatchObject({ inForce: 1, results: [], complete: false });
+  });
+});
+
 describe('command plans in a ground session', () => {
   it('compares each command that goes out with the plan in force and stops none', () => {
     const r = session(); r.upload();
@@ -137,6 +178,32 @@ describe('command plans in a ground session', () => {
     expect(r.say({ type: 'command', name: 'SET_FAULT', fault: 1, active: true } as never, 'FLIGHT', 'instructor')).toBeNull();
     const again = session(r.dir); expect(again.view().commandPlans!.enforced).toBe(true);
     r.g.setPlanEnforced('sim', false); expect(r.say(PING)).toBeNull();
+  });
+  it('does not count a command that the spacecraft rejects as sent, and shows what became of each', () => {
+    const r = session(); r.upload(); r.g.setPlanEnforced('sim', true);
+    const plan = r.view().commandPlans!, pass = plan.passes.find((p) => p.startMs <= plan.nowMs && plan.nowMs <= p.endMs)!;
+    for (const command of [PING, PICTURE]) r.say({ type: 'command_plan', action: 'create', passId: pass.id, command, startMs: plan.nowMs, endMs: pass.endMs });
+    r.say({ type: 'command_plan', action: 'approve', passId: pass.id, draftNumber: 2 });
+    const state = () => r.view().commandPlans!.passes.find((p) => p.id === pass.id)!.plan!;
+    const last = () => r.view().commandAudit[0].commandId;
+    let seq = 0;
+    const answer = (commandId: number, stage: number, reason = 0) => r.g.flightBinary('sim', encode({ utcMs: START, playback: false, kind: 'verification', seq: seq++, commandId, stage, reason, payload: { type: 'none' } }));
+    expect(r.say(PING)).toBeNull(); const ping = last();
+    expect(state()).toMatchObject({ sent: [1], results: [{ id: 1, commandId: ping, result: 'sent' }], complete: false });
+    answer(ping, 1); expect(state().results).toEqual([{ id: 1, commandId: ping, result: 'accepted' }]);
+    answer(ping, 2); expect(state().results![0].result).toBe('completed');
+    expect(r.say(PICTURE)).toBeNull(); const rejected = last();
+    answer(rejected, 3, 3);
+    expect(state()).toMatchObject({ sent: [1], results: [{ id: 1, result: 'completed' }, { id: 2, commandId: rejected, result: 'rejected' }], complete: false });
+    expect(session(r.dir).g.commandPlan('sim', pass.id)).toMatchObject({ sent: [1], complete: false });
+    // It did not count, so the planned command may go again.
+    expect(r.say(PICTURE)).toBeNull(); const again = last();
+    expect(state()).toMatchObject({ sent: [1, 2], results: [{ id: 1 }, { id: 2, commandId: again, result: 'sent' }] });
+    answer(again, 1); answer(again, 2);
+    expect(state().complete).toBe(true);
+    // A second copy that the spacecraft turns away takes nothing back.
+    answer(again, 3, 5);
+    expect(state()).toMatchObject({ sent: [1, 2], complete: true });
   });
   it('does not take the mission clock of the old schedule after an upload', () => {
     const r = session(); r.upload(); r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId }));

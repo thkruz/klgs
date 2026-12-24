@@ -87,6 +87,19 @@ describe('log size', () => {
   });
 });
 
+describe('an instructor command that left the log', () => {
+  it('is still known after a restart', () => {
+    const { c } = rig();
+    const first = c.issue('instructor', { type: 'fault', fault: 1 } as ClientMessage)!.commandId;
+    for (let i = 0; i < COMMAND_LOG_SIZE; i++) c.issue('instructor', { type: 'fault', fault: 1 } as ClientMessage);
+    expect(c.find(first)).toBeUndefined();
+    const after = rig({ saved: JSON.parse(JSON.stringify(c.snapshot())) as CommandingSnapshot<TestCommand> }).c;
+    expect(after.fromInstructor(first)).toBe(true);
+    expect(after.verify(report(first, 'completed'))).toMatchObject({ name: 'FAULT', channel: 'instructor' });
+    expect(after.find(first)).toBeUndefined(); expect(after.records).toEqual(c.records);
+  });
+});
+
 describe('refusing a command', () => {
   it('logs the refusal, uses a number and sends nothing', () => {
     const { h, c } = rig({ link: { inContact: false } });
