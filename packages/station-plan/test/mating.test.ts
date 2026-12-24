@@ -10,14 +10,14 @@ const changed = (change: (d: Loose) => void) => notInHealthy(checkChanged(change
 describe('connectors', () => {
   it.each([
     ['SMA', '2.92 mm'], ['SMA', '3.5 mm'], ['WR-75', 'WR75'], ['CPR137G', 'CPR-137G'], ['CPR-137F', 'CPR-137G'],
-    ['IEC C13', 'IEC C14'], ['IEC C14 inlet', 'IEC C13'], ['IEC C20', 'IEC C19'], ['IEC C14', 'IEC C15'],
+    ['IEC C13', 'IEC C14'], ['IEC C14 inlet', 'IEC C13'], ['IEC C20', 'IEC C19'], ['IEC C14', 'IEC C15'], ['BS 1363 plug', 'BS 1363 socket'], ['BS 1363 plug, 13 A', 'BS 1363 socket'],
   ])('%s mates with %s', (a, b) => {
     expect(connectorsMate(a, b)).toBe(true);
     expect(connectorsMate(b, a)).toBe(true);
   });
 
   it.each([
-    ['SMA', 'N'], ['WR-75', 'WR-62'], ['WR-137', 'CPR-112G'], ['IEC C14', 'IEC C14'], ['IEC C13', 'IEC C13'], ['IEC C20', 'IEC C13'], ['IEC C16', 'IEC C13'], ['IEC C14', 'RJ-45'], ['N', 'WR-75'],
+    ['SMA', 'N'], ['WR-75', 'WR-62'], ['WR-137', 'CPR-112G'], ['IEC C14', 'IEC C14'], ['BS 1363 plug', 'BS 1363 plug'], ['BS 1363 socket', 'BS 1363 socket'], ['BS 1363 plug', 'IEC C13'], ['BS 1363 socket', 'IEC C14'], ['IEC C13', 'IEC C13'], ['IEC C20', 'IEC C13'], ['IEC C16', 'IEC C13'], ['IEC C14', 'RJ-45'], ['N', 'WR-75'],
   ])('%s does not mate with %s', (a, b) => {
     expect(connectorsMate(a, b)).toBe(false);
     expect(connectorsMate(b, a)).toBe(false);

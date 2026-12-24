@@ -37,7 +37,7 @@ Without an entry, the basis is `not-stated`.
 
 ### Connectors and signal classes
 
-`connectorsMate` knows the common coaxial names, among them `UHF` and `RP-SMA`, which does not go on an SMA. `SMA`, `3.5 mm` and `2.92 mm` mate with each other. `audio 2.5 mm`, `audio 3.5 mm` and `audio 6.35 mm` are jacks and never mate with those. A `banana` plug goes into a `banana` socket and into a `binding post`. `power pole` has no gender. `barrel 5.5x2.1` and `barrel 5.5x2.5` do not mate with each other, and a `barrel` without a size does not settle whether it fits one of them. Two names that are both `barrel`, without a size, are taken to mate. Two `binding post` sockets do not.
+`connectorsMate` knows the common coaxial names, among them `UHF` and `RP-SMA`, which does not go on an SMA. `SMA`, `3.5 mm` and `2.92 mm` mate with each other. `audio 2.5 mm`, `audio 3.5 mm` and `audio 6.35 mm` are jacks and never mate with those. A `banana` plug goes into a `banana` socket and into a `binding post`. `power pole` has no gender. `BS 1363 plug` and `BS 1363 socket` are the UK mains plug and socket. They go only with each other, and the name gives the gender. `barrel 5.5x2.1` and `barrel 5.5x2.5` do not mate with each other, and a `barrel` without a size does not settle whether it fits one of them. Two names that are both `barrel`, without a size, are taken to mate. Two `binding post` sockets do not.
 
 The signal class `audio` goes with no other class unless a port lists it in `acceptsAlso`.
 
