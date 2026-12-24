@@ -25,7 +25,7 @@ The format is `klgs-spectrum-plan/1`. The types are in [`src/types.ts`](src/type
 
 ## Assignment
 
-Channels belong to the satellite and are never changed. A carrier with a frequency keeps it. The others are placed satellite by satellite, own carriers first, in the order of the input. Each gets the lowest free place in its channel where it has the C/(N+I) that it needs and no carrier before it loses what it needs. If there is no such place, it gets the lowest free one, and an error says what is missing.
+Channels belong to the satellite and are never changed. A carrier with a frequency keeps it. The others are placed satellite by satellite, own carriers first, in the order of the input. Each gets the lowest free place in its channel where it has the C/(N+I) that it needs and no carrier before it loses what it needs. If there is no such place, it gets the lowest free one, and an error says what is missing. The places tried are both ends of the channel and those right above and below each carrier. A partial overlap with a distant satellite that would only work between two of these places is not found.
 
 - The same input always gives the same plan.
 - A satellite at the end of the list moves nothing, unless it brings fixed frequencies: those are taken first. A new carrier on an earlier satellite can move carriers of later ones.
@@ -37,6 +37,7 @@ Channels belong to the satellite and are never changed. A carrier with a frequen
 C/(N+I) is worked out for carriers from ground to ground, over both hops: received noise, intermodulation, noise of the receiving dish, and every other carrier through the dish patterns, polarizations and overlaps.
 
 - The beam of a satellite is taken to cover every dish at full level.
+- `uplinkLossDb` and `downlinkLossDb` hold for everything in the direction of that satellite, so also for interference to and from satellites that no dish separates from it. For a satellite in another direction the loss is not known. It is taken as none, which gives the most interference.
 - The power of a carrier is spread evenly over its bandwidth.
 - A neighbor's uplink takes its part of the amplifier, but its intermodulation products are not counted. A strong intruder does more damage than the result says.
 - The opposite polarization toward another satellite gets no credit unless `offAxisCrossPolarIsolationDb` is given.

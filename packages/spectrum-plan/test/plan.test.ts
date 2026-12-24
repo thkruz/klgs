@@ -55,6 +55,16 @@ describe('assignment', () => {
     expect(up(p)).toEqual({ A1: -13, B1: -3 }); expect(errors(p)).toEqual([]);
   });
 
+  it('takes a place that overlaps a distant neighbor only in part, if that is good enough', () => {
+    // 30 MHz in a channel of 36: over the fixed 10 MHz of the neighbor at the bottom, or at the top with 4 MHz in common.
+    const pattern = (_: number, hz: number) => (hz > 5e9 ? 0 : 47.4 - 12);
+    const place = (requiredCniDb: number) => run({
+      satellites: [satellite('A', -100), satellite('B', -97)], dishes: [dish('big', { pattern })],
+      carriers: [carrier('A1', 'A', { uplinkHz: 5.987e9 }), carrier('B1', 'B', { bandwidthHz: 30 * MHZ, requiredCniDb })],
+    });
+    expect(up(place(0)).B1).toBe(-3); expect(up(place(12.5)).B1).toBe(3); expect(errors(place(12.5))).toEqual([]);
+  });
+
   it('assigns a carrier of the satellite itself inside its band, around the channels of a neighbor at the same position', () => {
     const beacon = { id: 'beacon', direction: 'down', betweenHz: [3.79e9, 3.8e9], bandwidthHz: 1 * MHZ, polarization: 'V', eirpDbw: 10 };
     const p = run({ satellites: [satellite('A', -91), satellite('B', -91, [], { ownCarriers: [beacon] })], carriers: [carrier('A1', 'A', { downlinkHz: 3.787e9 })] });
@@ -90,6 +100,20 @@ describe('quality', () => {
     expect(p.assignments[0]!.cniDb).toBeCloseTo(-10 * Math.log10(1 / lin(alone) + 2e-3), 1);
     const unknown = both({ crossPolarIsolationDb: null });
     expect(unknown.assignments[0]!.cniDb).toBeCloseTo(alone, 6); expect(unknown.findings).toMatchObject([{ code: 'isolation-not-known', severity: 'not-checked', values: { isolation: 'polarization', dish: 'big' } }]);
+  });
+
+  it('fades the interference together with the carrier, but only from the same direction', () => {
+    const pattern = (_: number, hz: number) => (hz > 5e9 ? 0 : 47.4 - 20);
+    const cOverI = (satellites: object[], other: object, downlinkLossDb: number) => {
+      const get = (carriers: object[]) => run({ satellites, dishes: [dish('big', { latDeg: 0, lonDeg: 0, crossPolarIsolationDb: 20, pattern })], carriers }).assignments.find((x) => x.id === 'A1')!.cniDb!;
+      const wanted = carrier('A1', 'A', { uplinkHz: 6e9, downlinkLossDb });
+      return -10 * Math.log10(1 / lin(get([wanted, other])) - 1 / lin(get([wanted])));
+    };
+    const cross = [satellite('A', 0, [channel('c1'), channel('c2', 100, { sendHz: 3.775e9, sendPolarization: 'H' })])];
+    const same = (loss: number) => cOverI(cross, carrier('A2', 'A', { channel: 'c2', downlinkHz: 3.775e9 }), loss);
+    expect(same(0)).toBeCloseTo(20, 1); expect(same(6)).toBeCloseTo(20, 1);
+    const apart = (loss: number) => cOverI([satellite('A', 0), satellite('B', 3)], carrier('B1', 'B', { uplinkHz: 6e9 }), loss);
+    expect(apart(0) - apart(6)).toBeCloseTo(6, 1);
   });
 
   it('hears a neighbor through the pattern that the caller gives', () => {

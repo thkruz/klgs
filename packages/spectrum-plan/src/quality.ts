@@ -76,7 +76,8 @@ function partInside(p: Placed, d: Direction, centerHz: number, width: number): n
 
 /**
  * C/(N+I) of every carrier through a repeater from ground to ground. Neighbors are counted through the dish patterns on both
- * hops, and take their part of the amplifier, but their intermodulation products are not counted. The beam of a satellite is taken to cover every dish at full level.
+ * hops, and take their part of the amplifier, but their intermodulation products are not counted. The beam of a satellite is taken to cover every dish at full level. A loss on the way, such as rain, holds for every satellite in
+ * the same direction. Toward others it is not known, and taken as none.
  */
 export function evaluate(scene: Scene, placed: readonly Placed[]): Evaluation {
   const quality: Evaluation['quality'] = new Map(), without: Evaluation['without'] = new Map(), leftOut: Evaluation['leftOut'] = new Map();
@@ -93,7 +94,7 @@ export function evaluate(scene: Scene, placed: readonly Placed[]): Evaluation {
     if (!dish || hz === null || side?.toward !== 'ground' || (p.slot.side.up !== null && sideOf(p, 'up')!.toward !== 'ground')) return null;
     const path = pathLossDb(scene, dish, at.satellite.id, hz);
     if (path === null) return null;
-    const own = p.satellite.id, level = (p.carrier?.uplinkEirpDbw ?? p.own!.eirpDbw) - (p.carrier?.uplinkLossDb ?? 0) - path - side.extraLossDb;
+    const own = p.satellite.id, level = (p.carrier?.uplinkEirpDbw ?? p.own!.eirpDbw) - (isInseparable(scene, own, at.satellite.id) ? p.carrier?.uplinkLossDb ?? 0 : 0) - path - side.extraLossDb;
     if (p.slot.channel === at.slot.channel && own === at.satellite.id) return level;
     if (scene.lonDeg.get(own) == null) return null;
     if (isOtherBeam(p, at, 'up')) return leaveOut('beam', null, at, p);
@@ -161,7 +162,8 @@ export function evaluate(scene: Scene, placed: readonly Placed[]): Evaluation {
       if (isOtherBeam(p, k, 'down')) { leaveOut('beam', null, k, p); continue; }
       const loss = polarizationLossDb(scene, dish, { satellite: k.satellite.id, is: k.slot.polarization.down }, { satellite: p.satellite.id, is: p.slot.polarization.down });
       if (loss === null) { leaveOut('polarization', dish.id, k, p); continue; }
-      const i = power - (side?.extraLossDb ?? 0) - way - loss + gainDbi(dish, 'down', separationDeg(scene, dish, k.satellite.id, p.satellite.id), hz);
+      const faded = isInseparable(scene, k.satellite.id, p.satellite.id) ? c.downlinkLossDb : 0;
+      const i = power - (side?.extraLossDb ?? 0) - way - faded - loss + gainDbi(dish, 'down', separationDeg(scene, dish, k.satellite.id, p.satellite.id), hz);
       add(p, partDown * ratio(i - received));
     }
     const all = [...interference.values()].reduce((a, b) => a + b, 0), n = ratio(-cnDb);

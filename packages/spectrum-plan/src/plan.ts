@@ -17,17 +17,24 @@ const isShort = (p: Item, e: Evaluation): boolean => {
 const shortIds = (placed: readonly Placed[], e: Evaluation): Set<string> => new Set(placed.filter((p) => isShort(p, e)).map((p) => p.id));
 const fits = (i: Item, offsetHz: number): boolean => Math.abs(offsetHz) + i.bandwidthHz / 2 <= i.slot.widthHz / 2 + ROUNDING_HZ;
 
-/** The places where a carrier can start: the bottom of its slot, and right after each carrier that is there, bottom first. */
+/**
+ * The places to try, lowest first: both ends of the slot, and right above and below each carrier that is there. A place
+ * that overlaps a distant neighbor in part can be good enough, and these leave the least of such an overlap.
+ */
 function starts(item: Item, placed: readonly Placed[]): number[] {
-  const { slot, bandwidthHz } = item, edges = [-slot.widthHz / 2];
+  const { slot, bandwidthHz } = item, half = bandwidthHz / 2, end = slot.widthHz / 2;
+  // Whole hertz, on the side away from the neighbor.
+  const above = (edge: number): number => Math.ceil(edge + half - ROUNDING_HZ), below = (edge: number): number => Math.floor(edge - half + ROUNDING_HZ);
+  const places = [above(-end), below(end)];
   for (const p of placed) {
     for (const d of DIRECTIONS) {
       const band = shared(bandOf(p, d), bandAround(slot.center[d], slot.widthHz));
-      if (band) edges.push(d === 'down' && slot.sign === -1 ? slot.center[d]! - band.lowHz : band.highHz - slot.center[d]!);
+      if (!band) continue;
+      const edges = [band.lowHz - slot.center[d]!, band.highHz - slot.center[d]!].map((e) => (d === 'down' ? e * slot.sign : e));
+      places.push(above(Math.max(...edges)), below(Math.min(...edges)));
     }
   }
-  // Whole hertz, on the side away from the neighbor.
-  return [...new Set(edges.map((e) => Math.ceil(e + bandwidthHz / 2 - ROUNDING_HZ)))].sort((a, b) => a - b).filter((o) => fits(item, o));
+  return [...new Set(places)].sort((a, b) => a - b).filter((o) => fits(item, o));
 }
 
 /**
