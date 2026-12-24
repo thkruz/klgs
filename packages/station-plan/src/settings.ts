@@ -1,4 +1,4 @@
-import { isReference, isSignal, type Graph, type PortNode, type Report } from './graph';
+import { isReference, isSignal, sentField, type Graph, type PortNode, type Report } from './graph';
 import { isKind } from './kinds';
 import { isInside, outputLimit, sendsOwn } from './signals';
 import type { Json, Settings } from './types';
@@ -53,12 +53,12 @@ export function checkSettings(graph: Graph, report: Report): void {
     }
 
     function checkPower(power: number): void {
-      const ranges = sources.map((n) => ({ n, min: n.port.levelDbm?.min ?? null, max: n.port.levelDbm?.max ?? null }));
+      const ranges = sources.map((n) => ({ n, min: n.port[sentField(n)]?.min ?? null, max: n.port[sentField(n)]?.max ?? null }));
       const fits = (r: { min: number | null; max: number | null }) => (r.min === null || power >= r.min) && (r.max === null || power <= r.max);
       if (ranges.length && !ranges.some(fits)) return wrong('powerDbm', { ranges: ranges.map(({ n, min, max }) => ({ port: n.key, min, max })) });
       for (const { n, min, max } of ranges) {
-        if (min === null) report.unknown(n, 'levelDbm.min');
-        if (max === null) report.unknown(n, 'levelDbm.max');
+        if (min === null) report.unknown(n, `${sentField(n)}.min`);
+        if (max === null) report.unknown(n, `${sentField(n)}.max`);
       }
     }
   }

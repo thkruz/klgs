@@ -1,5 +1,5 @@
 import { dbToLinearPower, linearPowerToDb } from '@klgs/equipment/db';
-import { isFiber, isReference, type Flow, type Graph, type PortNode, type Report } from './graph';
+import { flowDirection, isFiber, isReference, isReturnPath, isTransmitter, sentField, type Flow, type Graph, type PortNode, type Report } from './graph';
 import { isKind } from './kinds';
 import { classConflict, isRfIntoIf } from './mating';
 import type { FindingCode } from './codes';
@@ -57,6 +57,8 @@ export interface Signal {
   lossCountedAsZero: string[];
   /** By switch, the positions in which the signal is present. A switch that is not named does not matter. */
   positions: ReadonlyMap<string, readonly string[]>;
+  /** True when all of it comes from antennas, so that it is not power that anything here sends. */
+  received: boolean;
 }
 
 /** The members of all lists, each once. */
@@ -100,6 +102,7 @@ function merge(signals: Signal[], level: Pick<Signal, Level>): Signal {
     assumedLow: union(signals.map((s) => s.assumedLow)),
     lossCountedAsZero: union(signals.map((s) => s.lossCountedAsZero)),
     positions: inAnyOf(signals),
+    received: signals.every((s) => s.received),
   };
 }
 
@@ -154,7 +157,7 @@ export function oscillator(n: PortNode): number | null | 'wrong' {
 
 /** Whether a port sends something of its own. A passive part without a path to a port gives nothing there. */
 export const sendsOwn = (graph: Graph, n: PortNode): boolean =>
-  n.port.direction !== 'in' && graph.isSource(n) && (isKind(n.model.kind, 'feed') || !isKind(n.model.kind, 'passive'));
+  flowDirection(n) !== 'in' && graph.isSource(n) && (isKind(n.model.kind, 'feed') || !isKind(n.model.kind, 'passive'));
 
 /** The output limit of an amplifier as far as it acts. */
 export const outputLimit = (unit: Unit): number | null => unit.settings.levelControl === false ? null : unit.settings.outputLimitDbm ?? null;
@@ -182,11 +185,11 @@ export class Signals {
   outOf(n: PortNode): Signal | undefined {
     return this.once(this.leaving, 'out', n, () => {
       const paths = this.graph.pathsTo(n);
-      if (!paths.length) return this.graph.isSource(n) ? this.source(n) : undefined;
+      if (!paths.length || isTransmitter(n)) return this.graph.isSource(n) ? this.source(n) : undefined;
       const amplifier = isKind(n.model.kind, 'amplifier');
       const parts = paths.flatMap(({ path, from }) => {
         // An amplifier can give its full power whatever the plan says about its input.
-        const s = this.into(from) ?? (amplifier ? this.nothingKnown(n) : undefined);
+        const s = this.into(from) ?? (amplifier && !isReturnPath(n.model, path) ? this.nothingKnown(n) : undefined);
         return s ? [{ position: path.position, signal: inPosition(this.throughPath(n, path, s), n.unit.id, path.position) }] : [];
       });
       if (!parts.length) return undefined;
@@ -211,19 +214,19 @@ export class Signals {
   private nothingKnown(n: PortNode): Signal {
     return {
       bands: [], free: null, limited: null, tripped: null, reach: null, certain: null, min: null, maxCauses: [], minCauses: [], positions: new Map(),
-      amplifiers: [], protections: [], via: [n.unit.id], assumed: [], assumedProtection: [], assumedLow: [], lossCountedAsZero: [],
+      amplifiers: [], protections: [], via: [n.unit.id], assumed: [], assumedProtection: [], assumedLow: [], lossCountedAsZero: [], received: false,
     };
   }
 
   /** What a port gives by its own level range. */
   private ownLevel(n: PortNode): Signal {
-    const { levelDbm } = n.port;
-    const max = levelDbm?.max ?? null, min = levelDbm?.min ?? null;
-    const known = (value: 'max' | 'min') => levelDbm?.[value] == null ? [] : unlessStated({ port: n.key }, `levelDbm.${value}`, levelDbm.basis);
+    const field = sentField(n), levels = n.port[field];
+    const max = levels?.max ?? null, min = levels?.min ?? null;
+    const known = (value: 'max' | 'min') => levels?.[value] == null ? [] : unlessStated({ port: n.key }, `${field}.${value}`, levels.basis);
     return {
       ...this.nothingKnown(n), free: max, limited: max, tripped: max, reach: max, certain: max, min,
-      maxCauses: max === null ? [{ node: n, missing: 'levelDbm.max' }] : [],
-      minCauses: min === null ? [{ node: n, missing: 'levelDbm.min' }] : [],
+      maxCauses: max === null ? [{ node: n, missing: `${field}.max` }] : [],
+      minCauses: min === null ? [{ node: n, missing: `${field}.min` }] : [],
       assumed: known('max'), assumedLow: known('min'),
     };
   }
@@ -235,7 +238,10 @@ export class Signals {
     const set = isReference(n) && frequencyMHz === null ? null : n.unit.settings.frequencyMHz ?? null;
     // A setting outside the range is reported with the settings. It can also belong to another port of the unit.
     const inUse = set && (frequencyMHz === null || isInside(set, frequencyMHz)) ? set : null;
-    const s: Signal = { ...this.ownLevel(n), bands: [{ source: n.key, range: frequencyMHz, inUse }] };
+    const s: Signal = {
+      ...this.ownLevel(n), bands: [{ source: n.key, range: frequencyMHz, inUse }],
+      received: isKind(n.model.kind, 'feed') || n.model.kind === 'antenna',
+    };
     return isKind(n.model.kind, 'amplifier') ? this.protect(n, s) : s;
   }
 
@@ -285,11 +291,14 @@ export class Signals {
   }
 
   private throughPath(n: PortNode, path: InternalPath, s: Signal): Signal {
-    const passive = isKind(n.model.kind, 'passive');
+    // The way back through an amplifier is judged as a passive part.
+    const back = isReturnPath(n.model, path);
+    const passive = back || isKind(n.model.kind, 'passive');
+    const amplifier = !back && isKind(n.model.kind, 'amplifier');
     // The light on a fiber says nothing about the level of the signal, so the output after it states its own.
     if (isFiber(this.graph.node(n.unit.id, path.from)!) && !isFiber(n)) {
-      const own: Signal = { ...this.ownLevel(n), bands: this.passed(n, path, s.bands), amplifiers: s.amplifiers, positions: s.positions };
-      return isKind(n.model.kind, 'amplifier') ? this.protect(n, own) : own;
+      const own: Signal = { ...this.ownLevel(n), bands: this.passed(n, path, s.bands), amplifiers: s.amplifiers, positions: s.positions, received: s.received };
+      return amplifier ? this.protect(n, own) : own;
     }
     const gain = path.gainDb;
     const up = gain?.max ?? (passive ? 0 : null);
@@ -302,7 +311,7 @@ export class Signals {
     const atMost = most !== null && free === most;
     const cap = path.saturationDbm !== null ? unlessStated({ port: n.key }, 'saturationDbm', path.basis.saturationDbm) : unlessStated({ port: n.key }, 'levelDbm.max', n.port.levelDbm?.basis);
     // An amplifier can be driven to its full power whatever the plan says about its input. Any other stage needs the level.
-    const certain = atMost && isKind(n.model.kind, 'amplifier') ? most : passive && gain === null ? nothingCertain(s) : raise(s.certain);
+    const certain = atMost && amplifier ? most : passive && gain === null ? nothingCertain(s) : raise(s.certain);
     const gainBasis = gain === null ? [] : unlessStated({ port: n.key }, 'gainDb', path.basis.gainDb);
     const noGain: Cause[] = gain === null ? [{ node: n, missing: 'gainDb' }] : [];
     const lowest = s.min === null || gain === null ? null : s.min + gain.min;
@@ -317,7 +326,7 @@ export class Signals {
       assumed: atMost ? cap : union([s.assumed, gainBasis]), assumedLow: union([s.assumedLow, gainBasis]),
       lossCountedAsZero: atMost && certain === most ? [] : passive && gain === null ? [...s.lossCountedAsZero, `${n.unit.id}:${path.from} to ${path.to}`] : s.lossCountedAsZero,
     };
-    return isKind(n.model.kind, 'amplifier') ? this.protect(n, out) : out;
+    return amplifier ? this.protect(n, out) : out;
   }
 
   /**
@@ -331,7 +340,7 @@ export class Signals {
     const cap = (v: number | null, at: number | null) => at === null ? v : v === null ? at : Math.min(v, at);
     const reach = cap(s.reach, trip ?? limit), certain = cap(s.certain, trip ?? limit);
     return {
-      ...s, limited: cap(s.limited, limit), tripped: cap(s.tripped, trip), reach, certain: certain === null ? null : cap(certain, reach), min: s.min === null ? null : cap(s.min, limit),
+      ...s, received: false, limited: cap(s.limited, limit), tripped: cap(s.tripped, trip), reach, certain: certain === null ? null : cap(certain, reach), min: s.min === null ? null : cap(s.min, limit),
       amplifiers: s.protections.length ? union([s.amplifiers, [n.unit.id]]) : [n.unit.id], protections: union([s.protections, protections]),
       assumedProtection: union([s.assumedProtection, protections.flatMap((p) => unlessStated({ unit: n.unit.id }, p, n.unit.settingsBasis[p]))]),
     };

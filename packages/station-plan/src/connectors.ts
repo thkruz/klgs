@@ -2,8 +2,12 @@ import type { Gender } from './types';
 
 /** SMA, 3.5 mm and 2.92 mm connectors have the same thread and pin, so they mate with each other. */
 const SMA_FAMILY = ['SMA', '3.5 mm', '2.92 mm'];
-const COAX = /^(N|F|SMA|SMB|SMC|BNC|TNC|MCX|MMCX|7\/16 DIN|4\.3-10|2\.92 mm|3\.5 mm)$/;
-const STANDARD = /^(D-sub-\d+|RJ-\d+|(WR|CPR)-\d+|USB type .+|DisplayPort|HDMI|HSSI connector|SFP cage|LC|SC|IEC C\d+|M\d+)$/;
+const COAX = /^(N|F|UHF|RP-SMA|SMA|SMB|SMC|BNC|TNC|MCX|MMCX|7\/16 DIN|4\.3-10|2\.92 mm|3\.5 mm)$/;
+const STANDARD = /^(D-sub-\d+|RJ-\d+|(WR|CPR)-\d+|USB type .+|DisplayPort|HDMI|HSSI connector|SFP cage|LC|SC|IEC C\d+|M\d+|power pole|banana|binding post|barrel 5\.5x2\.[15]|audio (2\.5|3\.5|6\.35) mm)$/;
+/** Two alike go together, so there is no plug and no socket. */
+export const isGenderless = (name: string): boolean => name.trim() === 'power pole';
+/** A banana plug also goes into a binding post. */
+const isBananaPair = (x: string, y: string) => [x, y].sort().join() === 'banana,binding post';
 
 /** Mains couplers have two parts with a number each: the inlet, and the connectors that go into it. */
 const IEC: Record<string, number[]> = { 6: [5], 8: [7], 14: [13, 15], 16: [15], 18: [13, 15, 17], 20: [19, 21], 22: [21] };
@@ -23,7 +27,9 @@ export function connectorsMate(a: string, b: string): boolean | null {
     const known = (n: string) => n in IEC || Object.values(IEC).flat().includes(Number(n));
     return known(i) && known(j) ? false : null;
   }
-  if (x === y || (SMA_FAMILY.includes(x) && SMA_FAMILY.includes(y))) return true;
+  // Two posts take only a wire or a plug.
+  if (x === 'binding post' && y === x) return false;
+  if (x === y || (SMA_FAMILY.includes(x) && SMA_FAMILY.includes(y)) || isBananaPair(x, y)) return true;
   // A WR name is only the size of the guide. It does not say which flange is on it.
   if (x.replace(/^(WR|CPR)/, '') === y.replace(/^(WR|CPR)/, '')) return null;
   const known = (n: string) => COAX.test(n) || STANDARD.test(n);
@@ -32,5 +38,5 @@ export function connectorsMate(a: string, b: string): boolean | null {
 
 /** Cables of these types end in plugs unless the plan says otherwise. */
 export function usualCableGender(connector: string): Gender | null {
-  return COAX.test(connector) || /^(RJ-\d+|USB type .+|DisplayPort|HDMI)$/.test(connector) ? 'male' : null;
+  return COAX.test(connector) || /^(RJ-\d+|USB type .+|DisplayPort|HDMI|banana|barrel 5\.5x2\.[15]|audio (2\.5|3\.5|6\.35) mm)$/.test(connector) ? 'male' : null;
 }
