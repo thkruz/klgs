@@ -33,6 +33,11 @@ export interface ScheduleMeta {
   realDurationS: number;
   startIso: string;
   passes: { aosS: number; losS: number; maxElDeg: number }[];
+  /**
+   * Every site, the first one first; absent with one site. `station` and `passes` above stay those of the first site. The
+   * AOS and LOS events of the schedule are the contacts of all sites together.
+   */
+  sites?: (FurtherStation & { passes: ScheduleMeta['passes'] })[];
   eclipses: { enterS: number | null; exitS: number | null }[];
   captureTS: number;
   notes: string[];
@@ -58,6 +63,45 @@ export function buildTrack(model: OrbitModel, startUtcMs: number, validForS: num
 export const DEFAULT_POWER: PowerConfig = {
   capacityWh: 8.7, loadW: { SAFE: 0.8, NOMINAL: 1.6 }, generationSunlitW: 2.4, initialSocPct: 80,
 };
+
+/** The id of the first site where the caller gives none. */
+export const FIRST_SITE_ID = 'primary';
+
+export interface FurtherStation { id: string; station: Station }
+
+interface SiteOptions {
+  /** id of the first site, only used with further stations; default FIRST_SITE_ID */
+  stationId?: string;
+  /** more sites that follow the same spacecraft */
+  furtherStations?: FurtherStation[];
+}
+
+/** Overlapping or touching contacts become one, so that AOS and LOS events alternate. */
+export function mergeContacts(passes: readonly ScheduleMeta['passes'][number][]): { aosS: number; losS: number }[] {
+  const out: { aosS: number; losS: number }[] = [];
+  for (const { aosS, losS } of [...passes].sort((a, b) => a.aosS - b.aosS)) {
+    const last = out.at(-1);
+    if (last && aosS <= last.losS) last.losS = Math.max(last.losS, losS);
+    else out.push({ aosS, losS });
+  }
+  return out;
+}
+
+/** The passes of one site that start inside the schedule window, in seconds from its start. */
+function windowPasses(model: OrbitModel, startMs: number, windowS: number): ScheduleMeta['passes'] {
+  const t = (ms: number) => Math.round((ms - startMs) / 1000);
+  // Scan an hour past the end so a pass in progress at the end still gets its LOS.
+  return findPasses(model, startMs, startMs + (windowS + 3600) * 1000)
+    .map((p) => ({ aosS: t(p.aosMs), losS: t(p.losMs), maxElDeg: Math.round(p.maxElDeg * 10) / 10 }))
+    .filter((p) => p.aosS < windowS);
+}
+
+function furtherSites(opts: SiteOptions, tle: [string, string], startMs: number, windowS: number): NonNullable<ScheduleMeta['sites']> {
+  const further = opts.furtherStations ?? [];
+  const ids = [opts.stationId ?? FIRST_SITE_ID, ...further.map((f) => f.id)];
+  if (new Set(ids).size !== ids.length) throw new Error('two sites have the same id');
+  return further.map(({ id, station }) => ({ id, station, passes: windowPasses(new OrbitModel(tle, station), startMs, windowS) }));
+}
 
 interface Passes { aosMs: number; losMs: number; maxElDeg: number }
 
@@ -113,7 +157,7 @@ export function sunEvents(model: OrbitModel, startMs: number, endMs: number, ste
   return ev;
 }
 
-export interface DemoOptions {
+export interface DemoOptions extends SiteOptions {
   missionId: string;
   tle?: [string, string];
   station?: Station;
@@ -163,17 +207,24 @@ export function buildDemoSchedule(opts: DemoOptions): DemoResult {
   const windowS = Math.round((endMs - startMs) / 1000);
   const rate = opts.rate ?? Math.max(1, Math.round(windowS / ((opts.targetRealMinutes ?? 8) * 60)));
   const t = (ms: number) => Math.round((ms - startMs) / 1000);
-  const events: ScheduleEvent[] = [
-    { tS: t(a.losMs), kind: 'LOS' }, { tS: t(b.aosMs), kind: 'AOS' },
-    ...ev.map((e) => ({ tS: t(e.tMs), kind: e.kind })),
-  ];
+  const ownPasses = [a, b].map((p) => ({ aosS: t(p.aosMs), losS: t(p.losMs), maxElDeg: Math.round(p.maxElDeg * 10) / 10 }));
+  const further = furtherSites(opts, tle, startMs, windowS);
+  const events: ScheduleEvent[] = ev.map((e) => ({ tS: t(e.tMs), kind: e.kind }));
+  if (!further.length) events.unshift({ tS: t(a.losMs), kind: 'LOS' }, { tS: t(b.aosMs), kind: 'AOS' });
+  else {
+    for (const c of mergeContacts([...windowPasses(model, startMs, windowS), ...further.flatMap((f) => f.passes)])) {
+      if (c.aosS > 0) events.push({ tS: c.aosS, kind: 'AOS' });
+      if (c.losS < windowS) events.push({ tS: c.losS, kind: 'LOS' });
+    }
+  }
   const captureTS = Math.round((t(a.losMs) + t(b.aosMs)) / 2);
   events.push({ tS: captureTS, kind: 'CAPTURE' });
   events.sort((x, y) => x.tS - y.tS);
   const initialSun = model.sun(startMs);
   const schedule: Schedule = {
     type: 'schedule', missionId: opts.missionId, linkMode: opts.linkMode ?? 'MISSION', tle, startUtcMs: startMs, rate,
-    validForS: windowS + 600, initial: { contact: model.look(startMs).contact, sun: SUN_CODE[initialSun] },
+    validForS: windowS + 600,
+    initial: { contact: model.look(startMs).contact || further.some((f) => f.passes.some((p) => p.aosS <= 0)), sun: SUN_CODE[initialSun] },
     events, power: opts.power ?? DEFAULT_POWER,
   };
   schedule.track = buildTrack(model, startMs, schedule.validForS);
@@ -188,7 +239,7 @@ export function buildDemoSchedule(opts: DemoOptions): DemoResult {
   const meta: ScheduleMeta = {
     generator: 'ootk-live', label: 'KLSAT-1 demo: pass, loss of signal with eclipse and capture, reacquisition on the next pass',
     station, windowSimS: windowS, realDurationS: Math.round(windowS / rate), startIso: new Date(startMs).toISOString(),
-    passes: [a, b].map((p) => ({ aosS: t(p.aosMs), losS: t(p.losMs), maxElDeg: Math.round(p.maxElDeg * 10) / 10 })),
+    passes: ownPasses, ...(further.length && { sites: [{ id: opts.stationId ?? FIRST_SITE_ID, station, passes: ownPasses }, ...further] }),
     eclipses, captureTS,
     notes: [
       'Consecutive passes over one station are about 90 minutes apart; the second pass is the genuine next pass.',
@@ -217,7 +268,7 @@ export function timerFixtureSchedule(missionId: string, startUtcMs: number): Dem
   return { schedule, meta };
 }
 
-export interface EnduranceOptions {
+export interface EnduranceOptions extends SiteOptions {
   missionId: string;
   /** schedule start (UTC ms), whole seconds; default is now */
   startMs?: number;
@@ -276,12 +327,15 @@ export function buildEnduranceSchedule(opts: EnduranceOptions): DemoResult {
   const metaPasses: ScheduleMeta['passes'] = [];
   let contactS = 0;
   for (const p of passes) {
-    const aos = t(p.aosMs); const los = t(p.losMs);
-    if (aos >= windowS) continue;
-    if (aos > 0) events.push({ tS: aos, kind: 'AOS' });
-    if (los < windowS) events.push({ tS: los, kind: 'LOS' });
-    contactS += Math.min(los, windowS) - Math.max(aos, 0);
-    metaPasses.push({ aosS: aos, losS: los, maxElDeg: Math.round(p.maxElDeg * 10) / 10 });
+    const aos = t(p.aosMs);
+    if (aos < windowS) metaPasses.push({ aosS: aos, losS: t(p.losMs), maxElDeg: Math.round(p.maxElDeg * 10) / 10 });
+  }
+  const further = furtherSites(opts, tle, startMs, windowS);
+  const contacts = further.length ? mergeContacts([...metaPasses, ...further.flatMap((f) => f.passes)]) : metaPasses;
+  for (const { aosS, losS } of contacts) {
+    if (aosS > 0) events.push({ tS: aosS, kind: 'AOS' });
+    if (losS < windowS) events.push({ tS: losS, kind: 'LOS' });
+    contactS += Math.min(losS, windowS) - Math.max(aosS, 0);
   }
   const initialSun = model.sun(startMs);
   for (const e of sunEvents(model, startMs, endMs)) events.push({ tS: t(e.tMs), kind: e.kind });
@@ -289,7 +343,8 @@ export function buildEnduranceSchedule(opts: EnduranceOptions): DemoResult {
   const validForS = windowS + 600;
   const schedule: Schedule = {
     type: 'schedule', missionId: opts.missionId, linkMode: opts.linkMode ?? 'MISSION', tle, startUtcMs: startMs, rate,
-    validForS, initial: { contact: model.look(startMs).contact, sun: SUN_CODE[initialSun] },
+    validForS,
+    initial: { contact: model.look(startMs).contact || further.some((f) => f.passes.some((p) => p.aosS <= 0)), sun: SUN_CODE[initialSun] },
     events, power: opts.power ?? DEFAULT_POWER,
   };
   const bytes = (s: Schedule) => new TextEncoder().encode(JSON.stringify(s)).length;
@@ -330,7 +385,8 @@ export function buildEnduranceSchedule(opts: EnduranceOptions): DemoResult {
   const meta: ScheduleMeta = {
     generator: 'ootk-live', label: opts.label ?? `KLSAT-1 endurance: ${hours} h ${rate === 1 ? 'real time (rate 1)' : `at rate ${rate}`}, genuine passes, eclipses and ground track`,
     station, windowSimS: windowS, realDurationS: Math.round(windowS / rate), startIso: new Date(startMs).toISOString(),
-    passes: metaPasses, eclipses, captureTS: -1,
+    passes: metaPasses, ...(further.length && { sites: [{ id: opts.stationId ?? FIRST_SITE_ID, station, passes: metaPasses }, ...further] }),
+    eclipses, captureTS: -1,
     notes: [
       `rate ${rate}: ${windowS} s of mission time last ${Math.round(windowS / rate)} real seconds; the schedule stays valid ${validForS - windowS} s longer.`,
       `Track thinned to one sample every ${stepS} s to fit the ${maxBytes} byte limit; worst interpolation error ${maxErrKm.toFixed(1)} km.`,

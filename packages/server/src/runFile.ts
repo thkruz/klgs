@@ -18,6 +18,8 @@ export interface SentRecord {
   sentAtMs: number; ackAtMs: number | null; missionId: string; schedule: Schedule;
   /** Number of the last contact that was over at the upload. Older files do not have it. */
   contactsBefore?: number;
+  /** The same for each further ground site, by its id. */
+  siteContactsBefore?: Record<string, number>;
   /** Mission time at which this timeline began, when this schedule only carries an earlier one on. */
   runningSinceUtcMs?: number;
 }

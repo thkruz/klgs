@@ -406,6 +406,18 @@ export interface RadioView {
   dopplerHz: number | null;
 }
 
+/** One of several ground sites, as far as the ground itself can know it. */
+export interface SiteView {
+  id: string; name: string;
+  /** The selected site: it transmits, and the station views and commands are about it. */
+  radiates: boolean;
+  state: RadioView['state'];
+  marginDb: number | null;
+  dish: RadioView['dish'];
+  /** The pass in progress or the next one, from the site's own prediction. Times are mission time in UTC. */
+  pass: { aosMs: number; losMs: number; maxElevationDeg: number } | null;
+}
+
 /** A pass with recorded tracking data, as `/api/tracking` lists it. Times are mission time in UTC. */
 export interface TrackingPass {
   id: string;
@@ -440,6 +452,8 @@ export interface View {
   stationEquipment?: StationEquipmentView;
   /** The station's functions and their status, read from what the equipment views show. Absent while no radio is modeled, on a cable, and before the first reading. */
   resources?: ResourceView[];
+  /** Every ground site that follows the spacecraft. Absent with one site. */
+  sites?: SiteView[];
   /** The last 50 contacts, newest first. Absent while no radio is modeled. */
   contacts?: ContactRecord[];
   /** Null while the craft sends no thermal block (KLSAT-1 never does). */
@@ -739,6 +753,8 @@ export type ClientMessage =
   | { type: 'station_dish'; mode: 'stow' | 'track'; target?: 'sim' | 'phone' }
   /** Shed (`on` false) or restore a load behind the UPS, named as in `stationEquipment.power.loads` (FLIGHT, COMMS or the instructor). */
   | { type: 'station_load'; load: string; on: boolean; target?: 'sim' | 'phone' }
+  /** Hand over to another ground site: it transmits from now on, and the station views and commands are about it (FLIGHT, COMMS or the instructor). */
+  | { type: 'station_select'; site: string; target?: 'sim' | 'phone' }
   /** Break or repair a part of the ground station, and start or stop a shower over it (instructor). */
   | { type: 'station_fault'; fault: StationFault; active: boolean; target?: 'sim' | 'phone' }
   | { type: 'station_rain'; action: 'start' | 'stop'; peakMmH?: number; durationS?: number; target?: 'sim' | 'phone' }

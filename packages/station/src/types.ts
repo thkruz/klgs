@@ -131,6 +131,8 @@ export interface MeasuredPass {
 /** One contact, from the predicted AOS or an earlier signal to the predicted LOS or a later signal. Times are UTC. */
 export interface ContactRecord {
   id: number;
+  /** id of the ground site, with several sites. */
+  site?: string;
   open: boolean;
   /** The station did not run during a part of the contact, so the measured values and the counts miss that part. */
   interrupted: boolean;
