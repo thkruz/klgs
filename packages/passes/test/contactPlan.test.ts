@@ -167,6 +167,12 @@ describe('contact plan', () => {
     expect(plan.crafts[1].shortfallMb).toBe(10);
   });
 
+  it('takes the volume from the exact time, not from whole seconds', () => {
+    const plan = buildContactPlan([{ craft: 'A', site: 'R', startMs: 0, endMs: 1500 }], ['A'], inputs({ rateMbps: 800, minContactS: 0, needMb: new Map([['A', 200]]) }));
+
+    expect(plan.crafts[0]).toMatchObject({ scheduledS: 2, scheduledMb: 150, availableMb: 150, shortfallMb: 50 });
+  });
+
   it('reports no volume or shortfall without a data rate', () => {
     const plan = buildContactPlan([contact('A', 'R', '00:00:00', '00:10:00')], ['A'], inputs({ rateMbps: 0, needMb: new Map([['A', 5]]) }));
 
@@ -206,6 +212,13 @@ describe('contact time and gaps', () => {
     expect(rows.map((r) => r.sites.join('+'))).toEqual(['R', 'S', 'T', 'R+S', 'R+T', 'S+T', 'R+S+T']);
     expect(rows[3]).toMatchObject({ contacts: 2, contactS: 900, gapStartMs: at('01:15:00'), gapEndMs: DAY });
     expect(rows[6]).toMatchObject({ contacts: 3, contactS: 1500 });
+  });
+
+  it('counts only what is inside the window', () => {
+    const at = (startMs: number, endMs: number): Contact => ({ craft: 'A', site: 'R', startMs, endMs }), window = { startMs: 0, endMs: 100_000 };
+
+    expect(computeCoverage([at(200_000, 210_000)], ['A'], ['R'], window)[0]).toMatchObject({ contacts: 0, contactS: 0, gapStartMs: 0, gapEndMs: 100_000 });
+    expect(computeCoverage([at(-5000, 10_000), at(90_000, 120_000)], ['A'], ['R'], window)[0]).toMatchObject({ contacts: 2, contactS: 20, gapStartMs: 10_000, gapEndMs: 90_000 });
   });
 
   it('gives the whole window as the gap when there is no contact', () => {

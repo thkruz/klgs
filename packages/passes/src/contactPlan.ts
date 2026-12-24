@@ -45,7 +45,6 @@ export interface ContactPlan {
 const MAX_SITES_FOR_PAIRS = 5;
 const BITS_PER_BYTE = 8;
 
-const seconds = (ms: number): number => Math.round(ms / 1000);
 
 /** Decimal megabytes moved in the given seconds at a net rate in Mbit/s. */
 export const volumeMb = (contactS: number, rateMbps: number): number => (contactS * rateMbps) / BITS_PER_BYTE;
@@ -66,7 +65,8 @@ const union = (contacts: Contact[]): Array<{ startMs: number; endMs: number }> =
   return merged;
 };
 
-const unionSeconds = (contacts: Contact[]): number => seconds(union(contacts).reduce((sum, c) => sum + c.endMs - c.startMs, 0));
+/** Time in contact, not rounded; simultaneous contacts count once. */
+const unionSeconds = (contacts: Contact[]): number => union(contacts).reduce((sum, c) => sum + c.endMs - c.startMs, 0) / 1000;
 
 /** Each site alone, each pair, and all sites, without repeating a group. */
 const siteGroups = (sites: string[]): string[][] => {
@@ -86,11 +86,13 @@ const siteGroups = (sites: string[]): string[][] => {
   return groups;
 };
 
-/** Contact time and longest gap per spacecraft for each group of sites. A spacecraft that is never in view has one gap: the window. */
+/** Contact time and longest gap per spacecraft for each group of sites, inside the window: contacts are cut at its ends. A spacecraft that is never in view has one gap: the window. */
 export const computeCoverage = (contacts: Contact[], crafts: string[], sites: string[], window: { startMs: number; endMs: number }): CoverageRow[] =>
   crafts.flatMap((craft) =>
     siteGroups(sites).map((group) => {
-      const own = contacts.filter((c) => c.craft === craft && group.includes(c.site));
+      const own = contacts
+        .filter((c) => c.craft === craft && group.includes(c.site) && c.endMs > window.startMs && c.startMs < window.endMs)
+        .map((c) => ({ ...c, startMs: Math.max(c.startMs, window.startMs), endMs: Math.min(c.endMs, window.endMs) }));
       const covered = union(own);
       let gapStartMs = window.startMs;
       let gapEndMs = window.startMs;
@@ -104,7 +106,7 @@ export const computeCoverage = (contacts: Contact[], crafts: string[], sites: st
         from = next[1];
       }
 
-      return { craft, sites: group, contacts: own.length, contactS: unionSeconds(own), gapStartMs, gapEndMs };
+      return { craft, sites: group, contacts: own.length, contactS: Math.round(unionSeconds(own)), gapStartMs, gapEndMs };
     })
   );
 
@@ -242,17 +244,17 @@ export const buildContactPlan = (contacts: Contact[], crafts: string[], inputs: 
     conflicts: stationConflicts(contacts, inputs.setupGapS),
     schedule: schedule.sort(byStart),
     crafts: crafts.map((craft) => {
-      const scheduledS = Math.round(scheduled.get(craft)!);
+      const scheduledS = scheduled.get(craft)!, availableS = available.get(craft)!;
       const needMb = inputs.needMb.get(craft) ?? null;
       const scheduledMb = volumeMb(scheduledS, inputs.rateMbps);
 
       return {
         craft,
-        scheduledS,
-        availableS: available.get(craft)!,
+        scheduledS: Math.round(scheduledS),
+        availableS: Math.round(availableS),
         needMb,
         scheduledMb,
-        availableMb: volumeMb(available.get(craft)!, inputs.rateMbps),
+        availableMb: volumeMb(availableS, inputs.rateMbps),
         shortfallMb: needMb === null || inputs.rateMbps <= 0 ? null : Math.max(0, needMb - scheduledMb),
       };
     }),
