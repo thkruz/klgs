@@ -60,7 +60,7 @@ describe('the shared description of a relay', () => {
   });
   it('prefers the values of a channel, takes no extra loss as 0 and leaves out channels from ground to ground', () => {
     const r = file(); r.repeater.channels[0].eirpDbw = 40; r.repeater.channels[1].gOverTDbK = 5; delete r.repeater.sides.space.extraLossDb;
-    r.repeater.channels.push({ id: 'plain', from: 'ground', to: 'ground' });
+    r.repeater.channels.push({ id: 'plain', from: 'ground', to: 'ground', bandwidthHz: 36e6, groundHopCn0DbHz: 90 });
     expect(parseRelay(r)).toMatchObject({ forward: { eirpDbw: 40 }, return: { gOverTDbK: 5 }, extraLossDb: 0 });
   });
   it.each<[string, (repeater: any) => void]>([

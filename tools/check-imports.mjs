@@ -23,6 +23,7 @@ const ALLOWED = {
   'packages/link-frames': [],
   'packages/tracking-data': [],
   'packages/station-plan': ['@klgs/equipment'],
+  'packages/spectrum-plan': ['@klgs/equipment', '@klgs/space-link'],
   'packages/cop1': [],
   'packages/file-delivery': ['@klgs/link-frames'],
   'packages/link-security': ['@klgs/host'],
