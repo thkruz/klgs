@@ -298,8 +298,9 @@ export class Gpsdo {
 
   setGnssSwitch(isUp: boolean): void {
     const { state, memory } = this;
-    // Up again while locked changes nothing.
-    if (isUp && state.isGnssSwitchUp && state.isLocked) return;
+    // Up again changes nothing, unless the receiver has no signal and is not looking for one.
+    const hasOrSeeks = state.isLocked || state.gnssSignalPresent || state.isGnssAcquiringLock || memory.isGnssOutage;
+    if (isUp && state.isGnssSwitchUp && hasOrSeeks) return;
     state.isGnssSwitchUp = isUp;
     state.gnssSignalPresent = false;
     if (!isUp) {
