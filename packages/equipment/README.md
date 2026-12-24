@@ -98,7 +98,7 @@ enable, use a directive. Writing `state.isHpaEnabled = false` does not cancel it
 - A transmit carrier comes in at the feed and leaves as EIRP on boresight. The host takes `pointingLossDb` off for each direction.
 - Path loss, gas and rain belong to the host. It passes gas and rain attenuation to the noise, G/T and C/N cost methods.
 - Ground noise is `spilloverK` at the zenith. With `elevationDeg` in the noise input, the model adds what the pattern picks up at a lower elevation. `ground-noise.ts` sums the pattern in rings around boresight, and the part of each ring below a flat horizon sees 290 K instead of the sky. The S-band dish gets about 5 K more at 10 degrees, 10 K at 5 degrees and 45 K at 1 degree. The pattern is an envelope, so the figure is on the high side.
-- `S_BAND_LEO_3M7` is a 3.7 m S-band dish for low orbit. All of its values are assumed.
+- `S_BAND_LEO_3M7` is a 3.7 m S-band dish for low orbit. Its values are assumed, apart from the LNA noise figure, whose source the code names.
 - Wind counts once. The angle from `pedestal.offAxisDeg(direction)` already includes it, so leave `windDePointingDeg` at 0 when you use that angle.
 
 ## The demodulator

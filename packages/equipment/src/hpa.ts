@@ -36,7 +36,7 @@ export interface HpaState {
   isHpaSwitchEnabled: boolean;
   /** Saturated output, dBm. Sets the knee of an SSPA. */
   maxOutputPower?: dBm;
-  /** Output at 1 dB compression, dBm (default 59). */
+  /** Output at 1 dB compression, dBm (default 59, assumed). */
   p1db?: dBm;
   /** 'twta' (Saleh, default) or 'sspa' (Rapp). */
   amplifierType?: 'twta' | 'sspa';
@@ -124,7 +124,7 @@ const MAX_BACK_OFF_DB = 30;
 const THERMAL_TAU_S = 120;
 /** DC-to-RF efficiency at saturation. */
 const EFFICIENCY_AT_SAT = { twta: 0.5, sspa: 0.3 } as const;
-/** Idle draw as a fraction of the DC input at saturation. */
+/** Idle draw as a fraction of the DC input at saturation. Assumed. */
 const IDLE_FRACTION = 0.05;
 const NO_OUTPUT_DBM = -90 as dBm;
 const NO_IMD_DBC = -80;

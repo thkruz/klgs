@@ -52,7 +52,7 @@ export interface BucState {
   idleCurrentA?: number;
   /** Extra output-stage current at saturation, A (default 2.4). */
   amplifierCurrentAtSatA?: number;
-  /** Heatsink thermal resistance, C/W (default 0.30). */
+  /** Heatsink thermal resistance, C/W (default 0.30, assumed). */
   thermalResistanceCPerW?: number;
   /** Cooling air, degrees C (default 25). */
   ambientTemperatureC?: number;
@@ -101,9 +101,9 @@ export type BucCondition =
 /** An operator action worth logging. */
 export type BucAction = { code: 'buc.gain-set'; gainDb: number; previousGainDb: number };
 
-/** Outdoor-unit heatsink time constant, s. */
+/** Outdoor-unit heatsink time constant, s. Assumed. */
 const THERMAL_TAU_S = 600;
-/** Bias and fan control settling, s. */
+/** Bias and fan control settling, s. Assumed. */
 const CURRENT_TAU_S = 2;
 const MUTED_GAIN_DB = -170;
 /** Reported power when nothing comes out, dBm. */
@@ -137,6 +137,7 @@ export class Buc {
       loFrequency: 6425 as MHz,
       isExtRefLocked: true,
       frequencyError: 0,
+      // The lock range, filter rejection, compression point and noise floor here are assumed.
       phaseLockRange: 10000,
       filterLowHz: 5.925e9 as Hertz,
       filterHighHz: 6.425e9 as Hertz,
@@ -144,6 +145,8 @@ export class Buc {
       gain: 0 as dB,
       outputPower: -10 as dBm,
       saturationPower: 15 as dBm,
+      // Assumed. Raditek SATCOM brochure 2013, p. 34, states for a full-band L to C converter +/-1 dB typical over the
+      // band and +/-0.5 dB maximum over any 40 MHz.
       gainFlatness: 0.5 as dB,
       groupDelay: 3,
       phaseNoise: -100,
@@ -417,6 +420,7 @@ export class Buc {
       return;
     }
     state.phaseNoise = isOnReference ? LO_PHASE_NOISE_DBC_HZ.locked : LO_PHASE_NOISE_DBC_HZ.bucUnlocked;
+    // Group delay and spur levels are assumed.
     state.groupDelay = 3 + (state.temperature - 25) * 0.1;
     const loHz = state.loFrequency * 1e6;
     state.spuriousOutputs = this.inputs.flatMap(({ frequency }) => [

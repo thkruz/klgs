@@ -46,7 +46,7 @@ export const LNB_OUTPUT_P1DB_DBM = 10;
 /**
  * Gain ahead of the mixer, dB. The gain trim sits after the LNA, so it moves the IF level and not the noise figure:
  * the mixer's noise is referred through this fixed gain. 40 dB is the bottom of the specified 40 to 65 dB conversion
- * gain, the most mixer noise an in-spec LNB shows.
+ * gain, the most mixer noise an in-spec LNB shows. The range is assumed.
  */
 export const LNB_FRONT_END_GAIN_DB = 40;
 const COMPRESSION_ALARM_DB = 0.5;
@@ -147,6 +147,7 @@ export class Lnb {
       isPowered: true,
       loFrequency: 6080 as MHz,
       gain: 0 as dB,
+      // The noise figures, noise temperature and noise floor here are assumed.
       lnaNoiseFigure: 0.6,
       mixerNoiseFigure: 16.0,
       noiseTemperature: 45,

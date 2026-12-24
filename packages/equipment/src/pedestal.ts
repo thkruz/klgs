@@ -10,7 +10,7 @@ import type { EquipmentContext } from './context';
 import { replaceState } from './restore';
 import { BEACON_LOCK_CN_DB, StepTrack, type StepTrackMemory, type StepTrackState } from './step-track';
 
-/** Time from power-on until the control unit is operational, ms */
+/** Time from power-on until the control unit is operational, ms. Assumed. */
 export const PEDESTAL_POWER_UP_MS = 3000;
 /** Time auto track takes to declare lock, ms */
 export const AUTO_TRACK_ACQUIRE_MS = 3000;

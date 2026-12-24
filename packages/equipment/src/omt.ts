@@ -96,7 +96,7 @@ export class Omt {
     this.memory = saved.memory ? structuredClone(saved.memory) : this.newUnit();
   }
 
-  /** A unit with no memory gets its own isolation, drawn above the figure in its settings. */
+  /** A unit with no memory gets its own isolation, drawn above the figure in its settings. The 5 dB spread is assumed. */
   private newUnit(): OmtMemory {
     const unitIsolationDb = this.state.crossPolIsolation + this.ctx.random('omt').next() * 5;
     this.state.crossPolIsolation = unitIsolationDb;

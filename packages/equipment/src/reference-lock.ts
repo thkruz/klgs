@@ -1,6 +1,6 @@
 import type { EquipmentContext } from './context';
 
-/** A synthesiser takes this long to pull in to its reference, ms. */
+/** A synthesiser takes this long to pull in to its reference, ms. Assumed. */
 const MIN_ACQUIRE_MS = 2000;
 const MAX_ACQUIRE_MS = 5000;
 /** Run time is a sum of fixed steps, so a due time is met within rounding. */
