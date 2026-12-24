@@ -68,6 +68,8 @@ export interface HpaMemory {
   twoToneInputDbm: number | null;
   /** Cached two-tone C/IM3, dB. Null means no products (infinite). */
   carrierToIm3Db: number | null;
+  /** Only without a supply: where the power switch is. It counts again when the supply returns. */
+  heldSwitch?: boolean;
   /** Each of these is present only when its option is set. */
   limiter?: HpaLimiterMemory;
   trip?: HpaTripMemory;
@@ -102,6 +104,8 @@ export interface HpaInput {
   isBucMuted: boolean;
   /** A BUC in loopback sends the HPA nothing. */
   isBucLoopback: boolean;
+  /** False: the unit gets no power, whatever its switch says. The switch keeps its position. Default true. */
+  hasSupply?: boolean;
 }
 
 export type HpaCondition =
@@ -391,6 +395,7 @@ export class Hpa {
   update(input: HpaInput): HpaEvent[] {
     const events: HpaEvent[] = [];
     this.input = input;
+    this.setSupply(input.hasSupply ?? true);
     // Power sequencing: no HPA without a powered BUC.
     if (this.state.isPowered && !input.isBucPowered) this.state.isPowered = false;
     this.updateWarmup(events);
@@ -402,8 +407,39 @@ export class Hpa {
     return events;
   }
 
-  /** Refused (stays off) while the BUC is unpowered. */
+  get hasSupply(): boolean {
+    return this.memory.heldSwitch === undefined;
+  }
+
+  /** The position of the power switch, also without a supply. */
+  get isSwitchedOn(): boolean {
+    return this.memory.heldSwitch ?? this.state.isPowered;
+  }
+
+  /** When the supply returns, the unit goes on as its switches say, after a new warm-up where it has one. */
+  setSupply(hasSupply: boolean): void {
+    const { state, memory } = this;
+    if (!hasSupply) {
+      memory.heldSwitch ??= state.isPowered;
+      state.isPowered = false;
+    } else if (memory.heldSwitch !== undefined) {
+      state.isPowered = memory.heldSwitch;
+      delete memory.heldSwitch;
+    }
+    this.followHeater();
+  }
+
+  /**
+   * Refused (stays off) while the BUC is unpowered. Without a supply of its own the switch only changes what happens when
+   * the supply returns.
+   */
   setPower(isOn: boolean): HpaAction | null {
+    const { memory } = this;
+    if (memory.heldSwitch !== undefined) {
+      if (memory.heldSwitch === isOn) return null;
+      memory.heldSwitch = isOn;
+      return { code: isOn ? 'hpa.power-on' : 'hpa.power-off' };
+    }
     const wasPowered = this.state.isPowered;
     this.state.isPowered = this.input?.isBucPowered === false ? false : isOn;
     if (this.state.isPowered === wasPowered) return null;

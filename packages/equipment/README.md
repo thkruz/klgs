@@ -150,12 +150,18 @@ Faults of single cables and supplies are optional inputs of `chain.update`. Each
 | `modulatorConnections[i].hasSupply` | False: the modem is dead. When the supply returns it starts up for 4 s, clears a trip and sends again if it was keyed. |
 | `modulatorConnections[i].hasReference` | False: the modem runs on its own oscillator, off by `internalReferencePpm` of its configuration (default 1 ppm). |
 | `receiveModemConnections[i].isIfConnected` | False: receive modem `i` sees only thermal noise. |
+| `receiveModemConnections[i].line` | The cable of receive modem `i` comes from another front end, for example from a wrong AGC output. Pass that one's `receiveLine()`. |
 | `receiveModemConnections[i].hasSupply` | False: it loses its lock. |
 | `receiveModemConnections[i].hasReference` | False: it tunes on its own oscillator (default 0.06 ppm off). Such a small error rarely costs the lock. |
 | `references.buc`, `references.lnb` | False: the 10 MHz does not reach this converter. It loses lock at once and drifts. |
 | `openIfSegments` | Open places in the receive IF: `lnbToFilter`, `filterToAgc`, `agcToModems`, `analyzerA`, `analyzerB`. |
 | `plant.isAgcSupplyPowered` | False: nothing leaves the AGC, also when it is bypassed. |
+| `plant.isBucSupplyPowered`, `plant.isHpaSupplyPowered`, `plant.isGpsdoSupplyPowered` | False: the unit is dead. Its power switch stays where it is. |
 
+- Do not write `state.isPowered` of the up-converter, the amplifier or the GPSDO to model a lost supply. `state.isPowered` says whether the unit runs, `isSwitchedOn` where its switch is and `hasSupply` whether it has power. `setPower` moves the switch, also while the supply is gone.
+- When the supply returns, a unit that is switched on runs again without an operator. The GPSDO warms up from the start. The amplifier takes its output enable back, after its warm-up where it has one.
+- An amplifier that has power while its up-converter has none switches itself off and stays off.
+- `line` is the state of the other front end at its last step. Two chains that feed each other are one step apart.
 - Behind an open `lnbToFilter` or `filterToAgc` the AGC sees thermal noise at 290 K and turns its gain up to the limit. The AGC's own noise figure is not modeled, so a real unit shows more.
 - `agcToModems` is behind the analyzer's tap, so the analyzer still sees the signal. An open analyzer cable leaves only the analyzer's own noise.
 - The IF loopback of the transmit modems joins at the filter, behind `lnbToFilter`.

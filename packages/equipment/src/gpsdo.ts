@@ -62,6 +62,8 @@ export interface GpsdoMemory {
   satelliteDriftTicks: number;
   /** An outage imposed on the GNSS signal, whatever the switch says. */
   isGnssOutage: boolean;
+  /** Only without a supply: where the power switch is. It counts again when the supply returns. */
+  heldSwitch?: boolean;
   /** The holdover under way came from a signal outage, so operating hours still count. */
   holdsOperatingHours?: boolean;
 }
@@ -76,6 +78,8 @@ export interface ReferenceDisturbance {
 
 export interface GpsdoInput {
   disturbance: ReferenceDisturbance | null;
+  /** False: the unit gets no power, whatever its switch says. The switch keeps its position. Default true. */
+  hasSupply?: boolean;
 }
 
 export type GpsdoReferenceCondition = 'locked' | 'holdover' | 'free-run' | 'off';
@@ -253,6 +257,7 @@ export class Gpsdo {
    * `update`, which it places later in signal order.
    */
   beginStep(input: GpsdoInput): void {
+    this.setSupply(input.hasSupply ?? true);
     this.disturbance = input.disturbance;
     this.runDueTimers();
   }
@@ -264,6 +269,7 @@ export class Gpsdo {
 
   /** One call is one 1/60 s step: the oven temperature moves by a fixed fraction per call. */
   update(input: GpsdoInput): void {
+    this.setSupply(input.hasSupply ?? true);
     this.disturbance = input.disturbance;
     this.runDueTimers();
     this.updateLockStatus();
@@ -271,7 +277,35 @@ export class Gpsdo {
     this.updateThermalState();
   }
 
+  get hasSupply(): boolean {
+    return this.memory.heldSwitch === undefined;
+  }
+
+  /** The position of the power switch, also without a supply. */
+  get isSwitchedOn(): boolean {
+    return this.memory.heldSwitch ?? this.state.isPowered;
+  }
+
+  /** A unit that was switched on starts by itself when the supply returns, and warms up from the start. */
+  setSupply(hasSupply: boolean): void {
+    const { memory } = this;
+    if (!hasSupply) {
+      memory.heldSwitch ??= this.state.isPowered;
+      if (this.state.isPowered) this.switchPower(false);
+    } else if (memory.heldSwitch !== undefined) {
+      const { heldSwitch } = memory;
+      delete memory.heldSwitch;
+      this.switchPower(heldSwitch);
+    }
+  }
+
+  /** The power switch. Without a supply it only changes what happens when the supply returns. */
   setPower(isPowered: boolean): void {
+    if (this.memory.heldSwitch === undefined) this.switchPower(isPowered);
+    else this.memory.heldSwitch = isPowered;
+  }
+
+  private switchPower(isPowered: boolean): void {
     const { state, memory } = this;
     const wasPowered = state.isPowered;
     // Power on again changes nothing: the oven is warm or already warming.

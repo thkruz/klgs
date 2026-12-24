@@ -75,6 +75,8 @@ export interface BucMemory {
   coolingFactor: number;
   /** Staged fault: extra supply current, A. */
   excessCurrentA: number;
+  /** Only without a supply: where the power switch is. It counts again when the supply returns. */
+  heldSwitch?: boolean;
   referenceLock: { lockDueMs: number | null };
   drift: { isRunning: boolean; ppm: number };
   temperatureLog: ThermalSample[];
@@ -87,6 +89,8 @@ export interface BucInput {
   cableLossDb: number;
   /** The station 10 MHz reference. */
   reference: { isPresent: boolean; isWarmedUp: boolean; fractionalFrequencyError: number };
+  /** False: the unit gets no power, whatever its switch says. The switch keeps its position. Default true. */
+  hasSupply?: boolean;
 }
 
 export type BucCondition =
@@ -223,6 +227,7 @@ export class Buc {
 
   update(input: BucInput): void {
     const { state } = this;
+    this.setSupply(input.hasSupply ?? true);
     this.inputs =
       input.cableLossDb === 0 ? input.carriers : input.carriers.map((c) => ({ ...c, power: (c.power - input.cableLossDb) as dBm }));
     this.isReferencePresent = input.reference.isPresent;
@@ -275,6 +280,32 @@ export class Buc {
 
     this.updateOutputPower();
     this.updateThermalState(dtS);
+  }
+
+  get hasSupply(): boolean {
+    return this.memory.heldSwitch === undefined;
+  }
+
+  /** The position of the power switch, also without a supply. */
+  get isSwitchedOn(): boolean {
+    return this.memory.heldSwitch ?? this.state.isPowered;
+  }
+
+  /** The power switch. Without a supply it only changes what happens when the supply returns. */
+  setPower(isOn: boolean): void {
+    if (this.memory.heldSwitch === undefined) this.state.isPowered = isOn;
+    else this.memory.heldSwitch = isOn;
+  }
+
+  setSupply(hasSupply: boolean): void {
+    const { state, memory } = this;
+    if (!hasSupply) {
+      memory.heldSwitch ??= state.isPowered;
+      state.isPowered = false;
+    } else if (memory.heldSwitch !== undefined) {
+      state.isPowered = memory.heldSwitch;
+      delete memory.heldSwitch;
+    }
   }
 
   setGain(gainDb: number): BucAction | null {

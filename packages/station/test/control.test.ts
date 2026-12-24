@@ -136,6 +136,22 @@ describe('a fault at the station', () => {
     expect(again.station.equipmentView().dish.mode).toBe('stow');
   });
 
+  it('finds the switches of devices without power in a file from before the devices kept them', () => {
+    for (const isOn of [true, false]) {
+      const { station, run, save } = rig(); run(1000);
+      station.setFault('buc', true); run(1000);
+      const saved = throughFile(save()); let kept = 0;
+      JSON.parse(JSON.stringify(saved.station.frontEnd), (key) => { if (key === 'heldSwitch') kept++; });
+      expect(kept).toBe(1);
+      saved.station.frontEnd = JSON.parse(JSON.stringify(saved.station.frontEnd), (key, value) => (key === 'heldSwitch' ? undefined : value));
+      saved.station.frontEnd.switches = { buc: isOn };
+      const old = rig(saved); old.run(1000);
+      expect(old.station.equipmentView().transmit.converter).toMatchObject({ powered: false, switchedOn: isOn });
+      old.station.setFault('buc', false); old.run(1000);
+      expect(old.station.equipmentView().transmit.converter).toMatchObject({ powered: isOn, switchedOn: isOn });
+    }
+  });
+
   it('does not exist in a file from before there were faults', () => {
     const r = rig(); r.run(1000); const saved = throughFile(r.save());
     delete saved.station.frontEnd.faults; delete saved.station.mount.isFaulted; saved.station.frontEnd.switches = null;

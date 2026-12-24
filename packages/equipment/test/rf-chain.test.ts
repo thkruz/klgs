@@ -98,6 +98,29 @@ describe('RfChain', () => {
     expect(run(5)).toEqual([{ device: 'receiveModem', index: 0, event: 'locked' }]);
   });
 
+  it('gives a receive modem the line of another chain when its cable comes from there', () => {
+    const quiet = rig({ isTransmitting: false }), sending = rig();
+    sending.run(1);
+    const line = sending.chain.frontEnd.receiveLine();
+    expect(quiet.run(5, { receiveModemConnections: [{ line }] })).toEqual([{ device: 'receiveModem', index: 0, event: 'locked' }]);
+    expect(quiet.run(1, { receiveModemConnections: [{ line, isIfConnected: false }] })).toEqual([{ device: 'receiveModem', index: 0, event: 'lock-lost' }]);
+    quiet.run(5, { receiveModemConnections: [{ line }] });
+    expect(quiet.run(1)).toEqual([{ device: 'receiveModem', index: 0, event: 'lock-lost' }]);
+  });
+
+  it('takes the up-converter, the amplifier and the reference off when the plant does not supply them', () => {
+    const { chain, run } = rig({ isLoopback: false });
+    run(1);
+    const { buc, hpa, gpsdo } = chain.frontEnd;
+    const { plant } = input();
+    run(1, { plant: { ...plant, isBucSupplyPowered: false, isHpaSupplyPowered: false, isGpsdoSupplyPowered: false } });
+    for (const unit of [buc, hpa, gpsdo]) { expect(unit.state.isPowered).toBe(false); expect(unit.isSwitchedOn).toBe(true); }
+    expect(chain.frontEnd.lnb.state.isExtRefLocked).toBe(false);
+    run(1);
+    for (const unit of [buc, hpa, gpsdo]) expect(unit.state.isPowered).toBe(true);
+    expect(gpsdo.outputs.isWarmedUp).toBe(false);
+  });
+
   it('continues from a snapshot as if nothing happened', () => {
     const a = rig({}, { isAfcEnabled: true }, 1200.1e6);
     a.run(0.2);

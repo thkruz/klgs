@@ -71,6 +71,10 @@ export interface RfFrontEndInput {
     postLnaLossDb: number;
     /** False when the plant does not supply the AGC. Default true. */
     isAgcSupplyPowered?: boolean;
+    /** Each is false when that unit gets no power, for example from a dead outlet or a broken supply cable. Default true. */
+    isBucSupplyPowered?: boolean;
+    isHpaSupplyPowered?: boolean;
+    isGpsdoSupplyPowered?: boolean;
   };
   /** False: the station's 10 MHz does not reach this unit. Default true. The modems have theirs in `RfChainInput`. */
   references?: { buc?: boolean; lnb?: boolean };
@@ -207,11 +211,12 @@ export class RfFrontEnd {
 
     if (gnss.isSignalAvailable === this.gpsdo.isGnssOutage) this.gpsdo.setGnssSignalPresent(gnss.isSignalAvailable);
     // Reference timers that are due run before anything reads the reference.
-    this.gpsdo.beginStep({ disturbance: gnss.disturbance });
+    const gpsdo = { disturbance: gnss.disturbance, hasSupply: plant.isGpsdoSupplyPowered ?? true };
+    this.gpsdo.beginStep(gpsdo);
 
     const buc = this.bucInput(input);
     this.buc.update(buc);
-    const hpa = this.hpaInput();
+    const hpa = this.hpaInput(input);
     const events = this.hpa.update(hpa).map((e): RfFrontEndEvent => ({ module: 'hpa', ...e }));
     // After the HPA so transmit is current, and still ahead of the LNB on receive.
     const omt = this.omtInput(input);
@@ -234,7 +239,7 @@ export class RfFrontEnd {
     this.agc.update({ carriers: this.isOpen('filterToAgc') ? [] : this.notchFilter.outputs, noiseMw: preAgcNoiseMw(this.pathState()), ...agc });
     this.given = { omt, buc, hpa, agc };
     this.coupler.update();
-    this.gpsdo.update({ disturbance: gnss.disturbance });
+    this.gpsdo.update(gpsdo);
     return events;
   }
 
@@ -460,10 +465,10 @@ export class RfFrontEnd {
   }
 
   private bucInput(input: RfFrontEndInput): BucInput {
-    return { carriers: input.transmit.carriers, cableLossDb: this.cableLossDb('txIf'), reference: this.reference(input.references?.buc) };
+    return { carriers: input.transmit.carriers, cableLossDb: this.cableLossDb('txIf'), reference: this.reference(input.references?.buc), hasSupply: input.plant.isBucSupplyPowered ?? true };
   }
 
-  private hpaInput(): HpaInput {
+  private hpaInput(input: RfFrontEndInput): HpaInput {
     const { isPowered, isMuted, isLoopback } = this.buc.state;
     return {
       carriers: this.buc.outputs,
@@ -471,6 +476,7 @@ export class RfFrontEnd {
       isBucPowered: isPowered,
       isBucMuted: isMuted,
       isBucLoopback: isLoopback,
+      hasSupply: input.plant.isHpaSupplyPowered ?? true,
     };
   }
 
