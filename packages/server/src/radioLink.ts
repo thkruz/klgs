@@ -311,13 +311,13 @@ export class RadioLink {
 
   /**
    * Whether the ground can expect an answer from the craft: the selected site has a signal or a cable, or another site has a
-   * signal while the craft is in a pass of the selected one, which transmits.
+   * signal while the craft is in a pass of the selected one and its amplifier gives power.
    */
   get isTwoWay(): boolean {
     const isUp = (state: RadioView['state']) => state === 'locked' || state === 'cable';
     if (isUp(this.view().state)) return true;
     const views = this.siteViews(); const { pass } = views.find((v) => v.radiates) ?? {};
-    return !!pass && this.missionTimeMs >= pass.aosMs && views.some((v) => isUp(v.state));
+    return !!pass && this.equipment().transmit.amplifier.outputDbm !== null && this.missionTimeMs >= pass.aosMs && views.some((v) => isUp(v.state));
   }
 
   private radioView(now: Now | null): RadioView {

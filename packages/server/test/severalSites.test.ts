@@ -189,6 +189,11 @@ describe('several ground sites for one spacecraft', () => {
     expect(r.radio.isTwoWay).toBe(true);
     r.radio.operate((s) => s.setFault('lnb', true)); r.run(BOTH + 5);
     expect(r.radio.view().state).not.toBe('locked'); expect(r.radio.isTwoWay).toBe(true);
+    r.radio.operate((s) => s.setDishMode('stow')); r.run(BOTH + 8);
+    expect(r.radio.siteViews()[0]!.state).toBe('locked'); expect(r.radio.isTwoWay).toBe(false);
+    r.radio.operate((s) => s.setDishMode('track')); r.run(BOTH + 20); expect(r.radio.isTwoWay).toBe(true);
+    r.radio.operate((s) => s.setSwitch('mute', true)); r.run(BOTH + 22); expect(r.radio.isTwoWay).toBe(false);
+    r.radio.operate((s) => s.setSwitch('mute', false)); r.run(SET - 5); expect(r.radio.isTwoWay).toBe(true);
     r.run(SET + 5);
     expect(r.radio.siteViews()[0]!.state).toBe('locked'); expect(r.radio.isTwoWay).toBe(false);
     r.radio.selectSite('primary'); expect(r.radio.isTwoWay).toBe(true);
