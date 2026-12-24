@@ -23,7 +23,7 @@ export const ASSEMBLIES: readonly Assembly[] = [
   ...pairs(['control'], ['BNC', 'BNC']),
   ...pairs(['audio'], ['audio 3.5 mm', 'audio 3.5 mm'], ['audio 6.35 mm', 'audio 6.35 mm'], ['audio 3.5 mm', 'audio 6.35 mm']),
 
-  ...pairs(['power'], ['NEMA 5-15', 'IEC C13'], ['NEMA 5-15', 'IEC C5'], ['NEMA 5-15', 'IEC C7'], ['NEMA 5-20', 'IEC C19'], ['BS 1363', 'IEC C5'], ['BS 1363', 'IEC C7'], ['IEC C14', 'IEC C15'],
+  ...pairs(['power'], ['NEMA 5-15', 'IEC C13'], ['NEMA 5-15', 'IEC C5'], ['NEMA 5-15', 'IEC C7'], ['NEMA 5-20', 'IEC C19'], ['BS 1363', 'IEC C5'], ['BS 1363', 'IEC C7'], ['BS 1363', 'IEC C19'], ['IEC C14', 'IEC C15'],
     ['power pole', 'power pole'], ['power pole', 'barrel 5.5x2.1'], ['power pole', 'barrel 5.5x2.5'],
     ['NEMA 5-15', 'NEMA 5-15'], ['NEMA 5-20', 'NEMA 5-20'], ['NEMA 5-20', 'NEMA 5-15'], ['IEC C13', 'IEC C14'], ['IEC C19', 'IEC C20'], ['IEC C13', 'IEC C20'],
     ['BS 1363', 'BS 1363'], ['BS 1363', 'IEC C13'], ['Wall outlet', 'IEC C13'], ['Wall outlet', 'DC power'], ['Wall outlet', 'USB type C'],
