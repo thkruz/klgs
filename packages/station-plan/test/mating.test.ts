@@ -10,14 +10,14 @@ const changed = (change: (d: Loose) => void) => notInHealthy(checkChanged(change
 describe('connectors', () => {
   it.each([
     ['SMA', '2.92 mm'], ['SMA', '3.5 mm'], ['WR-75', 'WR75'], ['CPR137G', 'CPR-137G'], ['CPR-137F', 'CPR-137G'],
-    ['IEC C13', 'IEC C14'], ['IEC C14 inlet', 'IEC C13'], ['IEC C20', 'IEC C19'], ['IEC C14', 'IEC C15'],
+    ['IEC C13', 'IEC C14'], ['IEC C14 inlet', 'IEC C13'], ['IEC C20', 'IEC C19'], ['IEC C14', 'IEC C15'], ['BS 1363 plug', 'BS 1363 socket'], ['BS 1363 plug, 13 A', 'BS 1363 socket'],
   ])('%s mates with %s', (a, b) => {
     expect(connectorsMate(a, b)).toBe(true);
     expect(connectorsMate(b, a)).toBe(true);
   });
 
   it.each([
-    ['SMA', 'N'], ['WR-75', 'WR-62'], ['WR-137', 'CPR-112G'], ['IEC C14', 'IEC C14'], ['IEC C13', 'IEC C13'], ['IEC C20', 'IEC C13'], ['IEC C16', 'IEC C13'], ['IEC C14', 'RJ-45'], ['N', 'WR-75'],
+    ['SMA', 'N'], ['WR-75', 'WR-62'], ['WR-137', 'CPR-112G'], ['IEC C14', 'IEC C14'], ['BS 1363 plug', 'BS 1363 plug'], ['BS 1363 socket', 'BS 1363 socket'], ['BS 1363 plug', 'IEC C13'], ['BS 1363 socket', 'IEC C14'], ['IEC C13', 'IEC C13'], ['IEC C20', 'IEC C13'], ['IEC C16', 'IEC C13'], ['IEC C14', 'RJ-45'], ['N', 'WR-75'],
   ])('%s does not mate with %s', (a, b) => {
     expect(connectorsMate(a, b)).toBe(false);
     expect(connectorsMate(b, a)).toBe(false);
@@ -35,7 +35,7 @@ describe('connectors', () => {
       link('P1', { connectors: { from, to }, genders: {} })(d);
     });
     expect(mains('IEC C14', 'IEC C13')).toEqual([]);
-    expect(mains('IEC C14', 'IEC C14')).toEqual(['error connector-mismatch supply:OUT, injector:DC']);
+    expect(mains('IEC C14', 'IEC C14')).toEqual(['error connector-mismatch supply:OUT, injector:DC', 'warning cable-not-listed supply:OUT, injector:DC']);
   });
 });
 
@@ -85,7 +85,7 @@ describe('links', () => {
     expect(lines(setPort('injector', 'IF', { signalClass: null }))).toEqual([`info value-unknown signalClass ${at}`]);
     expect(lines(setPort('injector', 'IF', { direction: null }))).toEqual([`info value-unknown direction ${at}`]);
     expect(changed(link('R2', { connectors: { from: null, to: 'SMA' } }))).toEqual([`info value-unknown cableConnector ${at}`]);
-    expect(changed((d) => { link('R2', { connectors: { from: 'D-sub-9', to: 'SMA' } })(d); d.models.injector.ports[1].connector = 'D-sub-9'; })).toEqual([`info value-unknown cableGender ${at}`]);
+    expect(changed((d) => { link('R2', { connectors: { from: 'D-sub-9', to: 'SMA' } })(d); d.models.injector.ports[1].connector = 'D-sub-9'; })).toEqual([`warning cable-not-listed injector:IF, splitter:IN`, `info value-unknown cableGender ${at}`]);
     expect(changed(link('R2', { connectors: { from: 'Own type', to: 'SMA' } }))).toEqual([`info value-unknown connectorsMate ${at}`]);
   });
 });

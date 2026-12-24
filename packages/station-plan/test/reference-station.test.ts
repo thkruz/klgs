@@ -66,6 +66,7 @@ describe('the reference station', () => {
     expect(expected.filter((e) => !isFound(found, e)).map(name)).toEqual([]);
     // The wrong part causes the finding, and nothing else becomes an error.
     expect(expected.filter((e) => isFound(healthy, e)).map(name)).toEqual([]);
+    expect(found.filter((f) => ['cable-not-listed', 'mains-voltage-mismatch', 'ups-over-load'].includes(f.code)).map(name)).toEqual([]);
     expect(found.filter((f) => f.severity === 'error' && !expected.some((e) => fits(f, e))).map(name)).toEqual([]);
   });
 });

@@ -14,7 +14,7 @@ export const KINDS = {
   analyzer: ['antenna-analyzer'],
   feed: ['antenna-feed'],
   /** Active units that leave the frequency as it is and need no rule of their own. */
-  other: ['agc', 'line-amplifier', 'low-noise-amplifier', 'active-splitter', 'receiver', 'spectrum-analyzer', 'reference', 'reference-source', 'reference-switch', 'antenna', 'fiber-converter', 'dc-supply', 'battery'],
+  other: ['agc', 'line-amplifier', 'low-noise-amplifier', 'active-splitter', 'receiver', 'spectrum-analyzer', 'reference', 'reference-source', 'reference-switch', 'antenna', 'fiber-converter', 'dc-supply', 'battery', 'ups'],
 } as const satisfies Record<string, readonly string[]>;
 
 export const isKnownKind = (kind: string): boolean => Object.values(KINDS).some((kinds) => (kinds as readonly string[]).includes(kind));
