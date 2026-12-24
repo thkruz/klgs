@@ -115,7 +115,7 @@ describe('the recording of a pass', () => {
       prediction: 'bbe4734a53c55a33',
       events: 'ae4efa225ed585b3',
       contacts: 'f6418a50c97071a0',
-      snapshots: '835d40750942f5a2',
+      snapshots: 'b481f891dcd15062',
     });
   }, 60_000);
 });

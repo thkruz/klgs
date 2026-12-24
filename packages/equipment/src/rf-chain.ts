@@ -1,7 +1,7 @@
 /** One antenna's RF chain: transmit modems, front end and receive modems, run in one fixed order. A station has one or more. */
 import type { Modulator, ModulatorEvent, ModulatorInput, ModulatorMemory, ModulatorState } from './modulator';
 import { openLine } from './receive-modem';
-import type { ReceiveModem, ReceiveModemEvent, ReceiveModemMemory, ReceiveModemState } from './receive-modem';
+import type { ReceiveLine, ReceiveModem, ReceiveModemEvent, ReceiveModemMemory, ReceiveModemState } from './receive-modem';
 import type { RfFrontEnd, RfFrontEndEvent, RfFrontEndInput, RfFrontEndSnapshot } from './rf-front-end';
 
 /** What reaches one transmit modem. Everything left out is there. */
@@ -17,6 +17,8 @@ export interface ReceiveModemConnections {
   hasReference?: boolean;
   /** False: its receive IF cable is off, so it sees only noise. */
   isIfConnected?: boolean;
+  /** Its receive IF cable comes from another front end, for example from a wrong AGC output: what `receiveLine()` of that one gives. Default this chain's. */
+  line?: ReceiveLine;
 }
 
 export interface RfChainInput extends Omit<RfFrontEndInput, 'transmit'> {
@@ -64,8 +66,8 @@ export class RfChain {
     for (const event of this.frontEnd.update({ ...input, transmit })) events.push({ device: 'frontEnd', event });
     const line = this.frontEnd.receiveLine();
     this.receiveModems.forEach((m, index) => {
-      const { hasSupply = true, hasReference, isIfConnected = true } = receiveModemConnections[index] ?? {};
-      const event = m.update({ hasSupply: hasModemSupply && hasSupply, hasReference, line: isIfConnected ? line : openLine() });
+      const { hasSupply = true, hasReference, isIfConnected = true, line: other = line } = receiveModemConnections[index] ?? {};
+      const event = m.update({ hasSupply: hasModemSupply && hasSupply, hasReference, line: isIfConnected ? other : openLine() });
       if (event) events.push({ device: 'receiveModem', index, event });
     });
     return events;
