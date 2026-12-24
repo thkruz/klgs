@@ -46,6 +46,7 @@ export interface CommandLink {
   disabled: string | null;
   connected: boolean;
   linkMode: LinkMode;
+  /** The craft hears a command now: it says that it is in contact, or it always listens and a station sees it. */
   inContact: boolean;
 }
 
