@@ -1,0 +1,31 @@
+/** Every code `checkStation` can return, with its meaning. Findings come in this order within one severity. */
+export const CODES = {
+  'unknown-end': 'The plan names a unit, model or port that it does not describe.',
+  'connector-mismatch': 'Two connectors that meet do not fit, or a flange and a coaxial port have no transition between them.',
+  'gender-mismatch': 'Two plugs or two sockets meet.',
+  'signal-class-mismatch': 'The two ends of a link carry different kinds of signal.',
+  'output-to-output': 'A link joins two outputs.',
+  'input-to-input': 'A link joins two inputs, so nothing drives it.',
+  'port-used-twice': 'A port has more links than it can take, for example two sources on one input.',
+  'impedance-mismatch': 'The two ends of a link have different impedances.',
+  'required-port-open': 'A port that needs a link has none.',
+  'setting-out-of-range': 'A unit is set to a value that its model does not offer.',
+  'chain-order': 'A signal reaches a stage too early or too late, for example RF at an IF input or an amplifier before the converter. A warning when a test loop works only with the amplifier on.',
+  'no-path': 'No signal path joins a transmitter to the antenna feed, or the antenna feed to a receiver.',
+  'frequency-range-mismatch': 'The frequencies that arrive at a port are not all inside its range.',
+  'frequency-range-clipped': 'A unit passes only a part of the frequencies that it is given.',
+  'level-over-limit': 'The highest level that can arrive at a port is above what the port takes.',
+  'level-below-need': 'The level at a port can be below what the port needs. An error when no setting reaches the need.',
+  'rating-below-amplifier': 'A part can get more power than its rating when nothing limits the amplifier. A warning when a limit or trip protects it.',
+  'rating-below-limit': 'A part is rated below the power that the output limit of the amplifier allows.',
+  'trip-above-rating': 'The amplifier trips only above the rating of a part.',
+  'dc-supply-missing': 'A port that needs a DC supply gets none.',
+  'dc-voltage-mismatch': 'The supply voltage is outside the range that a port needs.',
+  'dc-into-port': 'A supply puts DC on a port that cannot take it.',
+  'reference-missing': 'A port that needs a 10 MHz reference gets none.',
+  'shared-single-point': 'A primary unit and its backup both depend on one unit.',
+  'rating-unknown': 'Cannot be checked: the highest power or level that a port takes is not known.',
+  'value-unknown': 'Cannot be checked: a value that a check needs is not known. `values.missing` names it.',
+} as const;
+
+export type FindingCode = keyof typeof CODES;

@@ -1,0 +1,120 @@
+import type { FindingCode } from './codes';
+import { CODES } from './codes';
+import { isKind } from './kinds';
+import type { Finding, InternalPath, Json, Link, Model, Port, Severity, StationPlan, Unit } from './types';
+
+/** One port of one unit. */
+export interface PortNode { key: string; unit: Unit; model: Model; port: Port; links: Link[] }
+
+/** A link in the direction its signal takes. */
+export interface Flow { link: Link; from: PortNode; to: PortNode }
+
+const CARRIER = ['IF', 'RF', 'waveguide', '10MHz'];
+
+export const isCarrier = (f: Flow) => CARRIER.includes(f.from.port.signalClass ?? f.link.signalClass ?? f.to.port.signalClass ?? '');
+export const isReference = (n: PortNode) => n.port.signalClass === '10MHz';
+
+/** The plan with its references resolved. Links with an unknown end are left out. */
+export class Graph {
+  readonly nodes = new Map<string, PortNode>();
+  readonly units: { unit: Unit; model: Model; nodes: PortNode[] }[] = [];
+  /** Links whose direction can be told. Two outputs or two inputs give no flow. */
+  readonly flows: Flow[] = [];
+  readonly joints: Flow[] = [];
+  private readonly into = new Map<string, Flow[]>();
+
+  constructor(plan: StationPlan) {
+    for (const unit of plan.units) {
+      const model = Object.hasOwn(plan.models, unit.model) ? plan.models[unit.model]! : undefined;
+      if (!model) continue;
+      const nodes = model.ports.map((port): PortNode => ({ key: `${unit.id}:${port.id}`, unit, model, port, links: [] }));
+      for (const n of nodes) this.nodes.set(n.key, n);
+      this.units.push({ unit, model, nodes });
+    }
+    for (const link of plan.links) {
+      const from = this.nodes.get(`${link.from.unit}:${link.from.port}`), to = this.nodes.get(`${link.to.unit}:${link.to.port}`);
+      from?.links.push(link);
+      if (to && to !== from) to.links.push(link);
+      if (!from || !to) continue;
+      this.joints.push({ link, from, to });
+      const [a, b] = [from.port.direction, to.port.direction];
+      if (a === b && (a === 'in' || a === 'out')) continue;
+      const flow = a === 'in' || b === 'out' ? { link, from: to, to: from } : { link, from, to };
+      this.addFlow(flow);
+      // The antenna feed both radiates and receives.
+      if (isKind(from.model.kind, 'feed') || isKind(to.model.kind, 'feed')) this.addFlow({ link, from: flow.to, to: flow.from });
+    }
+  }
+
+  private addFlow(f: Flow): void {
+    this.flows.push(f);
+    this.into.set(f.to.key, [...this.into.get(f.to.key) ?? [], f]);
+  }
+
+  node(unit: string, port: string): PortNode | undefined { return this.nodes.get(`${unit}:${port}`); }
+  flowsInto(n: PortNode): Flow[] { return this.into.get(n.key) ?? []; }
+  /** The ports at the other end of the links of a port. */
+  partners(n: PortNode): PortNode[] {
+    return this.joints.flatMap((j) => j.from === n ? [j.to] : j.to === n ? [j.from] : []);
+  }
+  /** Internal paths into a port, for a signal or for one kind of supply. */
+  pathsTo(n: PortNode, carries?: string): { path: InternalPath; from: PortNode }[] {
+    return n.model.paths
+      .filter((p) => p.to === n.port.id && (carries === undefined ? p.carries === null : p.carries?.includes(carries)))
+      .flatMap((path) => { const from = this.node(n.unit.id, path.from); return from ? [{ path, from }] : []; });
+  }
+}
+
+/** Removes the dust of floating point sums from reported numbers. */
+function tidy(v: Json): Json {
+  if (typeof v === 'number') return Math.round(v * 1e6) / 1e6;
+  if (Array.isArray(v)) return v.map(tidy);
+  return v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidy(x)])) : v;
+}
+
+const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const SEVERITIES: Severity[] = ['error', 'warning', 'info'];
+const ORDER = Object.keys(CODES);
+
+export class Report {
+  private readonly found = new Map<string, Finding<FindingCode>>();
+  private readonly unknowns = new Map<string, { node: PortNode; missing: string; link?: Link; neededAt: Set<string> }>();
+
+  add(code: FindingCode, severity: Severity, nodes: PortNode[], links: Link[], values: Record<string, Json> = {}, units: string[] = []): void {
+    const f: Finding<FindingCode> = {
+      code, severity,
+      units: [...new Set([...units, ...nodes.map((n) => n.unit.id)])],
+      ports: [...new Set(nodes.map((n) => n.key))],
+      links: [...new Set(links.map((l) => l.id))],
+      values: tidy(values) as Record<string, Json>,
+    };
+    this.found.set(JSON.stringify(f), f);
+  }
+
+  /** One finding for each port and missing value, however many checks need it. */
+  unknown(node: PortNode, missing: string, link?: Link, neededAt?: PortNode): void {
+    const key = JSON.stringify([node.key, missing, link?.id]);
+    const entry = this.unknowns.get(key) ?? { node, missing, link, neededAt: new Set<string>() };
+    if (neededAt && neededAt !== node) entry.neededAt.add(neededAt.key);
+    this.unknowns.set(key, entry);
+  }
+
+  /** Ports with an error of one of these codes. */
+  errorPorts(codes: FindingCode[]): Set<string> {
+    return new Set([...this.found.values()].filter((f) => f.severity === 'error' && codes.includes(f.code)).flatMap((f) => f.ports));
+  }
+
+  list(): Finding<FindingCode>[] {
+    for (const u of this.unknowns.values()) {
+      const neededAt = [...u.neededAt].sort(compare);
+      this.add('value-unknown', 'info', [u.node], u.link ? [u.link] : [], { missing: u.missing, ...(neededAt.length > 0 && { neededAt }) });
+    }
+    this.unknowns.clear();
+    const key = (f: Finding) => [f.ports.join('\n'), f.units.join('\n'), f.links.join('\n'), JSON.stringify(f.values)];
+    return [...this.found.values()].sort((a, b) => {
+      const [x, y] = [key(a), key(b)];
+      return SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || ORDER.indexOf(a.code) - ORDER.indexOf(b.code)
+        || compare(x[0]!, y[0]!) || compare(x[1]!, y[1]!) || compare(x[2]!, y[2]!) || compare(x[3]!, y[3]!);
+    });
+  }
+}
