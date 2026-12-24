@@ -906,12 +906,20 @@ describe('ways of a signal through switches and a two-way amplifier', () => {
   });
 
   it('accepts a transverter before a booster with a receive amplifier', () => {
-    const transverter = {
-      kind: 'block-upconverter', loMHz: 116, inverting: false, paths: both('IF', 'RF', undefined, 10),
-      ports: [rf('IF', 'bidirectional', 'N', { signalClass: 'IF' }), rf('RF', 'bidirectional', 'N', { levelDbm: level(-120, 37) })],
-    };
-    const p = plan({ transverter, booster: booster(), end: load(500) }, [['transverter:RF', 'booster:IN'], ['booster:OUT', 'end:P']]);
-    expect(run(p).filter((f) => f.code === 'chain-order')).toEqual([]);
+    const iff = rf('IF', 'bidirectional', 'N', { signalClass: 'IF' }), sent = { levelDbm: level(-120, 37) };
+    const transverter = (paths: Fields[], ...out: Fields[]) => ({ kind: 'block-upconverter', loMHz: 116, inverting: false, paths, ports: [iff, ...out] });
+    const early = (model: Fields, ends: Ends) =>
+      run(plan({ transverter: model, ...(ends.length > 1 && { relay }), booster: booster(), end: load(500) }, [...ends, ['booster:OUT', 'end:P']], [
+        { id: 'transverter', model: 'transverter' }, ...(ends.length > 1 ? [{ id: 'relay', model: 'relay' }] : []), { id: 'booster', model: 'booster' }, { id: 'end', model: 'end' },
+      ])).filter((f) => f.code === 'chain-order' && f.severity === 'error').length;
+    const relay = { kind: 'coax-switch', ports: ports('TX', 'RX', 'COM'), paths: [...both('TX', 'COM', 'send'), ...both('RX', 'COM', 'receive')] };
+    const onePort: Ends = [['transverter:RF', 'booster:IN']];
+    expect(early(transverter(both('IF', 'RF', undefined, 10), rf('RF', 'bidirectional', 'N', sent)), onePort)).toBe(0);
+    expect(early(transverter([through('IF', 'TX', 10), through('RX', 'IF', 10)], rf('TX', 'out', 'N', sent), rf('RX', 'in', 'N')), [
+      ['transverter:TX', 'relay:TX'], ['transverter:RX', 'relay:RX'], ['relay:COM', 'booster:IN'],
+    ])).toBe(0);
+    // Without a way down there is nothing to receive.
+    expect(early(transverter([through('IF', 'RF', 10)], rf('RF', 'bidirectional', 'N', sent)), onePort)).toBe(1);
   });
 
   const round = (part: string): Ends => [['radio:ANT', 'sw:A'], ['sw:B', `${part}:${part === 'filter' ? 'A' : 'IN'}`], [`${part}:${part === 'filter' ? 'B' : 'OUT'}`, 'sw:C'], ['sw:D', 'end:P']];

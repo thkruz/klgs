@@ -157,11 +157,12 @@ export const sendsOwn = (graph: Graph, n: PortNode): boolean =>
 export const outputLimit = (unit: Unit): number | null => unit.settings.levelControl === false ? null : unit.settings.outputLimitDbm ?? null;
 
 /**
- * Whether a signal passes an amplifier before the upconverter. What comes back to the radio frequency port of an
- * upconverter with a receive path is on its way down.
+ * Whether a signal passes an amplifier before the upconverter. At a port that leads to an intermediate frequency port
+ * of the upconverter, as in a transverter, it is on its way down.
  */
 export const isAmplifiedTooEarly = ({ to }: Flow, amplifiers: readonly string[]): boolean =>
-  amplifiers.length > 0 && isKind(to.model.kind, 'upconverter') && !(to.port.signalClass === 'RF' && to.port.direction === 'bidirectional');
+  amplifiers.length > 0 && isKind(to.model.kind, 'upconverter') && !(to.port.signalClass !== 'IF'
+    && to.model.paths.some((p) => !p.carries && p.from === to.port.id && to.model.ports.some((q) => q.id === p.to && q.signalClass === 'IF')));
 
 /** Follows every signal through the station. Each port has a signal that arrives by its links and one that leaves by them. */
 export class Signals {
