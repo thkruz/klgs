@@ -5,7 +5,7 @@ import { advance, frameChance, parseCraftState, seededRandom } from '@klgs/space
 import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState, Relay } from '@klgs/space-link';
 import { CONTACTS_KEPT, ContactRecorder, S_BAND_LEO_STATION } from '@klgs/station';
 import type { ContactRecorderSnapshot, GroundStation, GroundStationConfig, GroundStationOutput, LinkPrediction, ResourceEvent, ResourceView, SiteSaved } from '@klgs/station';
-import type { LinkTruthView, RadioView, RelayView, SiteView } from '@klgs/mission/api';
+import type { CraftEquipment, LinkTruthView, RadioView, RelayView, SiteView } from '@klgs/mission/api';
 import type { ContactRecord, PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
 import { GroundSites } from './groundSites';
 import type { GroundSiteState } from './groundSites';
@@ -19,6 +19,8 @@ export type LinkDirection = 'down' | 'up';
 const REUSE_MS = 100;
 /** The usual timers allow for frames up to this long. */
 const SLOW_FRAME_MS = 250;
+/** On a slow downlink: the frames until the first piece of a picture comes, those for each piece, and the longest allowance. */
+const FIRST_PIECE_FRAMES = 12, PIECE_FRAMES = 4, PIECE_OCTETS = 1024, PICTURE_DELAY_LIMIT_MS = 300_000;
 /** Information bits per channel symbol of the two codes: Reed-Solomon (255,223) down, BCH (63,56) up. */
 const CODE_RATE = { down: 223 / 255, up: 56 / 64 } as const;
 
@@ -190,23 +192,35 @@ export class RadioLink {
    * What an answer takes beyond the usual time, in ms of the clock of the session: the way there and back, and on a slow
    * downlink the frame in progress and the one with the answer. The radio sends at its bit rate in real seconds at any mission rate.
    */
-  get answerDelayMs(): number {
+  get answerDelayMs(): number { return 2 * this.delayMs + 2 * this.slowFrameMs; }
+
+  /** The time of one frame on a downlink that is slower than the usual answer times allow for; 0 on a faster one and on a cable. */
+  private get slowFrameMs(): number {
     const craft = this.current()?.craft; if (!craft) return 0;
     const frameMs = (TM_FRAME_LENGTH * 8000) / (craft.downlinkBitRateBps ?? this.craft.downlink.bitRateBps);
-    return 2 * this.delayMs + (frameMs > SLOW_FRAME_MS ? 2 * frameMs : 0);
+    return frameMs > SLOW_FRAME_MS ? frameMs : 0;
   }
 
   /**
-   * Every relay spacecraft as the ground can know it. Empty on a cable. `isLowRate`: the craft last reported its low downlink
-   * rate, which the prediction uses until a signal gives the rate itself.
+   * What the craft may take beyond the usual time to send `octets` of a picture. On a slow downlink a piece waits for live
+   * telemetry and takes turns with recorded telemetry.
    */
-  relayViews(isLowRate = false): RelayView[] {
+  pictureDelayMs(octets: number): number {
+    return this.answerDelayMs + Math.min(PICTURE_DELAY_LIMIT_MS, this.slowFrameMs * (FIRST_PIECE_FRAMES + PIECE_FRAMES * Math.ceil(octets / PIECE_OCTETS)));
+  }
+
+  /**
+   * Every relay spacecraft as the ground can know it. Empty on a cable. `setting`: the downlink rate that the craft
+   * last reported, which the prediction uses until a signal gives the rate itself.
+   */
+  relayViews(setting: CraftEquipment['downlinkRate'] = null): RelayView[] {
     if (!this.relays.length || !this.current()) return [];
     const place = this.place(0); if (!place) return [];
     const { sat } = this.units[0]!.path.orbit(place.station), utcMs = this.missionTimeMs, now = this.relayed();
+    const { bitRateBps: usual, lowBitRateBps, relayBitRateBps } = this.craft.downlink, reported = setting === 'LOW' ? lowBitRateBps : setting === 'RELAY' ? relayBitRateBps : undefined;
     return this.relays.map((path) => {
       const inUse = path === this.relay, received = inUse ? now?.down ?? null : null;
-      const bitRateBps = (received && now!.craft.downlinkBitRateBps) || (isLowRate && this.craft.downlink.lowBitRateBps) || this.craft.downlink.bitRateBps;
+      const bitRateBps = received ? now!.craft.downlinkBitRateBps ?? usual : reported ?? usual;
       return {
         id: path.relay.id, name: path.relay.name, inUse, ...path.expected(this.craft, sat, utcMs, bitRateBps, this.framed),
         state: !received ? 'none' : received.marginDb >= 0 ? 'locked' : 'weak', ebN0Db: received?.ebN0Db ?? null, marginDb: received?.marginDb ?? null,
@@ -462,7 +476,7 @@ export class RadioLink {
 
   private radioView(now: Now | null): RadioView {
     const d = this.craft.downlink;
-    const base = { frequencyHz: d.frequencyHz, bitRateBps: d.bitRateBps, requiredEbN0Db: d.requiredEbN0Db };
+    const base = { frequencyHz: d.frequencyHz, bitRateBps: d.bitRateBps, requiredEbN0Db: d.requiredEbN0Db, ...(d.relayBitRateBps && { relayBitRateBps: d.relayBitRateBps }) };
     const none = { carrierDbm: null, ebN0Db: null, marginDb: null, dopplerHz: null };
     if (!now) return { ...base, ...none, state: 'cable', dish: null };
     const { dish, downlink, hasSignal } = now.station;

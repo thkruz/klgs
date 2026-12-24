@@ -9,8 +9,8 @@ export interface CraftAntenna {
 
 /** What a simulated craft declares in its hello (PROTOCOL.md, `craft.radio`). */
 export interface CraftRadio {
-  /** Power at the transmitter output. `lowBitRateBps`: the slower rate the crew can choose, if there is one. */
-  downlink: { frequencyHz: number; powerW: number; bitRateBps: number; lowBitRateBps?: number; requiredEbN0Db: number };
+  /** Power at the transmitter output. `lowBitRateBps` and `relayBitRateBps`: the slower rates the crew can choose, if the craft has them. */
+  downlink: { frequencyHz: number; powerW: number; bitRateBps: number; lowBitRateBps?: number; relayBitRateBps?: number; requiredEbN0Db: number };
   /** System noise temperature at the receiver input. */
   uplink: { frequencyHz: number; systemTemperatureK: number; bitRateBps: number; requiredEbN0Db: number };
   /** Between the transmitter output or the receiver input and the antennas. */
@@ -71,7 +71,7 @@ const carrierHz = (v: unknown): v is number => finite(v) && v >= 100e6 && v <= 5
 /** The radio of a hello's `craft` object, or null when there is none or it makes no sense. */
 export function parseCraftRadio(v: any): CraftRadio | null {
   const d = v?.downlink; const u = v?.uplink;
-  if (!carrierHz(d?.frequencyHz) || !above(d.powerW) || !above(d.bitRateBps) || !finite(d.requiredEbN0Db) || (d.lowBitRateBps !== undefined && !above(d.lowBitRateBps))) return null;
+  if (!carrierHz(d?.frequencyHz) || !above(d.powerW) || !above(d.bitRateBps) || !finite(d.requiredEbN0Db) || [d.lowBitRateBps, d.relayBitRateBps].some((rate) => rate !== undefined && !above(rate))) return null;
   if (!carrierHz(u?.frequencyHz) || !above(u.systemTemperatureK) || !above(u.bitRateBps) || !finite(u.requiredEbN0Db)) return null;
   if (!finite(v.lineLossDb) || v.lineLossDb < 0 || !Array.isArray(v.antennas) || v.antennas.length === 0 || v.antennas.length > 16) return null;
   for (const a of v.antennas) {

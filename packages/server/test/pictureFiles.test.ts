@@ -75,7 +75,7 @@ class FileCraft {
   }
 }
 
-interface RigOptions { craft?: FileCraft; t?: number; dir?: string; resume?: string; files?: boolean; radio?: boolean; contact?: number }
+interface RigOptions { craft?: FileCraft; t?: number; dir?: string; resume?: string; files?: boolean; radio?: boolean; contact?: number; listens?: boolean }
 function rig(o: RigOptions = {}) {
   const craft = o.craft ?? new FileCraft(), dir = o.dir ?? mkdtempSync(join(tmpdir(), 'klgs-files-'));
   if (!o.dir) dirs.push(dir);
@@ -112,7 +112,7 @@ function rig(o: RigOptions = {}) {
   let link = newLink();
   const hello = structuredClone(fixture); hello.target = 'sim';
   if (!o.radio) delete hello.craft.radio;
-  hello.capabilities = { ...hello.capabilities, link: { version: 1, scid: SCID } };
+  hello.capabilities = { ...hello.capabilities, link: { version: 1, scid: SCID, listensAlways: o.listens === true } };
   delete hello.capabilities.files;
   if (o.files !== false) hello.capabilities.files = { version: 1, entity: SCID };
   const connect = () => { link = newLink(); connected = true; g.flightConnected('sim', link); g.flightText('sim', JSON.stringify(hello)); };
@@ -172,6 +172,17 @@ describe('pictures by CFDP', () => {
     expect(r.transfer(1)).toMatchObject({ state: 'complete', imageId: 1 });
     expect(r.transfer(1).nakCount).toBeGreaterThan(0);
     expect(r.stored(1)).toEqual(picture(1));
+  });
+
+  it.each([true, false])('goes on after the planned contact while the craft is heard, if it always listens: %s', (listens) => {
+    const o: RigOptions = { listens }, r = rig(o);
+    r.craft.lose = (_, n) => n === 15;
+    r.images(new Map([[1, { data: picture(1, 30_000) }]]));
+    r.run(3000); r.get(1); r.run(2000); expect(r.transfer(1).state).toBe('receiving');
+    o.contact = 0; r.run(120_000);
+    if (listens) { expect(r.transfer(1)).toMatchObject({ state: 'complete', frozen: false }); expect(r.stored(1)).toEqual(picture(1, 30_000)); }
+    // Without an answer to its EOF the craft gives up.
+    else expect(r.transfer(1).state).toBe('failed');
   });
 
   it('takes two pictures at once', () => {

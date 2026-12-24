@@ -342,6 +342,19 @@ describe('limits and restarts', () => {
     expect(naks(1000)).toEqual([{ scope: { start: 0, end: 60 }, requests: [{ start: 10, end: 20 }, { start: 30, end: 40 }, { start: 50, end: 60 }] }]);
   });
 
+  it('waits longer for the answer to a NAK by the octets that it asks for', () => {
+    const asked: number[] = [], extraDelayMs = (octets: number) => { asked.push(octets); return octets * 10; };
+    const r = new Receiver({ ...peer, entityIdLength: 1, sequenceLength: 1 }, { store: new MemoryStore(), maxFileSize: 1000, settings: { nakTimeoutMs: 1000, extraDelayMs } });
+    const down = { ...peer, direction: 'toReceiver' as const };
+    const naks = (ms: number) => { let n = 0; for (let p = r.nextPdu(ms); p; p = r.nextPdu(ms)) if (decodePdu(p).type === 'nak') n++; return n; };
+    r.receive({ ...down, type: 'metadata', closureRequested: false, checksumType: 0, fileSize: 60, sourceName: 'a', destinationName: 'b', options: [] }, 0);
+    r.receive({ ...down, type: 'fileData', offset: 0, data: file(10) }, 0);
+    r.receive({ ...down, type: 'eof', condition: 0, checksum: 0, fileSize: 60 }, 0);
+    expect(naks(0)).toBe(1); expect(asked).toEqual([50]);
+    r.tick(1499); expect(naks(1499)).toBe(0);
+    r.tick(1500); expect(naks(1500)).toBe(1);
+  });
+
   it('sends no NAK after the EOF when every gap was asked for', () => {
     const r = new Receiver({ ...peer, entityIdLength: 1, sequenceLength: 1 }, { store: new MemoryStore(), maxFileSize: 1000, settings: { nakTimeoutMs: 1000 } });
     const down = { ...peer, direction: 'toReceiver' as const };

@@ -2,7 +2,7 @@
 export const EQUIPMENT = [
   { item: 1, key: 'HEATER', label: 'Battery heater', settings: ['AUTO', 'ON', 'OFF'] },
   { item: 2, key: 'GYRO', label: 'Gyro in use', settings: ['MAIN', 'SPARE'] },
-  { item: 3, key: 'DOWNLINK_RATE', label: 'Downlink rate', settings: ['HIGH', 'LOW'] },
+  { item: 3, key: 'DOWNLINK_RATE', label: 'Downlink rate', settings: ['HIGH', 'LOW', 'RELAY'] },
   { item: 4, key: 'CAMERA_COVER', label: 'Camera cover', settings: ['OPEN', 'CLOSED'] },
 ] as const;
 export type EquipmentKey = (typeof EQUIPMENT)[number]['key'];

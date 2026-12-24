@@ -206,7 +206,7 @@ export class Receiver extends Transaction {
     if (ack) return ack;
     if (this.finishedDue && !this.suspended && !this.withheld) {
       this.finishedDue = false;
-      if (this.acknowledged) this.ackTimer = this.after(this.settings.ackTimeoutMs);
+      if (this.acknowledged) this.ackTimer = this.after(this.settings.ackTimeoutMs + this.extra());
       return this.finishedPdu();
     }
     if (this.finishedAll || this.suspended) return undefined;
@@ -216,8 +216,13 @@ export class Receiver extends Transaction {
     }
     const nak = this.naks.shift();
     // The NAK timer runs from the moment the last PDU of the sequence is sent.
-    if (nak && !this.naks.length && this.eof) this.nakTimer = this.after(this.settings.nakTimeoutMs);
+    if (nak && !this.naks.length && this.eof) this.nakTimer = this.nakWait();
     return nak;
+  }
+
+  private nakWait(): number {
+    const octets = this.held.gaps(0, this.eof!.fileSize, MAX_SEGMENT_REQUESTS).reduce((n, r) => n + r.end - r.start, 0);
+    return this.after(this.settings.nakTimeoutMs + this.extra(octets));
   }
 
   private missing(from: number, to: number): Range[] {
@@ -349,7 +354,7 @@ export class Receiver extends Transaction {
       // It goes on from the last NAK sequence, and only if something was not asked for yet (4.6.4.6 a).
       this.nakCount = 0;
       if ((!this.metadata && !this.asked) || this.held.gaps(this.scope, fileSize, 1).length) this.nakSequence(this.scope, fileSize);
-      else this.nakTimer = this.after(this.settings.nakTimeoutMs);
+      else this.nakTimer = this.nakWait();
     } else {
       this.checkTimer = this.after(this.settings.checkTimeoutMs);
     }

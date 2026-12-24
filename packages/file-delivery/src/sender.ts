@@ -186,7 +186,7 @@ export class Sender extends Transaction {
     this.eofDue = false;
     if (this.cancelled === undefined) this.eofSent = true;
     if (this.acknowledged) {
-      if (!this.eofAcked) this.ackTimer = this.after(this.settings.ackTimeoutMs);
+      if (!this.eofAcked) this.ackTimer = this.after(this.settings.ackTimeoutMs + this.extra());
       this.inactivityTimer ??= this.after(this.settings.inactivityMs);
     } else if (this.cancelled !== undefined || !this.closure) {
       const f = this.condition;

@@ -37,6 +37,8 @@ export interface PictureFilesHost {
   event(kind: string, target: FileTarget, detail: unknown): void;
   /** The craft of this connection sends files and the station is in contact with it. */
   contact(target: FileTarget): boolean;
+  /** What the craft may take beyond the usual time to send this many octets of a picture. */
+  dataDelayMs?(target: FileTarget, octets: number): number;
   /** Whether the uplink has room for one PDU now, without a command waiting behind it. */
   canSend(target: FileTarget): boolean;
   send(target: FileTarget, pdu: Uint8Array): void;
@@ -112,7 +114,7 @@ class TargetFiles {
 
   private newEntity() {
     this.closeParts();
-    this.entity = new Entity({ id: GROUND_ENTITY, maxTransactions: MAX_OPEN, maxFileSize: MAX_PICTURE, maxRanges: 512, settings: SETTINGS, openStore: (id) => this.openStore(id) });
+    this.entity = new Entity({ id: GROUND_ENTITY, maxTransactions: MAX_OPEN, maxFileSize: MAX_PICTURE, maxRanges: 512, settings: { ...SETTINGS, extraDelayMs: (octets) => this.host.dataDelayMs?.(this.target, octets) ?? 0 }, openStore: (id) => this.openStore(id) });
     if (this.frozen) this.entity.freeze(this.host.clock());
   }
 
@@ -471,7 +473,7 @@ class TargetFiles {
       if (k.endedAtMs !== null || k.suspended || k.unstored || this.receiver(k)) continue;
       if ((k.silentMs += passed) >= INACTIVITY_MS) this.lost(k, 'inactivity', 'nothing came from the spacecraft for 10 minutes of contact');
     }
-    for (const [imageId, want] of this.asked) if ((want.waitedMs += passed) >= ANSWER_MS) this.unanswered(imageId);
+    for (const [imageId, want] of this.asked) if ((want.waitedMs += passed) >= ANSWER_MS + (this.host.dataDelayMs?.(this.target, 0) ?? 0)) this.unanswered(imageId);
     for (const want of this.wanted) if (want.delayMs) want.delayMs = Math.max(0, want.delayMs - passed);
     // What waits to go up goes before a request is made.
     if (!this.sendNext(now) && contact && !this.entity.hasOutput) this.askAgain();

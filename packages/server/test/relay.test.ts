@@ -36,10 +36,10 @@ function nadirQ(s: { rKm: [number, number, number]; vKmS: [number, number, numbe
 }
 
 let runs = 0;
-function rig(relays: Relay[] | undefined = [relay(60)]) {
+function rig(relays: Relay[] | undefined = [relay(60)], hello = 'hello-sim-klsat-2') {
   let t = START;
   const g = new Ground({ sessionsDir: join(dir, String(runs++)), schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t, relays });
-  const h = named('hello-sim-klsat-2'); h.capabilities.link = { ...named('hello-sim-link-listens-always').capabilities.link, listensAlways: true };
+  const h = named(hello); h.capabilities.link = { ...named('hello-sim-link-listens-always').capabilities.link, listensAlways: true };
   const sent: unknown[] = [], order: string[] = [];
   g.flightConnected('sim', { send: (d: unknown) => {
     order.push(typeof d === 'string' ? JSON.parse(d).action ?? JSON.parse(d).type : 'frame');
@@ -167,8 +167,21 @@ describe('a relay spacecraft in a ground session', () => {
     r.fly(r.find(() => only(r).isInView), { transmitting: false });
     const { bitRateBps, lowBitRateBps } = named('hello-sim-klsat-2').craft.radio.downlink; expect(lowBitRateBps).toBeLessThan(bitRateBps);
     expect(r.radio.relayViews()[0]!.expected!.bitRateBps).toBe(bitRateBps);
-    const low = r.radio.relayViews(true)[0]!.expected!; expect(low.bitRateBps).toBe(lowBitRateBps);
+    const low = r.radio.relayViews('LOW')[0]!.expected!; expect(low.bitRateBps).toBe(lowBitRateBps);
     expect(low.return.marginDb).toBeGreaterThan(r.radio.relayViews()[0]!.expected!.return.marginDb);
+    // This craft has no relay rate, so that setting changes nothing.
+    expect(r.radio.relayViews('RELAY')[0]!.expected!.bitRateBps).toBe(bitRateBps); expect(r.view().radio).not.toHaveProperty('relayBitRateBps');
+  });
+
+  it('gives the prediction and the longer waiting times of the relay rate', () => {
+    const r = rig(undefined, 'hello-sim-klsat-2-relay-rate'); r.fly(r.startMs); r.g.handleMessage('operator', use('east'), 'COMMS');
+    const at = r.find(() => (only(r).expected?.return.marginDb ?? 0) > 1), frameMs = 1115;
+    expect(r.view().radio).toMatchObject({ relayBitRateBps: 8000 });
+    // A piece of a picture waits for telemetry and playback; many pieces wait longer, but not without end.
+    const extra = (octets: number) => r.radio.pictureDelayMs(octets) - r.radio.answerDelayMs;
+    expect(extra(0)).toBeCloseTo(12 * frameMs, -2); expect(extra(5000)).toBeCloseTo(32 * frameMs, -2); expect(extra(4e6)).toBe(300_000);
+    r.fly(at, { transmitting: false }); expect(r.radio.relayViews('RELAY')[0]!.expected!.bitRateBps).toBe(8000);
+    r.fly(at, { downlinkBitRateBps: 125_000 }); expect(extra(5000)).toBe(0);
   });
 
   it('leaves the frames that a site can read, and only those, to the record of the site', async () => {

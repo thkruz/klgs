@@ -201,6 +201,12 @@ for (const [name, p] of [
   out.push({ name: 'link-security-ping-reply', hex, decoded: { kind: 'linkSecurityReply', seq: 102, utcMs: T0 + 30000, playback: false, pduHex: toHex(pdu) } });
 }
 
+// The third downlink rate (added without a version change). Appended last.
+{
+  const [name, p] = cmd('cmd-set-equipment-rate-relay', { commandId: 20, opcode: OPCODE.SET_EQUIPMENT, item: 3, setting: 2 }, 19);
+  out.push({ name, hex: toHex(encode(p)), decoded: decode(encode(p)) });
+}
+
 const file = fileURLToPath(new URL('../../../missions/klsat/protocol/fixtures.json', import.meta.url));
 writeFileSync(file, JSON.stringify(out, null, 1) + '\n');
 console.log(`wrote ${out.length} fixtures`);
