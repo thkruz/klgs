@@ -109,7 +109,7 @@ export class Weather {
   /** The rain over the station begins to fall off now, over its own fall time. A shower that has not begun does not come. */
   stop(): void {
     const now = this.ctx.clock.runMs();
-    this.cells = this.cells.filter((c) => c.startMs <= now);
+    this.cells = this.cells.filter((c) => c.startMs < now);
     for (const cell of this.cells) cell.fallStartMs = Math.min(cell.fallStartMs, now);
   }
 
