@@ -91,6 +91,27 @@ Set `KLSAT_NETWORK=1` to send commands through a simulated ground network: signe
 
 The first station has path fading on. The signal on both links goes slowly up and down, by a few tenths of a dB near the horizon and much less high in the sky. The dish size comes from the station's own dish. The wet refractivity of 60 N-units and the wind of 10 m/s are authored values. The same seed gives the same fading, and the run file carries it. `withoutFading(config)` gives the same station in steady air, for comparisons.
 
+### Station functions
+
+The station also reads as five functions, following the CCSDS Functional Resource Model (901.3-M-1). `observeStation(station)` copies what the operator's views show, `readResources` turns that into the functions, and `resourceEvents` compares two readings. None of them changes the station, and none sees an instructor's fault, the real rain or the pointing error. `@klgs/station/resources/types` holds only types and constants.
+
+| Function | `halted` | `interrupted` | `configured` | `operational` |
+| --- | --- | --- | --- | --- |
+| `Antenna` | stowed, manual or another mode than track | no plant power, or the control unit reports a fault or its azimuth limit | the control unit starts up | on the track |
+| `Ccsds401SpaceLinkCarrierXmit` | converter or amplifier switched off | switched on without power, or ready with no output | muted, without reference lock or with the output off | sends a carrier |
+| `Ccsds401SpaceLinkCarrierRcpt` | not used | the LNB has no power | no carrier | carrier received |
+| `klgsFreqReference` | warming up | no plant power | not disciplined: holdover or acquiring | disciplined to GNSS |
+| `klgsSitePower` | not used | nothing feeds the equipment | not used | mains, generator or battery feeds it |
+
+Where this departs from CCSDS:
+
+- There are no ASN.1 types, registry numbers, parameters, directives or transfer services yet.
+- `klgsFreqReference` and `klgsSitePower` are our own types and are not registered with anyone.
+- The status of the receive function does not use the expected start and end of a pass.
+- An antenna that drives back to the track, or waits for the target at the end of its elevation travel, already reads `operational`. The view has no lock reading.
+- An amplifier that warms up is not shown. The station has no warm-up today.
+- Only a change of status gives an event. A change that starts and ends between two readings is missed.
+
 ### Operating the station
 
 FLIGHT, COMMS and the instructor can operate the station. The server checks every message, and the security log has every refusal for a missing authority. No message acts on a replay.

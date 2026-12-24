@@ -1,0 +1,51 @@
+import type { ResourceStat, ResourceType, ResourceView, StationObservation } from './types';
+
+/** Conditions of the control unit that stop the dish. */
+const DISH_FAULTS = ['pedestal.acu-fault', 'pedestal.azimuth-limit'];
+
+function antenna({ equipment: { power, dish } }: StationObservation): ResourceStat {
+  if (!power.equipmentPowered || dish.conditions.some((c) => DISH_FAULTS.includes(c))) return 'interrupted';
+  if (dish.mode !== 'track') return 'halted';
+  // The view has no lock reading, and `moving` stays true in a pass: only a control unit that starts up is not tracking yet.
+  return dish.conditions.includes('pedestal.not-operational') ? 'configured' : 'operational';
+}
+
+function transmit({ equipment: { transmit: { converter, amplifier } } }: StationObservation): ResourceStat {
+  const units = [converter, amplifier];
+  if (units.some((u) => u.switchedOn && !u.powered)) return 'interrupted';
+  if (units.some((u) => !u.switchedOn)) return 'halted';
+  if (converter.muted || !converter.referenceLocked || !amplifier.outputEnabled) return 'configured';
+  return amplifier.outputDbm === null ? 'interrupted' : 'operational';
+}
+
+function receive({ receive: { lnb, lnaInputDbm } }: StationObservation): ResourceStat {
+  if (!lnb.powered) return 'interrupted';
+  return lnaInputDbm === null ? 'configured' : 'operational';
+}
+
+function reference({ receive: { gpsdo }, equipment: { power } }: StationObservation): ResourceStat {
+  if (!power.equipmentPowered) return 'interrupted';
+  if (gpsdo.warmingUp) return 'halted';
+  // Not locked after warm-up is holdover or acquiring: the 10 MHz is there, but not disciplined.
+  return gpsdo.locked ? 'operational' : 'configured';
+}
+
+function sitePower({ equipment: { power } }: StationObservation): ResourceStat {
+  return power.equipmentPowered ? 'operational' : 'interrupted';
+}
+
+/** The station's functions as the operator's views show them. */
+export function readResources(seen: StationObservation): ResourceView[] {
+  const isReference = (code: string) => code.startsWith('gpsdo.');
+  // The station has one of each.
+  const view = (type: ResourceType, stat: ResourceStat, conditions: string[], realizedBy: string[]): ResourceView =>
+    ({ name: { type, instance: 1 }, stat, conditions, realizedBy });
+  return [
+    view('Antenna', antenna(seen), [...seen.equipment.dish.conditions], ['dish', 'pedestal']),
+    view('Ccsds401SpaceLinkCarrierXmit', transmit(seen), [...seen.equipment.transmit.conditions], ['buc', 'hpa']),
+    view('Ccsds401SpaceLinkCarrierRcpt', receive(seen), seen.receive.conditions.filter((c) => !isReference(c)),
+      ['lnb', 'filter', 'notchFilter', 'agc', 'coupler']),
+    view('klgsFreqReference', reference(seen), seen.receive.conditions.filter(isReference), ['gpsdo']),
+    view('klgsSitePower', sitePower(seen), [], ['sitePower']),
+  ];
+}
