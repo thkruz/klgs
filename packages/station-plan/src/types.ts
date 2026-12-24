@@ -76,7 +76,18 @@ export interface InternalPath {
   notes?: unknown;
 }
 
+/** The real product that a model follows. Information only: no check reads it. */
+export interface ModeledOn {
+  maker: string;
+  product: string;
+  /** Title of the data sheet or manual, with the page or table where known. */
+  document?: string | null;
+  /** What is ours or assumed and not the product's. */
+  differs?: string | null;
+}
+
 export interface Model {
+  modeledOn?: ModeledOn | null;
   /** See `KINDS` for the kinds the check knows. */
   kind: string | null;
   ports: Port[];
