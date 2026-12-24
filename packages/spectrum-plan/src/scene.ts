@@ -85,6 +85,9 @@ export const bandOf = (p: Placed, d: Direction): Band | null => bandAround(cente
 /** Bands that touch can overlap by a rounding error, Hz. */
 export const ROUNDING_HZ = 1e-3;
 
+/** Whether all of a carrier is inside its slot at this offset. */
+export const fits = (i: Item, offsetHz: number): boolean => Math.abs(offsetHz) + i.bandwidthHz / 2 <= i.slot.widthHz / 2 + ROUNDING_HZ;
+
 /** The part that two bands share, or null. */
 export function shared(a: Band | null, b: Band | null): Band | null {
   if (!a || !b) return null;

@@ -2,10 +2,11 @@ import { operateTransponder } from '@klgs/equipment';
 import type { RepeaterSide } from '@klgs/space-link';
 import {
   carrierToNoiseDb, combineCarrierToNoiseDb, f699ReferencePatternDbi, freeSpacePathLossDb, geostationaryLookAngles, geostationaryPolarizationSkewDeg,
-  geostationaryTopocentricSeparationDeg, linearOnCircularLossDb, linearPolarizationLossWithXpdDb, wavelengthM,
+  geostationaryTopocentricSeparationDeg, linearOnCircularLossDb, linearPolarizationLossWithXpdDb, RftkDomainError, wavelengthM,
 } from 'rftk';
+import { SpectrumPlanError } from './read';
 import type { Dish, Polarization } from './types';
-import { bandAround, bandOf, centerOf, isInseparable, isOpposite, isOtherBeam, shared } from './scene';
+import { bandAround, bandOf, centerOf, fits, isInseparable, isOpposite, isOtherBeam, shared } from './scene';
 import type { Direction, Placed, Scene } from './scene';
 
 const BOLTZMANN_DBW = 10 * Math.log10(1.380649e-23);
@@ -21,7 +22,7 @@ export interface Quality {
 }
 
 /** Why a carrier has no calculated quality. */
-export type NoQuality = 'below-horizon' | 'toward-spacecraft' | 'channel-without-amplifier' | 'dish-not-given';
+export type NoQuality = 'outside-channel' | 'below-horizon' | 'toward-spacecraft' | 'channel-without-amplifier' | 'dish-not-given';
 
 export interface Evaluation {
   quality: Map<string, Quality>;
@@ -36,7 +37,13 @@ function gainDbi(dish: Dish, direction: Direction, offAxisDeg: number, frequency
   const peak = direction === 'up' ? dish.transmitGainDbi : dish.receiveGainDbi;
   if (offAxisDeg === 0) return peak;
   if (typeof dish.pattern === 'function') return dish.pattern(offAxisDeg, frequencyHz);
-  return f699ReferencePatternDbi({ frequencyGHz: frequencyHz / 1e9, diameterOverWavelength: dish.diameterM / wavelengthM(frequencyHz), peakGainDbi: peak, offAxisDeg });
+  try {
+    return f699ReferencePatternDbi({ frequencyGHz: frequencyHz / 1e9, diameterOverWavelength: dish.diameterM / wavelengthM(frequencyHz), peakGainDbi: peak, offAxisDeg });
+  } catch (e) {
+    // A gain that a dish of this size cannot have, or a frequency that the pattern does not cover.
+    if (e instanceof RftkDomainError) throw new SpectrumPlanError(`dishes.${dish.id}.pattern`, e.message);
+    throw e;
+  }
 }
 
 const isLinear = (p: Polarization) => p === 'H' || p === 'V';
@@ -135,6 +142,7 @@ export function evaluate(scene: Scene, placed: readonly Placed[]): Evaluation {
     const c = k.carrier, ch = k.slot.channel;
     if (!c || !ch) continue;
     const no = (reason: NoQuality, dish?: string): void => { without.set(k.id, dish === undefined ? { reason } : { reason, dish }); };
+    if (!fits(k, k.offsetHz)) { no('outside-channel'); continue; }
     if (sideOf(k, 'up')!.toward !== 'ground' || sideOf(k, 'down')!.toward !== 'ground') { no('toward-spacecraft'); continue; }
     if (!ch.amplifier) { no('channel-without-amplifier'); continue; }
     if (c.sendingDish === null || c.receivingDish === null) { no('dish-not-given'); continue; }
@@ -145,7 +153,7 @@ export function evaluate(scene: Scene, placed: readonly Placed[]): Evaluation {
     const peak = gainDbi(dish, 'down', 0, hz);
     const received = eirpDbw.get(k.id)! - sideOf(k, 'down')!.extraLossDb - path - c.downlinkLossDb + peak;
     const downCn0 = received - (BOLTZMANN_DBW + 10 * Math.log10(dish.systemTemperatureK));
-    const cnDb = combineCarrierToNoiseDb([upstreamCn0DbHz.get(k.id) ?? -Infinity, downCn0].map((cn0DbHz) => carrierToNoiseDb({ cn0DbHz, noiseBandwidthHz: k.bandwidthHz })));
+    const cnDb = combineCarrierToNoiseDb([upstreamCn0DbHz.get(k.id)!, downCn0].map((cn0DbHz) => carrierToNoiseDb({ cn0DbHz, noiseBandwidthHz: k.bandwidthHz })));
 
     const interference = new Map<string, number>();
     const add = (from: Placed, iOverC: number): void => { interference.set(from.satellite.id, (interference.get(from.satellite.id) ?? 0) + iOverC); };

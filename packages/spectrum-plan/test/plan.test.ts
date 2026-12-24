@@ -65,6 +65,10 @@ describe('assignment', () => {
     expect(up(place(0)).B1).toBe(-3); expect(up(place(12.5)).B1).toBe(3); expect(errors(place(12.5))).toEqual([]);
   });
 
+  it('names a dish whose gain does not fit its size', () => {
+    expect(() => run({ satellites: [satellite('A', -100), satellite('B', -97)], dishes: [dish('big', { receiveGainDbi: 20 })], carriers: [carrier('A1', 'A'), carrier('B1', 'B')] })).toThrow(/^dishes\.big\.pattern: /u);
+  });
+
   it('assigns a carrier of the satellite itself inside its band, around the channels of a neighbor at the same position', () => {
     const beacon = { id: 'beacon', direction: 'down', betweenHz: [3.79e9, 3.8e9], bandwidthHz: 1 * MHZ, polarization: 'V', eirpDbw: 10 };
     const p = run({ satellites: [satellite('A', -91), satellite('B', -91, [], { ownCarriers: [beacon] })], carriers: [carrier('A1', 'A', { downlinkHz: 3.787e9 })] });
@@ -156,6 +160,12 @@ describe('findings', () => {
     expect(one(run({ satellites: [satellite('A', -91, [channel('c1'), channel('c2', 30, { receivePolarization: 'V' })])] }), 'channel-overlap').values.direction).toBe('down');
     expect(p.findings.filter((f) => f.code === 'channel-overlap')).toHaveLength(2);
     expect(one(p, 'outside-channel')).toMatchObject({ carriers: ['A1'], fix: { kind: 'move', uplinkHz: 5.987e9 } }); expect(one(p, 'below-horizon')).toMatchObject({ carriers: ['Z1'], values: { dish: 'big' } });
+  });
+
+  it.each([['partly', 5.985e9], ['completely', 5.9e9]])('gives no quality to a carrier that is %s outside its channel', (_, uplinkHz) => {
+    const p = run({ satellites: [satellite('A', -91)], carriers: [carrier('A1', 'A', { uplinkHz }), carrier('A2', 'A')] });
+    expect(p.findings).toMatchObject([{ code: 'outside-channel', carriers: ['A1'], fix: { kind: 'move', id: 'A1' } }]);
+    expect(p.assignments).toMatchObject([{ id: 'A1', uplinkHz, cniDb: null }, { id: 'A2' }]); expect(p.assignments[1]!.cniDb).toBeGreaterThan(8);
   });
 
   it('keeps moving craft that one dish sees together apart, and only those', () => {

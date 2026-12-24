@@ -11,7 +11,7 @@ const { assignments, findings } = planSpectrum(input);
 // findings:    { code: 'carrier-overlap', severity: 'error', satellites, carriers, values, fix }
 ```
 
-`CODES` lists every code with its severity and meaning. Wording for a reader belongs to the product, and so does the decision to stop on an error: nothing is thrown for a plan with faults.
+`CODES` lists every code with its severity and meaning. Wording for a reader belongs to the product, and so does the decision to stop on an error: nothing is thrown for a plan with faults. `planSpectrum` throws `SpectrumPlanError` only for a dish whose gain, size or frequency the named pattern does not cover.
 
 ## The input
 

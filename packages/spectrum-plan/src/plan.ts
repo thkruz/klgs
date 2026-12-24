@@ -1,7 +1,7 @@
 import { CODES, type FindingCode } from './codes';
 import { evaluate } from './quality';
 import type { Evaluation } from './quality';
-import { arcDeg, bandAround, bandOf, centerOf, channelSlot, conflict, DIRECTIONS, isOpposite, itemsOf, ROUNDING_HZ, sceneOf, shared } from './scene';
+import { arcDeg, bandAround, bandOf, centerOf, channelSlot, conflict, DIRECTIONS, fits, isOpposite, itemsOf, ROUNDING_HZ, sceneOf, shared } from './scene';
 import type { Band, Direction, Item, Placed, Scene } from './scene';
 import type { Finding, Fix, Satellite, SpectrumPlan, SpectrumPlanInput } from './types';
 
@@ -15,7 +15,6 @@ const isShort = (p: Item, e: Evaluation): boolean => {
   return q !== undefined && need !== null && q.cniDb < need;
 };
 const shortIds = (placed: readonly Placed[], e: Evaluation): Set<string> => new Set(placed.filter((p) => isShort(p, e)).map((p) => p.id));
-const fits = (i: Item, offsetHz: number): boolean => Math.abs(offsetHz) + i.bandwidthHz / 2 <= i.slot.widthHz / 2 + ROUNDING_HZ;
 
 /**
  * The places to try, lowest first: both ends of the slot, and right above and below each carrier that is there. A place
@@ -107,7 +106,8 @@ function bandsOf(s: Satellite, placed: readonly Placed[]): { direction: Directio
 /**
  * Gives every carrier without a frequency the first free place in its channel, and checks the result. Fixed frequencies are
  * taken first and never moved; the others follow satellite by satellite, in the order of the input. The same input always
- * gives the same plan. A plan with faults comes back as findings; nothing is thrown.
+ * gives the same plan. A plan with faults comes back as findings. It throws `SpectrumPlanError` only for a dish that its named pattern
+ * does not cover.
  */
 export function planSpectrum(plan: SpectrumPlanInput): SpectrumPlan {
   const scene = sceneOf(plan), items = itemsOf(plan), findings: Finding[] = [];
@@ -186,7 +186,8 @@ export function planSpectrum(plan: SpectrumPlanInput): SpectrumPlan {
   for (const p of ours) {
     const w = now.without.get(p.id);
     const reason = w ? w.reason : p.carrier && p.carrier.requiredCniDb === null ? 'required-quality-not-given' : null;
-    if (reason && reason !== 'below-horizon') report('quality-not-calculated', [p.satellite.id], [p.id], { reason });
+    // These two have a finding of their own.
+    if (reason && reason !== 'below-horizon' && reason !== 'outside-channel') report('quality-not-calculated', [p.satellite.id], [p.id], { reason });
   }
   for (const [, l] of now.leftOut) report('isolation-not-known', l.carriers.map((id) => ours.find((p) => p.id === id)!.satellite.id), l.carriers, { isolation: l.isolation, dish: l.dish });
 
