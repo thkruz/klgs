@@ -772,7 +772,9 @@ export class Ground implements ReplayHost {
     const { id } = s, { commandId } = cmd, rec = this.commanding[id].find(commandId);
     // What goes out decides whether it is SAFE: the network can deliver a command with the number of another one.
     const args: CommandRecord['args'] = cmd.opcode === OPCODE.SET_MODE ? { mode: cmd.mode ?? 0 } : {};
-    const outcome = (state: LinkOutcome, reason: string | null) => {
+    const outcome = (result: LinkOutcome, reason: string | null) => {
+      // Another copy can still go out, unless the network drops copies.
+      const state = result === 'not-sent' && this.network && !this.network.protection.dropCopies ? 'unknown' : result;
       this.commanding[id].transported(commandId, state, reason);
       if (state === 'unknown' || state === 'not-sent') this.event('uplink_outcome', id, { commandId, outcome: state, reason });
     };
