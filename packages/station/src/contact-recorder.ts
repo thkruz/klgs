@@ -181,7 +181,8 @@ export class ContactRecorder {
     const { measured } = entry.record;
     entry.signalAtMs = nowMs;
     measured.aosMs ??= nowMs;
-    measured.maxElevationDeg = Math.max(measured.maxElevationDeg ?? -Infinity, dishElevationDeg);
+    // A dish that swings past the zenith was at the zenith.
+    measured.maxElevationDeg = Math.max(measured.maxElevationDeg ?? -Infinity, Math.min(90, dishElevationDeg));
     measured.peakCarrierDbm = Math.max(measured.peakCarrierDbm ?? -Infinity, carrierDbm);
     measured.peakMarginDb = Math.max(measured.peakMarginDb ?? -Infinity, marginDb);
     measured.minMarginDb = Math.min(measured.minMarginDb ?? Infinity, marginDb);

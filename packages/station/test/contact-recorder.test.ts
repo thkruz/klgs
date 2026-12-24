@@ -28,6 +28,11 @@ describe('the contact record', () => {
     }]);
   });
 
+  it('reports no elevation above the zenith', () => {
+    const r = rig(); r.until(300, 12, 90.5);
+    expect(r.last().measured.maxElevationDeg).toBe(90);
+  });
+
   it('writes down a pass without any signal', () => {
     const r = rig(); r.until(800, null);
     expect(r.last()).toMatchObject({ open: false, measured: { aosMs: null, losMs: null, maxElevationDeg: null, minMarginDb: null }, lockedS: 0, noSignalS: 600 });
