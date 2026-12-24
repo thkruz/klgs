@@ -12,7 +12,7 @@ import { IfFilter, type IfFilterCondition, type IfFilterMemory, type IfFilterSta
 import { Lnb, type LnbCondition, type LnbMemory, type LnbState } from './lnb';
 import { NotchFilter, type NotchFilterCondition, type NotchFilterMemory, type NotchFilterState } from './notch-filter';
 import { Omt, type OmtInput, type OmtMemory, type OmtState } from './omt';
-import type { ReceiveLine } from './receive-modem';
+import { openLine, type ReceiveLine } from './receive-modem';
 import { gainToTapDb, noiseAtTapDbm, preAgcNoiseMw, type SignalPathState, totalRxGainDb } from './signal-path';
 import type { AnalyzerLine } from './spectrum-analyzer';
 import { TapPoint } from './tap-points';
@@ -27,6 +27,12 @@ export interface RfCableLosses {
   /** LNB to IF filter (IF cable). */
   rxIf?: number;
 }
+
+/**
+ * A place where the receive IF can be open. `agcToModems` is behind the tap for the analyzer, so an analyzer on the
+ * receive IF still sees the signal. `analyzerA` and `analyzerB` are the cables from the coupled ports.
+ */
+export type ReceiveIfSegment = 'lnbToFilter' | 'filterToAgc' | 'agcToModems' | 'analyzerA' | 'analyzerB';
 
 export interface RfFrontEndInput {
   /** Null when no antenna is connected. */
@@ -63,7 +69,13 @@ export interface RfFrontEndInput {
     preLnaLossDb: number;
     /** Loss after the LNB on top of the IF cable, dB. */
     postLnaLossDb: number;
+    /** False when the plant does not supply the AGC. Default true. */
+    isAgcSupplyPowered?: boolean;
   };
+  /** False: the station's 10 MHz does not reach this unit. Default true. The modems have theirs in `RfChainInput`. */
+  references?: { buc?: boolean; lnb?: boolean };
+  /** Cables that are off or broken. Behind one there is no signal, only the noise of the units that follow. Default none. */
+  openIfSegments?: readonly ReceiveIfSegment[];
 }
 
 export type RfModuleName = 'omt' | 'buc' | 'hpa' | 'lnb' | 'filter' | 'notchFilter' | 'agc' | 'coupler' | 'gpsdo';
@@ -90,7 +102,7 @@ interface Given {
   omt: OmtInput;
   buc: BucInput;
   hpa: HpaInput;
-  agc: { isInputPowered: boolean; isRepositioning: boolean };
+  agc: { isInputPowered: boolean; isRepositioning: boolean; hasSupply?: boolean };
   isBucPullingIn: boolean;
   isLnbPullingIn: boolean;
 }
@@ -207,21 +219,27 @@ export class RfFrontEnd {
     this.lnb.update({
       rfCarriers: this.omt.outputs.rx,
       loopbackCarriers: this.buc.state.isLoopback ? this.buc.outputs : [],
-      reference: this.reference(),
+      reference: this.reference(input.references?.lnb),
       isSupplyPowered: plant.isLnbSupplyPowered,
       ifCableLossDb: this.rxIfLossDb(input),
     });
-    this.filter.update({ carriers: this.lnb.outputs, loopbackCarriers: transmit.loopbackCarriers });
+    this.filter.update({ carriers: this.isOpen('lnbToFilter') ? [] : this.lnb.outputs, loopbackCarriers: transmit.loopbackCarriers });
     this.notchFilter.update({ carriers: this.filter.outputs });
     const agc = {
-      isInputPowered: this.lnb.isLivePowered && this.filter.state.isPowered,
+      // An open connector still gives the detector the noise of its termination.
+      isInputPowered: this.isOpen('filterToAgc') || (this.filter.state.isPowered && (this.isOpen('lnbToFilter') || this.lnb.isLivePowered)),
       isRepositioning: antenna?.isRepositioning ?? false,
+      ...(plant.isAgcSupplyPowered === false && { hasSupply: false }),
     };
-    this.agc.update({ carriers: this.notchFilter.outputs, noiseMw: preAgcNoiseMw(this.pathState()), ...agc });
+    this.agc.update({ carriers: this.isOpen('filterToAgc') ? [] : this.notchFilter.outputs, noiseMw: preAgcNoiseMw(this.pathState()), ...agc });
     this.given = { omt, buc, hpa, agc };
     this.coupler.update();
     this.gpsdo.update({ disturbance: gnss.disturbance });
     return events;
+  }
+
+  private isOpen(segment: ReceiveIfSegment): boolean {
+    return this.input?.openIfSegments?.includes(segment) ?? false;
   }
 
   cableLossDb(segment: keyof RfCableLosses): number {
@@ -247,11 +265,12 @@ export class RfFrontEnd {
         compressionDb: lnb.isLivePowered ? lnb.compressionDb : 0,
       },
       filter: { isPowered: filter.state.isPowered, bandwidthMHz: filter.state.bandwidth, insertionLossDb: filter.state.insertionLoss },
-      agc: { isBypassed: agc.state.isBypassed, currentGainDb: agc.state.currentGain },
+      agc: { isBypassed: agc.state.isBypassed, currentGainDb: agc.state.currentGain, ...(this.input?.plant.isAgcSupplyPowered === false && { hasSupply: false }) },
       buc: { gainDb: this.buc.state.gain },
       hpa: { gainDb: this.hpa.state.gain },
       cables: { bucToHpaDb: this.cableLossDb('bucToHpa'), hpaToFeedDb: this.cableLossDb('hpaToFeed'), rxIfDb: this.rxIfLossDb(this.input) },
       noiseBand: this.noiseBand(),
+      ...((this.isOpen('filterToAgc') || this.isOpen('lnbToFilter')) && { rxIfOpenBefore: this.isOpen('filterToAgc') ? 'agc' : 'filter' }),
     };
   }
 
@@ -288,6 +307,7 @@ export class RfFrontEnd {
 
   /** What a receive modem on the IF output gets, as of the last step. */
   receiveLine(): ReceiveLine {
+    if (this.isOpen('agcToModems')) return openLine();
     const path = this.pathState();
     const gainDb = totalRxGainDb(path);
     const { centerFrequency, bandwidth, order } = this.filter.state;
@@ -296,30 +316,40 @@ export class RfFrontEnd {
       noiseDbm: (bandwidthHz) => noiseAtTapDbm(path, TapPoint.RX_IF, bandwidthHz) + gainDb,
       driveTargetDbm: this.agc.state.targetLevel,
       filter: { centerHz: centerFrequency === undefined ? undefined : centerFrequency * 1e6, bandwidthHz: bandwidth * 1e6, order },
-      notches: this.notchFilter.state.isPowered ? this.notchFilter.state.notches.filter((n) => n.enabled) : [],
+      notches: this.outputNotches(),
     };
+  }
+
+  /** The notches that shape the noise at the receive IF output. Behind a break after them there are none. */
+  private outputNotches() {
+    const { isPowered, notches } = this.notchFilter.state;
+    return isPowered && !this.isOpen('filterToAgc') ? notches.filter((n) => n.enabled) : [];
   }
 
   /** The lines a spectrum analyzer on the two coupled ports sees, as of the last step. */
   tapLines(): { a: AnalyzerLine; b: AnalyzerLine } {
     const { tapPointA, tapPointB, couplingFactorA, couplingFactorB } = this.coupler.state;
-    return { a: this.tapLine(tapPointA, couplingFactorA), b: this.tapLine(tapPointB, couplingFactorB) };
+    // The analyzer adds its own noise, which counts its terminated input.
+    const open = (): AnalyzerLine => ({ carriers: [], noiseDbm: () => Number.NEGATIVE_INFINITY, couplingLossDb: 0, notches: [] });
+    return {
+      a: this.isOpen('analyzerA') ? open() : this.tapLine(tapPointA, couplingFactorA),
+      b: this.isOpen('analyzerB') ? open() : this.tapLine(tapPointB, couplingFactorB),
+    };
   }
 
   private tapLine(tapPoint: TapPoint, couplingFactorDb: number): AnalyzerLine {
     const path = this.pathState();
     const gainDb = gainToTapDb(path, tapPoint);
     const distortion = { [TapPoint.TX_RF_POST_HPA]: this.hpa.distortion, [TapPoint.TX_RF_POST_OMT]: this.omt.outputs.txDistortion } as Partial<TapCarriers>;
-    const { isPowered, notches } = this.notchFilter.state;
     return {
       carriers: [...(this.tapCarriers()[tapPoint] ?? []), ...(distortion[tapPoint] ?? [])] as (IfCarrier | RfCarrier)[],
       noiseDbm: (bandwidthHz) => noiseAtTapDbm(path, tapPoint, bandwidthHz) + gainDb,
       couplingLossDb: -couplingFactorDb,
-      notches: isPowered && tapPoint === TapPoint.RX_IF ? notches.filter((n) => n.enabled) : [],
+      notches: tapPoint === TapPoint.RX_IF ? this.outputNotches() : [],
     };
   }
 
-  /** What the two coupled ports deliver now. */
+  /** What the two coupled ports deliver now. A broken cable behind a port does not change it. */
   get tapOutputs(): { a: CouplerOutput; b: CouplerOutput } {
     const taps = this.tapCarriers();
     return { a: this.coupler.outputA(taps), b: this.coupler.outputB(taps) };
@@ -424,13 +454,13 @@ export class RfFrontEnd {
     };
   }
 
-  private reference() {
+  private reference(isConnected = true) {
     const { isPresent, isWarmedUp, fractionalFrequencyError } = this.gpsdo.outputs;
-    return { isPresent, isWarmedUp, fractionalFrequencyError };
+    return { isPresent: isPresent && isConnected, isWarmedUp, fractionalFrequencyError };
   }
 
   private bucInput(input: RfFrontEndInput): BucInput {
-    return { carriers: input.transmit.carriers, cableLossDb: this.cableLossDb('txIf'), reference: this.reference() };
+    return { carriers: input.transmit.carriers, cableLossDb: this.cableLossDb('txIf'), reference: this.reference(input.references?.buc) };
   }
 
   private hpaInput(): HpaInput {

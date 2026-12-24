@@ -39,9 +39,11 @@ export interface AgcInput {
   isInputPowered: boolean;
   /** The antenna is stowing or slewing, so an empty passband is expected. */
   isRepositioning: boolean;
+  /** False: the unit has no supply and passes nothing, bypassed or not. Default true. */
+  hasSupply?: boolean;
 }
 
-export type AgcStatus = 'active' | 'bypassed' | 'no-input' | 'at-max' | 'at-min';
+export type AgcStatus = 'active' | 'bypassed' | 'no-supply' | 'no-input' | 'at-max' | 'at-min';
 export type AgcCondition = { code: 'agc.noise-only' } | { code: 'agc.max-gain' | 'agc.min-gain'; gainDb: number };
 
 const DETECTOR_FLOOR_DBM = -120;
@@ -71,6 +73,7 @@ export class Agc {
   private memory: AgcMemory = initialMemory();
   private isInputPowered = true;
   private isRepositioning = false;
+  private hasSupply = true;
 
   static defaultState(): AgcState {
     return {
@@ -111,9 +114,10 @@ export class Agc {
   }
 
   /** After a restore: the input flags of the last step, which readings taken before the next one use. */
-  resume(flags: Pick<AgcInput, 'isInputPowered' | 'isRepositioning'>): void {
+  resume(flags: Pick<AgcInput, 'isInputPowered' | 'isRepositioning' | 'hasSupply'>): void {
     this.isInputPowered = flags.isInputPowered;
     this.isRepositioning = flags.isRepositioning;
+    this.hasSupply = flags.hasSupply ?? true;
   }
 
   /** Advances the loop by one step. Call it once per step, after the stage before it. */
@@ -121,6 +125,8 @@ export class Agc {
     const { state, memory } = this;
     this.isInputPowered = input.isInputPowered;
     this.isRepositioning = input.isRepositioning;
+    this.hasSupply = input.hasSupply ?? true;
+    if (!this.hasSupply) return this.goDead();
     const noiseMw = input.isInputPowered ? input.noiseMw : 0;
     const carriersMw = input.carriers.reduce((sum, c) => sum + dbToLinearPower(c.power), 0);
     state.inputPower = detectorReading(carriersMw + noiseMw);
@@ -152,6 +158,7 @@ export class Agc {
 
   status(): AgcStatus {
     const { state } = this;
+    if (!this.hasSupply) return 'no-supply';
     if (state.isBypassed) return 'bypassed';
     if (!this.isInputPowered) return 'no-input';
     if (state.currentGain >= state.maxGain - LIMIT_MARGIN_DB) return 'at-max';
@@ -162,7 +169,7 @@ export class Agc {
   /** What is wrong now, as codes. A product supplies the wording. */
   conditions(): AgcCondition[] {
     const { state } = this;
-    if (state.isBypassed || !this.isInputPowered) return [];
+    if (!this.hasSupply || state.isBypassed || !this.isInputPowered) return [];
     const found: AgcCondition[] = [];
     if (this.memory.isNoiseOnly) {
       if (this.isNoiseOnlyHeld()) found.push({ code: 'agc.noise-only' });
@@ -171,6 +178,16 @@ export class Agc {
     }
     if (!this.isRepositioning && state.currentGain <= state.minGain + LIMIT_MARGIN_DB) found.push({ code: 'agc.min-gain', gainDb: state.currentGain });
     return found;
+  }
+
+  /** Without a supply the detector, the loop and the output are dead. The loop starts again when the supply returns. */
+  private goDead(): void {
+    const { state } = this;
+    this.memory = initialMemory();
+    state.currentGain = 0 as dB;
+    state.inputPower = detectorReading(0);
+    state.outputPower = detectorReading(0);
+    this.outputs = [];
   }
 
   private trackNoiseOnly(): void {
