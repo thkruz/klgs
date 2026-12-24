@@ -767,6 +767,11 @@ export class Ground implements ReplayHost {
     const { space, link, framed } = this.t[id];
     if (space && link && framed && space.security.needsRepair()) this.resetLink(id, 'the two ends had different keys or numbers', true);
   }
+  /** The problem of the link security that stops every command but SAFE, or null. */
+  private securityBlock(id: TargetId, opcode: number, args: CommandRecord['args']): string | null {
+    const { framed, space } = this.t[id];
+    return framed && !INSTRUCTOR_OPS.has(opcode) && !KLSAT_COMMANDS.neverHeld(opcode, args) ? space?.security.problem ?? null : null;
+  }
   /** Why the space link can not take this command now, or null. Null also for a craft without frames. */
   private linkRefusal(id: TargetId, opcode: number, args: CommandRecord['args'], expedited?: boolean): string | null {
     const { framed, space } = this.t[id];
@@ -1334,7 +1339,7 @@ export class Ground implements ReplayHost {
         } else this.uplink(id, bytes, s.link);
       },
       linkRefusal: (rec) => this.linkRefusal(id, rec.opcode, rec.args, rec.expedited),
-      linkBlocked: (rec) => (this.t[id].framed && !INSTRUCTOR_OPS.has(rec.opcode) && !KLSAT_COMMANDS.neverHeld(rec.opcode, rec.args) ? this.t[id].space?.security.problem ?? null : null),
+      linkBlocked: (rec) => this.securityBlock(id, rec.opcode, rec.args),
       planRefusal: (rec) => (id === 'sim' || id === 'phone' ? this.plans[id].refusal(plannedPart(rec)) : null),
       resendRefusal: (rec) => (id === 'sim' || id === 'phone' ? this.plans[id].resendRefusal(rec.commandId) : null),
       planned: (rec) => {
@@ -1415,6 +1420,7 @@ export class Ground implements ReplayHost {
   private queueFor(id: SentTarget, saved?: QueueSnapshot): CommandQueue<Command> {
     return new CommandQueue(KLSAT_COMMANDS, this.commanding[id], {
       now: () => this.now(), clock: () => this.clock(), link: () => this.commandLink(id), fresh: () => this.t[id].tm.contact().fresh,
+      linkWait: (opcode, args) => this.securityBlock(id, opcode, args) ?? this.linkRefusal(id, opcode, args),
       progressAt: (rec) => this.pictureProgressAt(this.t[id], rec, 'lastChunkClock'),
       event: (detail) => {
         this.event('command_queue', id, detail);
