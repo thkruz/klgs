@@ -27,6 +27,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 | `packages/bundle-node` | Bundle node for the simulated ground network: store, forward at planned times, sign and check. See its [README](packages/bundle-node/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
 | `packages/tracking-data` | CCSDS Tracking Data Messages in key-value form: writer and reader. See its [conformance notes](packages/tracking-data/CONFORMANCE.md) | Experimental, used by the server |
 | `packages/station-plan` | Checks the connections of a station description: connectors, order, levels, power and supplies. See its [README](packages/station-plan/README.md) | Experimental |
+| `packages/spectrum-plan` | Assigns frequencies to the carriers of a group of satellites and checks them for interference. See its [README](packages/spectrum-plan/README.md) | Experimental |
 | `packages/payload` | Picture storage and retrieval | In use |
 | `packages/server` | A ground session with its HTTP and WebSocket interface | In use |
 | `missions/klsat` | KLSAT-1 packet codec, limits, procedures and protocol fixtures | In use |

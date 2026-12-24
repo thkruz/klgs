@@ -5,6 +5,8 @@ import type { LinkGeometry, Site } from './geometry';
 import { cosinePatternGainDbi } from './rf';
 import type { Direction } from './link';
 import type { CraftRadio, CraftState } from './radio';
+import { readRepeater, RepeaterError } from './repeater';
+import type { RepeaterSatellite } from './repeater';
 
 /** Height of the geostationary orbit over the equator, m. */
 const GEOSTATIONARY_ALTITUDE_M = 35_786_000;
@@ -104,26 +106,24 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const within = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && v >= min && v <= max;
 
 /**
- * A `Relay` from a description that says what the spacecraft repeats (REPEATER.md of klsat, version 1), or null. It needs
- * one channel from the ground to other spacecraft and one back over the same side, each with the C/N0 of its ground hop:
- * a relay with its amplifier described is not modeled. Channels from ground to ground are left out. The center frequencies
- * and bandwidths are not compared with the radio of the craft.
+ * A `Relay` from a description that says what the spacecraft repeats, or null. It needs one channel from the ground to
+ * other spacecraft and one back over the same side, each with the C/N0 of its ground hop: a relay with its amplifier
+ * described is not modeled. Channels from ground to ground are left out. The center frequencies and bandwidths are not
+ * compared with the radio of the craft.
  */
-function fromRepeater(r: Record<string, unknown>): Record<string, unknown> | null {
-  const { repeater } = r;
-  if (!isRecord(repeater) || repeater.version !== 1 || !isRecord(repeater.sides) || !Array.isArray(repeater.channels)) return null;
-  const sides = new Map(Object.entries(repeater.sides));
-  const between = (from: string, to: string) => (repeater.channels as unknown[]).flatMap((channel) => {
-    if (!isRecord(channel)) return [];
-    const a = sides.get(String(channel.from)), b = sides.get(String(channel.to));
-    return isRecord(a) && isRecord(b) && a.toward === from && b.toward === to ? [{ channel, from: a, to: b }] : [];
+function fromRepeater(json: unknown): Record<string, unknown> | null {
+  let r: RepeaterSatellite;
+  try { r = readRepeater(json); } catch (e) { if (e instanceof RepeaterError) return null; throw e; }
+  const between = (from: string, to: string) => r.channels.flatMap((channel) => {
+    const a = r.sides.get(channel.from)!, b = r.sides.get(channel.to)!;
+    return a.toward === from && b.toward === to ? [{ channel, from: a, to: b }] : [];
   });
   const forward = between('ground', 'spacecraft'), back = between('spacecraft', 'ground'), f = forward[0], b = back[0];
   if (!f || !b || forward.length > 1 || back.length > 1 || f.to !== b.from || f.from !== b.to) return null;
   return {
     id: r.id, name: r.name, lonDeg: r.lonDeg, terminal: f.from.terminal, fieldOfViewDeg: f.to.maxOffNadirDeg,
-    forward: { eirpDbw: f.channel.eirpDbw ?? f.to.eirpDbw }, return: { gOverTDbK: b.channel.gOverTDbK ?? b.from.gOverTDbK },
-    feeder: { forwardCn0DbHz: f.channel.groundHopCn0DbHz, returnCn0DbHz: b.channel.groundHopCn0DbHz }, extraLossDb: f.to.extraLossDb ?? 0,
+    forward: { eirpDbw: f.channel.eirpDbw }, return: { gOverTDbK: b.channel.gOverTDbK },
+    feeder: { forwardCn0DbHz: f.channel.groundHopCn0DbHz, returnCn0DbHz: b.channel.groundHopCn0DbHz }, extraLossDb: f.to.extraLossDb,
   };
 }
 
