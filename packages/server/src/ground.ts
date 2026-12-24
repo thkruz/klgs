@@ -1,7 +1,6 @@
-import { klsatRoot } from './paths';
-import { randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { randomBytes } from '@klgs/host/crypto';
+import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from '@klgs/host/fs';
+import { basename, join } from '@klgs/host/path';
 import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
 import {
   CodecError, APID, OPCODE, OPCODE_NAMES, crc32, decode, fromHex, decodeFilePdu, encodeFilePdu, isFilePdu, toHex,
@@ -29,8 +28,7 @@ import { TargetTelemetry } from '@klgs/mission/telemetry';
 import { KLSAT_TELEMETRY, autonomyOf, equipmentOf, enumName as name, sensorSources, thermalOf } from '@klgs/mission-klsat/telemetry';
 import type { TelemetryKind } from '@klgs/mission-klsat/telemetry';
 import { TokenStore } from './pairing';
-import { CommandNetwork } from './commandNetwork';
-import type { NetworkExtras } from './commandNetwork';
+import type { CommandNetwork, NetworkFactory } from './commandNetwork';
 import { PassPlans, scheduleWindows } from './passPlans';
 import type { Pass, PassPlansSnapshot } from './passPlans';
 import { ImageCache } from '@klgs/payload/imageCache';
@@ -43,6 +41,9 @@ import { LISTEN_S, answerContact, noHold, procedureHold, releaseHold, setHold } 
 import type { HoldResult, HoldState } from './hold';
 import type { RunFile, SentRecord, SentTarget } from './runFile';
 import type { Appended } from './history';
+import genericDevice from '@klgs/mission-klsat/profiles/devices/generic.json';
+import nexus5Device from '@klgs/mission-klsat/profiles/devices/lg-nexus-5.json';
+import simulatorDevice from '@klgs/mission-klsat/profiles/devices/simulator.json';
 import systemsProfile from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/systems.json';
 import { parseCraftRadio } from '@klgs/space-link';
 import type { CraftRadio } from '@klgs/space-link';
@@ -75,7 +76,7 @@ import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
 import { SysMonitor, buildEventLog } from '@klgs/mission/systems/limits';
-import { loadDeviceProfiles, mergeLimits, parseOverride, resolveDevice, deviceFromHello } from '@klgs/mission/systems/devices';
+import { checkProfiles, mergeLimits, parseDeviceProfile, parseOverride, resolveDevice, deviceFromHello } from '@klgs/mission/systems/devices';
 import type { DeviceProfile, ResolvedDevice } from '@klgs/mission/systems/devices';
 import { AckStore } from '@klgs/mission/systems/ack';
 import { buildTimeline, commandText } from '@klgs/mission/systems/timeline';
@@ -107,6 +108,9 @@ function writeDurably(path: string, data: Uint8Array) {
     throw e;
   }
 }
+/** Every file of profiles/devices in the mission package. They are imported, because a page has no folder to read. */
+const DEVICES: DeviceProfile[] = [genericDevice, nexus5Device, simulatorDevice].map((d) => parseDeviceProfile(d));
+checkProfiles(DEVICES);
 const TARGETS: TargetId[] = ['sim', 'phone', 'bench', 'hackrf'];
 /** The messages that act on the modeled ground station. */
 type StationMessage = Extract<ClientMessage, { type: 'station_switch' | 'station_dish' | 'station_load' | 'station_fault' | 'station_rain' }>;
@@ -128,7 +132,7 @@ export interface GroundOptions {
   random?: () => number;
   /** Keys and challenges of the space link (default: the random source of the system). */
   randomBytes?: (size: number) => Uint8Array;
-  /** The first keys of the space link (default: env KLSAT_LINK_KEYS, else the public training keys). */
+  /** The first keys of the space link (default: the public training keys). */
   linkKeyFile?: string;
   /** The same, read already. */
   linkKeys?: LinkKeySets;
@@ -146,10 +150,12 @@ export interface GroundOptions {
   newSession?: boolean;
   /** adopt a session that predates current-run.json (KLSAT_RESUME_SESSION=<id>) */
   resumeSession?: string;
-  /** send commands through a simulated ground network, see commandNetwork.ts (default false; KLSAT_NETWORK=1) */
-  network?: boolean;
-  /** programs and a listener that the host program adds to that network */
-  networkExtras?: NetworkExtras;
+  /** a schedule .json with its .meta.json beside it, in place of the demo schedule (KLSAT_SCHEDULE_FILE) */
+  scheduleFile?: string;
+  /** limits of the instructor, as JSON text (KLSAT_LIMITS_OVERRIDE) */
+  limitsOverride?: string;
+  /** send commands through a simulated ground network: `commandNetwork()` of commandNetwork.ts, which needs Node (default: none) */
+  network?: NetworkFactory;
 }
 
 /** An image transfer without a new chunk for this long is over. */
@@ -324,11 +330,11 @@ export class Ground implements ReplayHost {
   private appendListeners: ((target: TargetId, points: Appended[]) => void)[] = [];
   /** Systems tab: numeric rows, limit state, 10 minute trends (see systems/limits.ts). One monitor per target. */
   /** Device profiles (profiles/devices), the instructor's limit override, and per target the phone model in force and its effective rows. */
-  private deviceProfiles: DeviceProfile[] = loadDeviceProfiles(join(klsatRoot, 'profiles', 'devices'));
-  private limitsOverride: Record<string, Limits> = parseOverride(process.env.KLSAT_LIMITS_OVERRIDE);
+  private deviceProfiles: DeviceProfile[] = DEVICES;
+  private readonly limitsOverride: Record<string, Limits>;
   private device: Record<TargetId, ResolvedDevice> = byTarget(() => resolveDevice(this.deviceProfiles, null));
-  private sysDefs: Record<TargetId, SysRowDef[]> = byTarget(id => this.defsFor(id));
-  private sysMon: Record<TargetId, SysMonitor> = byTarget(id => new SysMonitor(this.sysDefs[id]));
+  private sysDefs: Record<TargetId, SysRowDef[]>;
+  private sysMon: Record<TargetId, SysMonitor>;
   /** Whole-link quiet state last logged: null until the first frame arrived. */
   private acks: Record<TargetId, AckStore> = byTarget(() => new AckStore());
   private sysQuiet: Record<TargetId, boolean | null> = byTarget(() => null);
@@ -348,8 +354,12 @@ export class Ground implements ReplayHost {
   readonly replay: Replay;
 
   constructor(private opts: GroundOptions) {
-    this.linkKeys = opts.linkKeys ?? namedKeys(opts.linkKeyFile ?? process.env.KLSAT_LINK_KEYS);
+    this.linkKeys = opts.linkKeys ?? namedKeys(opts.linkKeyFile);
     this.now = opts.now ?? Date.now;
+    this.startedAtMs = this.now();
+    this.limitsOverride = parseOverride(opts.limitsOverride);
+    this.sysDefs = byTarget((id) => this.defsFor(id));
+    this.sysMon = byTarget((id) => new SysMonitor(this.sysDefs[id]));
     this.clock = opts.clock ?? opts.now ?? (() => Math.round(performance.now()));
     this.sessionsDir = opts.sessionsDir;
     this.frameStaleMs = opts.frameStaleMs ?? 3000;
@@ -357,7 +367,7 @@ export class Ground implements ReplayHost {
     const d = new Date(this.now());
     const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
     mkdirSync(opts.sessionsDir, { recursive: true });
-    this.resumePlan = planResume({ sessionsDir: opts.sessionsDir, newSession: opts.newSession, resumeSession: opts.resumeSession, scheduleFile: process.env.KLSAT_SCHEDULE_FILE, nowMs: this.now() });
+    this.resumePlan = planResume({ sessionsDir: opts.sessionsDir, newSession: opts.newSession, resumeSession: opts.resumeSession, scheduleFile: opts.scheduleFile, nowMs: this.now() });
     const used = readdirSync(opts.sessionsDir).filter((n) => n.startsWith(`m-${ymd}-`)).length;
     this.missionId = this.resumePlan ? this.resumePlan.run.missionId : `m-${ymd}-${String(used + 1).padStart(2, '0')}`;
     this.missionDir = join(opts.sessionsDir, this.missionId);
@@ -384,8 +394,7 @@ export class Ground implements ReplayHost {
       request: (id, imageId) => this.requestAgain(id, imageId),
     });
     this.writeMissionConfig();
-    if (opts.network) this.network = new CommandNetwork({
-      ...opts.networkExtras,
+    if (opts.network) this.network = opts.network({
       startMs: this.now(), onUplink: (id, bytes, link) => this.uplink(id, bytes, link),
       onRecord: (machine, r) => {
         this.append('bundles.jsonl', JSON.stringify({ machine, ...r }));
@@ -465,7 +474,7 @@ export class Ground implements ReplayHost {
     try {
       writeRunFile(this.sessionsDir, {
         version: 1, missionId: this.missionId, startedAtMs: prev?.startedAtMs ?? this.startedAtMs, updatedAtMs: this.now(), scheduleSource: this.scheduleSource,
-        scheduleFile: process.env.KLSAT_SCHEDULE_FILE ?? prev?.scheduleFile ?? null, linkMode: this.linkModeConfigured,
+        scheduleFile: this.opts.scheduleFile ?? prev?.scheduleFile ?? null, linkMode: this.linkModeConfigured,
         schedule: this.schedule, scheduleMeta: this.scheduleMeta, sent, hold,
         commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
         queues: { sim: this.queues.sim.snapshot(), phone: this.queues.phone.snapshot() },
@@ -474,12 +483,12 @@ export class Ground implements ReplayHost {
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
   }
-  private startedAtMs = Date.now();
+  private readonly startedAtMs: number;
 
   // ---------- schedule ----------
   private initialSchedule(): { schedule: Schedule; meta: ScheduleMeta; source: string } {
-    // KLSAT_SCHEDULE_FILE=<path to a schedule .json with its .meta.json beside it> replaces the demo schedule (endurance runs).
-    const file = process.env.KLSAT_SCHEDULE_FILE;
+    // A schedule file replaces the demo schedule (endurance runs).
+    const file = this.opts.scheduleFile;
     if (file) {
       const schedule = JSON.parse(readFileSync(file, 'utf8')) as Schedule;
       const meta = JSON.parse(readFileSync(file.replace(/\.json$/, '.meta.json'), 'utf8')) as ScheduleMeta;
@@ -704,7 +713,7 @@ export class Ground implements ReplayHost {
   }
   private buildSpace(id: SentTarget, scid: number, saved: LinkSaved | undefined, damaged: boolean): NonNullable<TargetState['space']> {
     const s = this.t[id];
-    const random = this.opts.randomBytes ?? ((size: number) => new Uint8Array(randomBytes(size))), save = () => this.saveLink(id);
+    const random = this.opts.randomBytes ?? randomBytes, save = () => this.saveLink(id);
     if (damaged) this.security({ kind: 'link_security', level: 'caution', target: id, source: 'space link', text: `The saved keys and numbers of the space link are damaged. Only SAFE can go out until ${id === 'sim' ? 'the link is resynchronized' : 'this spacecraft is switched to plain packets (action link_plain)'}.` });
     const security: LinkSecurity = new LinkSecurity({
       scid, random, save, now: () => this.now(), clock: this.clock, file: this.firstKeys(id, scid), resettable: id === 'sim',
