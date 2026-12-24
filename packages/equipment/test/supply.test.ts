@@ -44,6 +44,17 @@ describe('a lost supply', () => {
     expect(gpsdo.outputs).toMatchObject({ isPresent: true, isWarmedUp: false }); expect(gpsdo.state.warmupTimeRemaining).toBeGreaterThan(0);
   });
 
+  it('cools the amplifier, also when nothing steps it meanwhile', () => {
+    const { ctx } = rig(), hpa = new Hpa(ctx, undefined, undefined, { warmup: { coldMs: 60_000 } });
+    hpa.update(hpaInput());
+    hpa.setSupply(false);
+    for (let i = 0; i < 20 * 60; i++) ctx.clock.step();
+    hpa.setSupply(true);
+    expect(hpa.warmupRemainingMs).toBeCloseTo(30_000, -2);
+    hpa.update(hpaInput());
+    expect(hpa.warmupRemainingMs).toBeCloseTo(30_000, -2);
+  });
+
   it('of both units lets the amplifier come back, and of the up-converter alone switches it off', () => {
     const { ctx } = rig(), hpa = new Hpa(ctx);
     hpa.update(hpaInput({ hasSupply: false, isBucPowered: false })); hpa.update(hpaInput());

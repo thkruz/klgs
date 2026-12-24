@@ -426,6 +426,7 @@ export class Hpa {
       state.isPowered = memory.heldSwitch;
       delete memory.heldSwitch;
     }
+    this.followHeater();
   }
 
   /**
