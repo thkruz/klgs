@@ -1450,7 +1450,7 @@ export class Ground implements ReplayHost {
       prepare: (cmd, rec) => { if (cmd.opcode === OPCODE.GET_IMAGE) this.askForMissing(this.t[id], cmd, rec); },
       send: (bytes, cmd) => {
         const s = this.t[id];
-        if (!INSTRUCTOR_OPS.has(cmd.opcode) && !this.commanding[id].find(cmd.commandId)?.auto) (s.radio?.contactRecorder ?? s.contacts).commandSent(cmd.commandId);
+        if (!INSTRUCTOR_OPS.has(cmd.opcode) && !this.commanding[id].find(cmd.commandId)?.auto) (s.radio ?? s.contacts).commandSent(cmd.commandId);
         if (id === 'sim' || id === 'phone') {
           this.linkDeadlines.set(cmd.commandId, this.clock() + NO_RESPONSE_MS);
           for (const [old, until] of this.linkDeadlines) if (until < this.clock()) this.linkDeadlines.delete(old);

@@ -159,7 +159,11 @@ describe('a relay spacecraft in a ground session', () => {
     const both = () => only(r).isInView && r.view().radio!.state === 'locked';
     const at = r.passes.flatMap((p) => Array.from({ length: 12 }, (_, i) => r.startMs + (p.aosS + ((i + 1) * (p.losS - p.aosS)) / 13) * 1000)).find((ms) => { r.fly(ms); return both(); });
     expect(at).toBeDefined();
-    const record = vi.spyOn((r.radio as any).unit.contacts, 'frameReceived');
+    const record = vi.spyOn((r.radio as any).unit.contacts, 'frameReceived'), commands = vi.spyOn((r.radio as any).unit.contacts, 'commandSent');
+    const ping = { type: 'command', name: 'PING', expedited: true } as never;
+    expect(r.g.handleMessage('operator', ping, 'FLIGHT')).toBeNull(); expect(r.view().timeline.some((c) => c.name === 'PING')).toBe(true); expect(commands).not.toHaveBeenCalled();
+    r.g.handleMessage('operator', use(null), 'COMMS'); expect(r.g.handleMessage('operator', ping, 'FLIGHT')).toBeNull(); expect(commands).toHaveBeenCalledTimes(1);
+    r.g.handleMessage('operator', use('east'), 'COMMS');
     // At the usual rate the relay cannot read the craft, but the site can.
     r.fly(at!, { downlinkBitRateBps: 1_000_000 }); expect(only(r).state).not.toBe('locked'); expect(r.view().radio!.state).toBe('locked'); expect(r.radio.isTwoWay).toBe(true);
     r.radio.frameReceived(1, 0); expect(record).toHaveBeenCalledTimes(1);

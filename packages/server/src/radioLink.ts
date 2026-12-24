@@ -411,6 +411,9 @@ export class RadioLink {
     this.units[best]!.contacts.frameReceived(stream, lost);
   }
 
+  /** Counts a command in the contact record of the selected site. One that goes through a relay is in none. */
+  commandSent(commandId: number) { if (!this.relay || !this.current()) this.unit.contacts.commandSent(commandId); }
+
   /** What the ground station itself can know. */
   view(): RadioView { return this.radioView(this.current()); }
 
