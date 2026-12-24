@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkStation, CODES, countFindings, readStationPlan, type FindingCode } from '../src/index';
-import { added, addLink, at, check, description, errors, hilltop, only, place, removeLink, setGain, setPort, setUnit, warnings, watt } from './hilltop';
+import { added, addLink, at, check, checkChanged, coax, description, errors, gain, hilltop, only, place, removeLink, setGain, setPort, setUnit, warnings, watt } from './hilltop';
 
 type Patch = Parameters<typeof check>[number];
 
@@ -99,6 +99,26 @@ describe('levels', () => {
     const f = only('level-over-limit', check(setPort('modem', 'TX', { levelDbm: { min: -20, max: 20, basis: 'stated' } }),
       setPort('mixer', 'IF', { damageDbm: 30, levelDbm: { min: -40, max: 30, basis: 'stated' } }), setPort('amplifier', 'IN', { damageDbm: 8 })));
     expect(f.values.worstDbm).toBeCloseTo(8.0103, 5);
+  });
+
+  it('does not add two ways through one switch where they meet again', () => {
+    /** The signal to the amplifier takes one of two equal ways. With `both`, a divider sends it both ways. */
+    const highest = (both: boolean) => {
+      const found = checkChanged((d) => {
+        const rf = d.models.combiner.ports[0].frequencyMHz;
+        const way = (to: string) => ({ ...gain('IN', to, 0, 0), position: both ? null : to });
+        d.models.divider = { kind: both ? 'splitter' : 'switch', ports: [coax('IN', 'in', 'RF', rf), coax('A', 'out', 'RF', rf), coax('B', 'out', 'RF', rf)], paths: [way('A'), way('B')] };
+        d.units.push({ id: 'divider', model: 'divider' }, { id: 'meet', model: 'combiner' });
+        const t5 = d.links.find((l: { id: string }) => l.id === 'T5'), end = t5.to;
+        const [a, b] = d.models.combiner.ports.filter((p: { direction: string }) => p.direction === 'in').map((p: { id: string }) => p.id);
+        const link = (id: string, from: string, to: string) => ({ ...t5, id, from: { unit: from.split(':')[0], port: from.split(':')[1] }, to: { unit: to.split(':')[0], port: to.split(':')[1] } });
+        t5.to = { unit: 'divider', port: 'IN' };
+        d.links.push(link('way A', 'divider:A', `meet:${a}`), link('way B', 'divider:B', `meet:${b}`), { ...link('after', 'meet:OUT', 'x:y'), to: end });
+        d.models.amplifier.ports.find((p: { id: string }) => p.id === 'IN').damageDbm = -90;
+      });
+      return Number(found.find((f) => f.code === 'level-over-limit' && f.ports.includes('amplifier:IN'))!.values.worstDbm);
+    };
+    expect(highest(true) - highest(false)).toBeCloseTo(3.01, 1);
   });
 
   it('counts one input at a time in a switch', () => {

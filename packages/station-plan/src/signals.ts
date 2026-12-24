@@ -55,6 +55,8 @@ export interface Signal {
   assumedProtection: AssumedValue[];
   assumedLow: AssumedValue[];
   lossCountedAsZero: string[];
+  /** By switch, the positions in which the signal is present. A switch that is not named does not matter. */
+  positions: ReadonlyMap<string, readonly string[]>;
 }
 
 /** The members of all lists, each once. */
@@ -64,6 +66,23 @@ export const union = <T>(lists: T[][]): T[] => [...new Map(lists.flat().map((x) 
 const nothingCertain = (s: Signal) => s.reach === null ? null : -Infinity;
 
 type Level = 'free' | 'limited' | 'tripped' | 'reach' | 'certain';
+
+/** The positions in which at least one of the signals is present. */
+function inAnyOf(signals: Signal[]): Signal['positions'] {
+  const first = signals[0]!.positions;
+  return new Map([...first.keys()].filter((unit) => signals.every((s) => s.positions.has(unit)))
+    .map((unit) => [unit, union(signals.map((s) => [...s.positions.get(unit)!]))]));
+}
+
+/** The signal after a path that a switch closes in one position. */
+function inPosition(s: Signal, unit: string, position: string | null): Signal {
+  if (position === null) return s;
+  const positions = new Map(s.positions), before = positions.get(unit);
+  // A second way through the same switch in another position says nothing certain, so it sets no limit.
+  if (before && !before.includes(position)) positions.delete(unit);
+  else positions.set(unit, [position]);
+  return { ...s, positions };
+}
 
 function merge(signals: Signal[], level: Pick<Signal, Level>): Signal {
   const lows = signals.map((s) => s.min);
@@ -80,6 +99,7 @@ function merge(signals: Signal[], level: Pick<Signal, Level>): Signal {
     assumedProtection: union(signals.map((s) => s.assumedProtection)),
     assumedLow: union(signals.map((s) => s.assumedLow)),
     lossCountedAsZero: union(signals.map((s) => s.lossCountedAsZero)),
+    positions: inAnyOf(signals),
   };
 }
 
@@ -92,10 +112,25 @@ function combine(signals: Signal[], how: (levels: number[]) => number): Signal {
   return merge(signals, { free: of('free'), limited: of('limited'), tripped: of('tripped'), reach: of('reach'), certain: of('certain') });
 }
 
-/** Signals that are present together: their average powers add. */
-const together = (signals: Signal[]) => combine(signals, (l) => linearPowerToDb(l.reduce((sum, dbm) => sum + dbToLinearPower(dbm), 0)));
 /** Signals of which one at a time is present, by switch position. */
 const oneOf = (signals: Signal[]) => combine(signals, (l) => Math.max(...l));
+
+/** A switch of which two signals need different positions. */
+function conflict(signals: Signal[]): string | undefined {
+  for (const [i, a] of signals.entries()) for (const [unit, at] of a.positions) {
+    if (signals.slice(i + 1).some((b) => b.positions.get(unit)?.every((p) => !at.includes(p)))) return unit;
+  }
+  return undefined;
+}
+
+/** Signals that meet: the average powers add of those that can be present at the same time. */
+function together(signals: Signal[]): Signal {
+  const unit = conflict(signals);
+  if (unit === undefined) return combine(signals, (l) => linearPowerToDb(l.reduce((sum, dbm) => sum + dbToLinearPower(dbm), 0)));
+  const all = union(signals.map((s) => [...s.positions.get(unit) ?? []]));
+  // In one position, only the signals that it lets through count, so each step has fewer conflicts.
+  return oneOf(all.map((p) => together(signals.filter((s) => s.positions.get(unit)?.includes(p) ?? true))));
+}
 
 export const isInside = (r: Range, port: Range) => r[0] >= port[0] && r[1] <= port[1];
 /** The common part. Two ranges that only touch have none, unless one of them is a single frequency. */
@@ -152,7 +187,7 @@ export class Signals {
       const parts = paths.flatMap(({ path, from }) => {
         // An amplifier can give its full power whatever the plan says about its input.
         const s = this.into(from) ?? (amplifier ? this.nothingKnown(n) : undefined);
-        return s ? [{ position: path.position, signal: this.throughPath(n, path, s) }] : [];
+        return s ? [{ position: path.position, signal: inPosition(this.throughPath(n, path, s), n.unit.id, path.position) }] : [];
       });
       if (!parts.length) return undefined;
       const always = parts.filter((p) => p.position === null);
@@ -175,7 +210,7 @@ export class Signals {
 
   private nothingKnown(n: PortNode): Signal {
     return {
-      bands: [], free: null, limited: null, tripped: null, reach: null, certain: null, min: null, maxCauses: [], minCauses: [],
+      bands: [], free: null, limited: null, tripped: null, reach: null, certain: null, min: null, maxCauses: [], minCauses: [], positions: new Map(),
       amplifiers: [], protections: [], via: [n.unit.id], assumed: [], assumedProtection: [], assumedLow: [], lossCountedAsZero: [],
     };
   }
@@ -253,7 +288,7 @@ export class Signals {
     const passive = isKind(n.model.kind, 'passive');
     // The light on a fiber says nothing about the level of the signal, so the output after it states its own.
     if (isFiber(this.graph.node(n.unit.id, path.from)!) && !isFiber(n)) {
-      const own: Signal = { ...this.ownLevel(n), bands: this.passed(n, path, s.bands), amplifiers: s.amplifiers };
+      const own: Signal = { ...this.ownLevel(n), bands: this.passed(n, path, s.bands), amplifiers: s.amplifiers, positions: s.positions };
       return isKind(n.model.kind, 'amplifier') ? this.protect(n, own) : own;
     }
     const gain = path.gainDb;

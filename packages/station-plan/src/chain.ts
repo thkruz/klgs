@@ -61,7 +61,9 @@ export function checkPaths(graph: Graph, declaredOpen: Set<string>, report: Repo
   const { modems, transmitters, receivers, inputs, feeds } = chainEnds(graph);
   const explained = report.portsWith(BREAKS);
   const missing = (from: PortNode[], seen: Set<string>, values: Record<string, Json>, severity: Severity = 'error') => {
-    if (![...seen].some((k) => explained.has(port(k)))) report.add('no-path', severity, from, [], values);
+    // A spare can be on a test load, so its open signal path is no error. It is still named.
+    const found = from.every((n) => n.unit.settings.role === 'spare') ? 'warning' : severity;
+    if (![...seen].some((k) => explained.has(port(k)))) report.add('no-path', found, from, [], values);
   };
   /** An input where a signal is used up, such as that of an analyzer or a load. */
   const sinks = new Set(graph.units.filter((u) => !isKind(u.model.kind, 'passive') || u.model.kind === 'load')

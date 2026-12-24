@@ -71,7 +71,7 @@ A port with several links can lose one of them without a finding. `requiredLinks
 - `frequencyMHz` is the range in use of a source, for example of a modem.
 - `outputLimitDbm` is the upper stop of the level control of an amplifier. With `levelControl: false` it does not act.
 - `tripDbm` is the output power at which the amplifier switches itself off.
-- `role: "spare"` marks a unit that may be without links. With no link at all it needs no supply and no required link. With a link, its links and supplies are checked like those of any other unit, but a signal path that it does not complete gives no `no-path`.
+- `role: "spare"` marks a unit that may be without links. With no link at all it needs no supply and no required link. With a link, its links and supplies are checked like those of any other unit, but a signal path that it does not complete is only a warning, because a spare can be on a test load.
 - `position` is the position that a switch is set to.
 - `mustWorkWithAmplifierOff: true` on a unit, beside its settings, says that it has to work while the amplifier gives no output. A test loop is an example.
 
@@ -83,7 +83,7 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 
 ## How the check judges
 
-- **Levels** are checked at both ends of every adjustment. The high end has every stage at its highest gain and every source on. The low end has the lowest gain and one source on. Inputs of a switch are counted one at a time, over all positions.
+- **Levels** are checked at both ends of every adjustment. The high end has every stage at its highest gain and every source on. The low end has the lowest gain and one source on. Inputs of a switch are counted one at a time, over all positions. Signals that need different positions of the same switch are never added, also where they meet behind it.
 - **A stage stops at its saturation power.** Without one, it stops at the highest output level of the port.
 - **Power after an amplifier** is compared with the rating of each part. A rating below the output limit, or below the trip, is an error. When only the limit or the trip keeps the power below the rating, the finding is a warning. `values.reliesOn` names the protections that act at or below the rating, so a limit above the rating is not in it. When an amplifier has both, the check assumes that the limit can fail and the trip then acts. A trip above a rating is therefore an error also when the limit is below the rating. A trip below the limit is a warning, because the amplifier then trips in normal use. Without a limit, the trip is compared with the lowest output.
 - **Frequencies** that a port does not take are an error when none fits, or when the range in use does not fit. When the ranges only overlap, the finding is a warning, and only information when the range in use is stated and fits. The same holds for the output of a converter. A filter may cut frequencies off, so that is information.

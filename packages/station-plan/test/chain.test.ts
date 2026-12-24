@@ -152,6 +152,17 @@ describe('feeds and redundancy', () => {
   });
 });
 
+it('takes a spare on a test load as a warning', () => {
+  const onLoad = (role: string) => checkChanged((d) => {
+    d.models.stop = { kind: 'load', ports: [coax('IN', 'in', 'IF', [900, 2100], { powerRating: watt(1) })], paths: [] };
+    d.units.push({ id: 'stop', model: 'stop' });
+    d.units.find((u: { id: string }) => u.id === 'modem 2').settings = { role };
+    d.links.find((l: { id: string }) => l.id === 'T2').to = { unit: 'stop', port: 'IN' };
+  }).filter((f) => f.code === 'no-path' && f.ports.includes('modem 2:TX')).map((f) => f.severity);
+  expect(onLoad('main')).toEqual(['error']);
+  expect(onLoad('spare')).toEqual(['warning']);
+});
+
 describe('the position of a switch', () => {
   /** A switch after the amplifier, to the antenna or to a load. */
   const station = (position?: string) => notInHealthy(checkChanged((d) => {
