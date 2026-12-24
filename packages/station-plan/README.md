@@ -101,6 +101,8 @@ A port with several links can lose one of them without a finding. `requiredLinks
 - `position` is the position that a switch is set to.
 - `mustWorkWithAmplifierOff: true` on a unit, beside its settings, says that it has to work while the amplifier gives no output. A test loop is an example.
 
+`mains` on a port says that it is an outlet (`role: "supplies"`) or the supply input of a unit (`role: "needs"`). An input states the voltage range that it takes with `minV` and `maxV`, an outlet the voltage that it gives with `volts`. An outlet without `volts`, for example on a power strip, passes on what the inputs of its unit get. A voltage outside the range is the error `mains-voltage-mismatch`, and a value that is not known is `value-unknown`.
+
 A setting that does nothing on a unit of its kind, for example an output limit on a waveguide, gives the warning `setting-without-effect`.
 
 An entry in `open` with `declared: true` says that a port is left open on purpose. A port that is in `open` and has a link gives a warning, whatever `declared` says.
@@ -132,6 +134,7 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 - A transceiver is not part of the `no-path`, `switch-cuts-off` and redundancy checks, which start at a modem.
 
 - Leakage from transmit into receive is not checked, for example through a diplexer into the LNB.
+- Mains is checked only at ports with `mains`: a supply input without it is not looked at. The frequency and the phases of the mains are not checked, and an input with a voltage selector states one range.
 - Noise, intermodulation, mains power load and cable length are not checked.
 - A strong neighbor carrier is not compared with the wanted one. Only the total level at a port is checked.
 - The level of a 10 MHz reference is checked only between ports of its own, not when it shares a cable with a signal.

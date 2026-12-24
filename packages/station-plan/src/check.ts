@@ -2,6 +2,7 @@ import type { FindingCode } from './codes';
 import { checkFeeds, checkOpenPorts, checkPaths, checkRedundancy, checkSwitches } from './chain';
 import { Graph, Report } from './graph';
 import { checkSignals } from './levels';
+import { checkMains } from './mains';
 import { checkMating, checkPorts, checkRequiredLinks } from './mating';
 import { findUnknownReferences, type UnknownReference } from './read';
 import { checkModels, checkSettings } from './settings';
@@ -24,6 +25,7 @@ export function checkStation(plan: StationPlan): StationFinding[] {
   checkSettings(graph, report);
   checkSignals(graph, new Signals(graph, report), report);
   checkSupplies(graph, report);
+  checkMains(graph, report);
   checkPaths(graph, declaredOpen, report);
   checkFeeds(plan, graph, report);
   checkSwitches(graph, report);

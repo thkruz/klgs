@@ -33,6 +33,7 @@ export const CODES = {
   'dc-supply-missing': 'A port that needs a DC supply gets none. `values.neededAt` names the ports that lose their supply for the same cause.',
   'dc-voltage-mismatch': 'The supply voltage is outside the range that a port needs.',
   'dc-over-current': 'The ports behind a supply or a fuse can take more current than it gives or carries.',
+  'mains-voltage-mismatch': 'The voltage that an outlet gives is outside the range that a supply input states.',
   'dc-into-port': 'A supply puts DC on a port that cannot take it.',
   'dc-feed-without-load': 'A DC feed is on, and no port that it is known to reach needs DC.',
   'reference-missing': 'A port that needs a 10 MHz reference gets none. `values.neededAt` names the ports that lose theirs for the same cause.',

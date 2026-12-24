@@ -1,5 +1,5 @@
 import { FORMAT, SIGNAL_CLASSES } from './types';
-import type { Basis, DcRole, InternalPath, LevelRange, Link, Model, ModeledOn, Port, PortRef, PowerRating, Range, StationPlan, Unit } from './types';
+import type { Basis, DcRole, InternalPath, LevelRange, Link, MainsRole, Model, ModeledOn, Port, PortRef, PowerRating, Range, StationPlan, Unit } from './types';
 
 /** A description or patch that breaks the format. `field` is the place of the wrong value, for example `models.pad.ports[0].gender`. */
 export class StationPlanError extends Error {
@@ -92,9 +92,17 @@ function rating(v: unknown, at: string): PowerRating {
   };
 }
 
+function mains(v: unknown, at: string): MainsRole {
+  const o = record(v, at, 'role', 'volts', 'minV', 'maxV');
+  return {
+    role: oneOf('supplies', 'needs')(o.role, `${at}.role`),
+    volts: maybe(o.volts, `${at}.volts`, positive), minV: maybe(o.minV, `${at}.minV`, positive), maxV: maybe(o.maxV, `${at}.maxV`, positive),
+  };
+}
+
 function port(v: unknown, at: string): Port {
   const o = record(v, at, 'id', 'connector', 'gender', 'signalClass', 'acceptsAlso', 'direction', 'impedanceOhm', 'frequencyMHz', 'levelDbm',
-    'transmitDbm', 'damageDbm', 'damageBasis', 'dc', 'ref10MHz', 'powerRating', 'required', 'multipleLinks', 'notes');
+    'transmitDbm', 'damageDbm', 'damageBasis', 'dc', 'mains', 'ref10MHz', 'powerRating', 'required', 'multipleLinks', 'notes');
   return {
     ...o,
     id: id(o.id, `${at}.id`),
@@ -110,6 +118,7 @@ function port(v: unknown, at: string): Port {
     damageDbm: maybe(o.damageDbm, `${at}.damageDbm`, number),
     damageBasis: maybe(o.damageBasis, `${at}.damageBasis`, basis) ?? 'not-stated',
     dc: maybe(o.dc, `${at}.dc`, dc),
+    ...(o.mains != null && { mains: mains(o.mains, `${at}.mains`) }),
     ref10MHz: maybe(o.ref10MHz, `${at}.ref10MHz`, oneOf('supplies', 'needs', 'none')),
     powerRating: maybe(o.powerRating, `${at}.powerRating`, rating),
     required: maybe(o.required, `${at}.required`, flag) ?? false,
