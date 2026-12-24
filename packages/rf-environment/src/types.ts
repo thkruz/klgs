@@ -66,7 +66,9 @@ export interface GainStage {
   readonly name: string;
   readonly minDb: number;
   readonly maxDb: number;
-  readonly stepDb: number;
+  /** Null when the steps are uneven; `stepsDb` then has every setting. */
+  readonly stepDb: number | null;
+  readonly stepsDb?: readonly number[];
   /** A stage that exists on the device but that this software will not switch on (for example an RF amplifier). */
   readonly locked?: boolean;
 }
@@ -95,8 +97,8 @@ export interface ReceiverSourceCapabilities {
   /** Same output for the same configuration and seed (synthetic sources, recordings). */
   readonly deterministic: boolean;
   readonly tuneRangeHz: readonly [Hz, Hz] | null;
-  /** Discrete rates, or a continuous range. */
-  readonly sampleRatesHz: readonly Hz[] | { readonly min: Hz; readonly max: Hz };
+  /** Discrete rates, a continuous range, or several ranges with gaps between them. */
+  readonly sampleRatesHz: readonly Hz[] | { readonly min: Hz; readonly max: Hz } | readonly { readonly min: Hz; readonly max: Hz }[];
   readonly basebandFiltersHz: readonly Hz[];
   readonly gainStages: readonly GainStage[];
   readonly level: LevelState;

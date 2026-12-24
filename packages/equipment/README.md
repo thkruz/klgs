@@ -101,6 +101,27 @@ the clock's step count.
 - `update` returns what the modems finished, with their place in the list.
 - `hasModemSupply: false` stops every carrier and lock. A transmit modem keeps its settings and sends again when the supply returns. It does not start up again.
 
+## Radios
+
+Each radio in `src/receivers` has one record, `<id>.json`: what its maker and its driver state, with the source of every value. The HackRF One and the RTL-SDR Blog V3 also have a receiver profile, `<id>.ts`, for how they behave. A profile reads its ranges, steps, rates and filters from the record, so software that uses the real radio and software that simulates it have the same limits.
+
+```ts
+import { identifyUsb, productById, tuningRange } from '@klgs/equipment/receivers/products';
+
+const product = identifyUsb({ vendorId: '0bda', productId: '2838', manufacturer: 'RTLSDRBlog', product: 'Blog V4' });
+tuningRange(product, ['tuner', 'upconverter']); // { minHz: 500000, maxHz: 1766000000 }
+```
+
+Every value in a record has a basis: `stated` names a public document in `sources`, `assumed` gives the reason in `note`, and `not-stated` is null.
+
+- **Public sources only.** Nothing from a document that is confidential, needs an agreement, or was leaked.
+- **Records are of products, not pieces.** What was measured on one unit belongs in a profile, marked as such. Serial numbers stay out.
+- **No promises.** Whether some software can use a real one is for that software to say.
+- `identifyUsb` never guesses. Most RTL-SDRs share one ID and do not name themselves, and give `rtl2832u-generic`.
+- `receiverCapabilities` in `@klgs/rf-environment/product-source` makes a receiver of a record. `stationModel` in `@klgs/station-plan` gives its connections.
+
+To add a radio, write its `<id>.json`, add it to the list in `products.ts`, and run `npx vitest run packages/equipment packages/station-plan`.
+
 ## Receiver profiles
 
 `src/receivers` describes two receive-only radios for the sample-level receiver model in `rftk/rx-frontend` (Experimental): gain steps, noise, clipping, frequency error, passband and 8-bit output.

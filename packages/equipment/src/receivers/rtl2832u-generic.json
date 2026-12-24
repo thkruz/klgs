@@ -1,0 +1,170 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "rtl2832u-generic",
+  "name": "RTL-SDR",
+  "maker": null,
+  "category": "sdr",
+  "generic": true,
+  "sources": {
+    "librtlsdr": {
+      "title": "librtlsdr, src/librtlsdr.c",
+      "url": "https://github.com/osmocom/rtl-sdr/blob/master/src/librtlsdr.c",
+      "revision": "797f8143266d983c56d8f35d2d442527529dd8a5",
+      "read": "2026-12-23"
+    }
+  },
+  "usb": {
+    "ids": [
+      {
+        "vendorId": "0bda",
+        "productId": "2838"
+      },
+      {
+        "vendorId": "0bda",
+        "productId": "2832"
+      }
+    ],
+    "source": "librtlsdr",
+    "names": null
+  },
+  "radio": {
+    "receiveChannels": {
+      "value": 1,
+      "basis": "assumed",
+      "note": "An RTL2832U stick has one receiver."
+    },
+    "transmits": {
+      "value": false,
+      "basis": "assumed",
+      "note": "An RTL2832U has no transmitter."
+    },
+    "tuning": [
+      {
+        "minHz": 24000000,
+        "maxHz": 1766000000,
+        "by": "tuner",
+        "basis": "assumed",
+        "note": "Taken from the RTL-SDR Blog V3, which has the same kind of tuner."
+      }
+    ],
+    "sampleRatesHz": {
+      "value": [
+        {
+          "min": 225001,
+          "max": 300000
+        },
+        {
+          "min": 900001,
+          "max": 3200000
+        }
+      ],
+      "basis": "stated",
+      "source": "librtlsdr"
+    },
+    "usableRateHz": {
+      "value": null,
+      "basis": "not-stated"
+    },
+    "resolutionBits": {
+      "value": 8,
+      "basis": "stated",
+      "source": "librtlsdr"
+    },
+    "sampleFormat": {
+      "value": "cu8",
+      "basis": "stated",
+      "source": "librtlsdr",
+      "note": "The driver hands on unsigned bytes, I then Q."
+    },
+    "gainStages": {
+      "value": [
+        {
+          "name": "tuner",
+          "stepsDb": [
+            0,
+            0.9,
+            1.4,
+            2.7,
+            3.7,
+            7.7,
+            8.7,
+            12.5,
+            14.4,
+            15.7,
+            16.6,
+            19.7,
+            20.7,
+            22.9,
+            25.4,
+            28.0,
+            29.7,
+            32.8,
+            33.8,
+            36.4,
+            37.2,
+            38.6,
+            40.2,
+            42.1,
+            43.4,
+            43.9,
+            44.5,
+            48.0,
+            49.6
+          ]
+        }
+      ],
+      "basis": "stated",
+      "source": "librtlsdr",
+      "note": "Gain of the tuner as the driver counts it, relative to its lowest step. Not an absolute gain."
+    },
+    "basebandFiltersHz": {
+      "value": null,
+      "basis": "not-stated"
+    },
+    "tuner": {
+      "value": "R820T",
+      "basis": "assumed",
+      "note": "The most common one. Others have an E4000, FC0012, FC0013 or R828D."
+    },
+    "clockErrorPpm": {
+      "value": null,
+      "basis": "not-stated"
+    }
+  },
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "kind": "receiver",
+    "ports": [
+      {
+        "id": "ANT",
+        "connector": null,
+        "gender": null,
+        "signalClass": "RF",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          24,
+          1766
+        ],
+        "required": true
+      },
+      {
+        "id": "USB",
+        "connector": null,
+        "gender": null,
+        "signalClass": "usb",
+        "direction": "bidirectional",
+        "required": true
+      }
+    ],
+    "paths": []
+  }
+}

@@ -1,0 +1,190 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "rtlsdr-blog-v4l",
+  "name": "RTL-SDR Blog V4 Lite",
+  "maker": "RTL-SDR Blog",
+  "category": "sdr",
+  "sources": {
+    "driver": {
+      "title": "RTL-SDR Blog driver, src/librtlsdr.c and src/tuner_r82xx.c",
+      "url": "https://github.com/rtlsdrblog/rtl-sdr-blog",
+      "revision": "81c394da3c97542734d16899d8b34c2fb62d76ba",
+      "read": "2026-12-23"
+    },
+    "librtlsdr": {
+      "title": "librtlsdr, src/librtlsdr.c",
+      "url": "https://github.com/osmocom/rtl-sdr/blob/master/src/librtlsdr.c",
+      "revision": "797f8143266d983c56d8f35d2d442527529dd8a5",
+      "read": "2026-12-23"
+    },
+    "news": {
+      "title": "RTL-SDR Blog, RTLBridge with V4L support",
+      "url": "https://www.rtl-sdr.com/?s=v4l",
+      "read": "2026-12-23"
+    }
+  },
+  "usb": {
+    "ids": [
+      {
+        "vendorId": "0bda",
+        "productId": "2838"
+      }
+    ],
+    "source": "librtlsdr",
+    "names": {
+      "value": {
+        "manufacturer": "RTLSDRBlog",
+        "product": "Blog V4L"
+      },
+      "basis": "stated",
+      "source": "driver"
+    }
+  },
+  "radio": {
+    "receiveChannels": {
+      "value": 1,
+      "basis": "assumed",
+      "note": "An RTL2832U stick has one receiver."
+    },
+    "transmits": {
+      "value": false,
+      "basis": "assumed",
+      "note": "An RTL2832U has no transmitter."
+    },
+    "tuning": [
+      {
+        "minHz": 28800000,
+        "maxHz": 1766000000,
+        "by": "tuner",
+        "basis": "assumed",
+        "note": "No data sheet found. Taken from the V4, whose driver treats both alike here."
+      },
+      {
+        "minHz": 500000,
+        "maxHz": 28800000,
+        "by": "upconverter",
+        "basis": "assumed",
+        "note": "No data sheet found. Taken from the V4, whose driver treats both alike here."
+      }
+    ],
+    "sampleRatesHz": {
+      "value": [
+        {
+          "min": 225001,
+          "max": 300000
+        },
+        {
+          "min": 900001,
+          "max": 3200000
+        }
+      ],
+      "basis": "stated",
+      "source": "librtlsdr"
+    },
+    "usableRateHz": {
+      "value": null,
+      "basis": "not-stated"
+    },
+    "resolutionBits": {
+      "value": 8,
+      "basis": "stated",
+      "source": "driver"
+    },
+    "sampleFormat": {
+      "value": "cu8",
+      "basis": "stated",
+      "source": "librtlsdr",
+      "note": "The driver hands on unsigned bytes, I then Q."
+    },
+    "gainStages": {
+      "value": [
+        {
+          "name": "tuner",
+          "stepsDb": [
+            0,
+            0.9,
+            1.4,
+            2.7,
+            3.7,
+            7.7,
+            8.7,
+            12.5,
+            14.4,
+            15.7,
+            16.6,
+            19.7,
+            20.7,
+            22.9,
+            25.4,
+            28.0,
+            29.7,
+            32.8,
+            33.8,
+            36.4,
+            37.2,
+            38.6,
+            40.2,
+            42.1,
+            43.4,
+            43.9,
+            44.5,
+            48.0,
+            49.6
+          ]
+        }
+      ],
+      "basis": "stated",
+      "source": "librtlsdr",
+      "note": "Gain of the tuner as the driver counts it, relative to its lowest step. Not an absolute gain."
+    },
+    "basebandFiltersHz": {
+      "value": null,
+      "basis": "not-stated"
+    },
+    "tuner": {
+      "value": "R828S",
+      "basis": "stated",
+      "source": "news"
+    },
+    "clockErrorPpm": {
+      "value": null,
+      "basis": "not-stated"
+    }
+  },
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "kind": "receiver",
+    "ports": [
+      {
+        "id": "ANT",
+        "connector": null,
+        "gender": null,
+        "signalClass": "RF",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          0.5,
+          1766
+        ],
+        "required": true
+      },
+      {
+        "id": "USB",
+        "connector": null,
+        "gender": null,
+        "signalClass": "usb",
+        "direction": "bidirectional",
+        "required": true
+      }
+    ],
+    "paths": []
+  }
+}
