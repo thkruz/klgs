@@ -21,6 +21,7 @@ const ALLOWED = {
   'packages/link-coding': [],
   'packages/link-frames': [],
   'packages/tracking-data': [],
+  'packages/station-plan': ['@klgs/equipment'],
   'packages/cop1': [],
   'packages/file-delivery': ['@klgs/link-frames'],
   'packages/link-security': [],
@@ -31,7 +32,7 @@ const ALLOWED = {
 // Never imported by any package: private or product code, and the flight side.
 const FORBIDDEN = /klgs-console|signalbench|signal-?range|klsat-android|^electron$|^klsat(\/|$)/i;
 // Packages that also run without sockets. No package here has a user interface.
-const HEADLESS = ['packages/equipment', 'packages/rf-environment', 'packages/station', 'packages/mission', 'packages/passes', 'packages/space-link', 'packages/packet-capture', 'packages/link-coding', 'packages/link-frames', 'packages/cop1', 'packages/file-delivery', 'packages/link-security', 'packages/bundle-protocol', 'packages/ground-network', 'packages/bundle-node', 'packages/ground-tls', 'packages/payload', 'packages/tracking-data', 'missions/klsat'];
+const HEADLESS = ['packages/equipment', 'packages/rf-environment', 'packages/station', 'packages/mission', 'packages/passes', 'packages/space-link', 'packages/packet-capture', 'packages/link-coding', 'packages/link-frames', 'packages/cop1', 'packages/file-delivery', 'packages/link-security', 'packages/bundle-protocol', 'packages/ground-network', 'packages/bundle-node', 'packages/ground-tls', 'packages/payload', 'packages/tracking-data', 'packages/station-plan', 'missions/klsat'];
 const TRANSPORT = /^ws(\/|$)/;
 const UI = /^(react|react-dom|three|vite)(\/|$)/;
 const KNOWN = new Set([]);

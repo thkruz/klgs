@@ -1,0 +1,36 @@
+import type { Gender } from './types';
+
+/** SMA, 3.5 mm and 2.92 mm connectors have the same thread and pin, so they mate with each other. */
+const SMA_FAMILY = ['SMA', '3.5 mm', '2.92 mm'];
+const COAX = /^(N|F|SMA|SMB|SMC|BNC|TNC|MCX|MMCX|7\/16 DIN|4\.3-10|2\.92 mm|3\.5 mm)$/;
+const STANDARD = /^(D-sub-\d+|RJ-\d+|(WR|CPR)-\d+|USB type .+|DisplayPort|HDMI|HSSI connector|SFP cage|LC|SC|IEC C\d+|M\d+)$/;
+
+/** Mains couplers have two parts with a number each: the inlet, and the connectors that go into it. */
+const IEC: Record<string, number[]> = { 6: [5], 8: [7], 14: [13, 15], 16: [15], 18: [13, 15, 17], 20: [19, 21], 22: [21] };
+const iec = (name: string) => /^IEC C(\d+)$/.exec(name)?.[1];
+/** The number in the name says whether the part is a plug or a socket. */
+export const nameGivesGender = (name: string): boolean => iec(plain(name)) !== undefined;
+
+/** One name for each connector. Flanges of one size mate whatever their face: flat (F), grooved (G) or not said. */
+const plain = (name: string) => name.trim().replace(/^(WR|CPR)-?(\d+)[FG]?$/, '$1-$2').replace(/^(IEC C\d+)\b.*$/, '$1');
+
+/** True or false when it is certain, null when the names do not settle it. */
+export function connectorsMate(a: string, b: string): boolean | null {
+  const [x, y] = [plain(a), plain(b)];
+  const [i, j] = [iec(x), iec(y)];
+  if (i !== undefined && j !== undefined) {
+    if (IEC[i]?.includes(Number(j)) || IEC[j]?.includes(Number(i))) return true;
+    const known = (n: string) => n in IEC || Object.values(IEC).flat().includes(Number(n));
+    return known(i) && known(j) ? false : null;
+  }
+  if (x === y || (SMA_FAMILY.includes(x) && SMA_FAMILY.includes(y))) return true;
+  // A WR name is only the size of the guide. It does not say which flange is on it.
+  if (x.replace(/^(WR|CPR)/, '') === y.replace(/^(WR|CPR)/, '')) return null;
+  const known = (n: string) => COAX.test(n) || STANDARD.test(n);
+  return known(x) && known(y) ? false : null;
+}
+
+/** Cables of these types end in plugs unless the plan says otherwise. */
+export function usualCableGender(connector: string): Gender | null {
+  return COAX.test(connector) || /^(RJ-\d+|USB type .+|DisplayPort|HDMI)$/.test(connector) ? 'male' : null;
+}
