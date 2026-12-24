@@ -436,8 +436,8 @@ export interface RelayView {
   delayMs: number | null;
   /**
    * What the ground expects now for a craft that points to nadir, at the bit rate `bitRateBps` from the craft: the one
-   * that it receives or the usual one. Null while the relay cannot see the craft. C/N0 in dB-Hz for the hop between relay and craft, the hop between ground
-   * terminal and relay, and both together.
+   * that it receives, else the one that the craft last reported, else the usual one. Null while the relay cannot see the
+   * craft. C/N0 in dB-Hz for the hop between relay and craft, the hop between ground terminal and relay, and both together.
    */
   expected: { bitRateBps: number; forward: RelayBudgetView; return: RelayBudgetView } | null;
 }

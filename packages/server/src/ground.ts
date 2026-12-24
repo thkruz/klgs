@@ -2252,7 +2252,7 @@ export class Ground implements ReplayHost {
     const images = [...chunked.filter((c) => !byFile.some((f) => f.imageId === c.imageId)), ...byFile].sort((a, b) => a.imageId - b.imageId);
     const pb = s.tm.recorded;
     const refuseReason = this.commanding[s.id].refusal(OPCODE.PING, 'operator');
-    const functions = s.radio?.resources(), dishPlan = this.dishPlan(), relays = s.radio?.relayViews();
+    const functions = s.radio?.resources(), dishPlan = this.dishPlan(), equipment = equipmentOf(craftStatus?.equipment), relays = s.radio?.relayViews(equipment?.downlinkRate === 'LOW');
     return {
       target: id, sourceLabel: id === 'bench' ? 'SIM RX' : id === 'hackrf' ? 'HACKRF' : id === 'sim' ? 'SIM' : id === 'replay' ? 'REPLAY' : 'PHONE', connected: this.connected(s), build: s.hello?.build ?? null,
       mode: hk ? name('mode', hk.mode) : null, linkMode: hk ? name('linkMode', hk.linkMode) : null,
@@ -2260,7 +2260,7 @@ export class Ground implements ReplayHost {
       clockS: clock.s, clockEstimated: clock.estimated, metKind: clock.s === null ? 'none' : 'schedule', serverNowMs: now, nextEvent, powerSave, gps,
       schedule: s.scheduleSent ? { validForS: sched.validForS, rate: sched.rate, initial: { contact: !!sched.initial.contact, sun: sched.initial.sun }, events: sched.events.map((e) => ({ tS: e.tS, kind: e.kind })) } : null,
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
-      sensorSources: sources, autonomy, equipment: equipmentOf(craftStatus?.equipment), thermal,
+      sensorSources: sources, autonomy, equipment, thermal,
       readingAges: { sensorSources: sources && s.tm.age('sensors', now), autonomy: autonomy && statusAge, thermal: thermal && statusAge },
       radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio && (this.opts.furtherSites?.length || dishPlan) ? { sites: s.radio.siteViews() } : {}), ...(relays?.length ? { relays } : {}), ...(s.radio && dishPlan ? { dishPlan } : {}), ...(s.radio ? { stationEquipment: s.radio.equipment(), ...(functions ? { resources: functions } : {}) } : {}), ...(s.radio || s.radioSaved ? { contacts: this.contactsOf(s, CONTACTS_SHOWN) } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,

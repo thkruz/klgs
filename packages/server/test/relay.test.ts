@@ -142,6 +142,16 @@ describe('a relay spacecraft in a ground session', () => {
     expect(only(r).expected!.return.marginDb).toBeCloseTo(expected!.return.marginDb - 20.97, 1);
   });
 
+  it('expects telemetry at the low rate while a silent craft last reported that one', async () => {
+    const r = rig(); await Promise.resolve();
+    r.fly(r.startMs); r.g.handleMessage('operator', use('east'), 'COMMS');
+    r.fly(r.find(() => only(r).isInView), { transmitting: false });
+    const { bitRateBps, lowBitRateBps } = named('hello-sim-klsat-2').craft.radio.downlink; expect(lowBitRateBps).toBeLessThan(bitRateBps);
+    expect(r.radio.relayViews()[0]!.expected!.bitRateBps).toBe(bitRateBps);
+    const low = r.radio.relayViews(true)[0]!.expected!; expect(low.bitRateBps).toBe(lowBitRateBps);
+    expect(low.return.marginDb).toBeGreaterThan(r.radio.relayViews()[0]!.expected!.return.marginDb);
+  });
+
   it('leaves the frames that a site can read, and only those, to the record of the site', async () => {
     // This relay sees the craft during passes of the site.
     const r = rig([relay(-90)]); await Promise.resolve();

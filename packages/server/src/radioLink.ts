@@ -196,14 +196,17 @@ export class RadioLink {
     return 2 * this.delayMs + (frameMs > SLOW_FRAME_MS ? (2 * frameMs) / Math.max(1, craft.rate) : 0);
   }
 
-  /** Every relay spacecraft as the ground can know it. Empty on a cable. */
-  relayViews(): RelayView[] {
+  /**
+   * Every relay spacecraft as the ground can know it. Empty on a cable. `isLowRate`: the craft last reported its low downlink
+   * rate, which the prediction uses until a signal gives the rate itself.
+   */
+  relayViews(isLowRate = false): RelayView[] {
     if (!this.relays.length || !this.current()) return [];
     const place = this.place(0); if (!place) return [];
     const { sat } = this.units[0]!.path.orbit(place.station), utcMs = this.missionTimeMs, now = this.relayed();
     return this.relays.map((path) => {
       const inUse = path === this.relay, received = inUse ? now?.down ?? null : null;
-      const bitRateBps = (received && now!.craft.downlinkBitRateBps) || this.craft.downlink.bitRateBps;
+      const bitRateBps = (received && now!.craft.downlinkBitRateBps) || (isLowRate && this.craft.downlink.lowBitRateBps) || this.craft.downlink.bitRateBps;
       return {
         id: path.relay.id, name: path.relay.name, inUse, ...path.expected(this.craft, sat, utcMs, bitRateBps, this.framed),
         state: !received ? 'none' : received.marginDb >= 0 ? 'locked' : 'weak', ebN0Db: received?.ebN0Db ?? null, marginDb: received?.marginDb ?? null,
