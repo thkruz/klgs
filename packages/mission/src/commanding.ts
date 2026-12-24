@@ -104,8 +104,13 @@ function first(rules: [Rule, string | null | undefined][]): Refusal | null {
 /** What became of a resend: the logged command, and why it was not sent again (null when it went out). */
 export interface Resend { record: CommandRecord; refused: string | null }
 
-/** Records, and attempts, kept per target; the oldest goes first. */
+/**
+ * Records, and attempts, kept per target; the oldest goes first. What the instructor does to the simulator is counted apart, with the same
+ * limit, so that it pushes nothing of the operators out.
+ */
 export const COMMAND_LOG_SIZE = 200;
+/** Instructor commands that left the log and are still known, so that a late answer is not taken for a command of nobody. */
+const DROPPED_KEPT = 5000;
 /** Longest reason kept for a hold or an override. */
 export const REASON_LENGTH = 200;
 export const reasonText = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, REASON_LENGTH) : '');
@@ -133,6 +138,14 @@ export function operatorAudit(attempts: readonly CommandAttempt[], max = 100): C
     .map((a) => (a.channel === 'instructor' ? { ...a, name: 'instructor command', args: {} } : a));
 }
 
+const instructorRecord = (r: CommandRecord): boolean => r.channel === 'instructor' && r.sentBy === 'instructor';
+/** Takes out the oldest entry of one kind when there are more of it than the log holds, and returns it. */
+function dropOldest<T>(list: T[], instructor: boolean, isInstructor: (x: T) => boolean): T | undefined {
+  let count = 0, oldest = -1;
+  for (let i = list.length - 1; i >= 0; i--) if (isInstructor(list[i]) === instructor) { count++; oldest = i; }
+  return count > COMMAND_LOG_SIZE ? list.splice(oldest, 1)[0] : undefined;
+}
+
 export class Commanding<C extends CommandHeader> {
   private readonly log: CommandRecord[];
   /** Every command as first sent, by id, for a resend. */
@@ -140,6 +153,8 @@ export class Commanding<C extends CommandHeader> {
   private seq: number;
   private readonly tries: CommandAttempt[];
   private held: CommandHold | null;
+  /** Instructor commands that left the log, oldest first. */
+  private readonly dropped = new Map<number, CommandRecord>();
 
   constructor(readonly target: TargetId, private readonly set: CommandSet<C>, private readonly host: CommandHost<C>, saved?: CommandingSnapshot<C>) {
     const s = structuredClone(saved);
@@ -154,6 +169,11 @@ export class Commanding<C extends CommandHeader> {
   get attempts(): readonly CommandAttempt[] { return this.tries; }
   get hold(): CommandHold | null { return this.held; }
   find(commandId: number): CommandRecord | undefined { return this.log.find((r) => r.commandId === commandId); }
+  /** An instructor command that the instructor sent, also one that left the log. */
+  fromInstructor(commandId: number): boolean {
+    const rec = this.find(commandId);
+    return rec ? instructorRecord(rec) : this.dropped.has(commandId);
+  }
 
   /** Stop commands to this target. Returns why not, or null when done. A hold in force gets the new reason. */
   placeHold(role: Role, position: ConsolePosition, reason: unknown): string | null {
@@ -250,7 +270,8 @@ export class Commanding<C extends CommandHeader> {
   /** Put a verification in the log. A command this ground did not issue gets a record of its own. The host logs the event. */
   verify(v: VerificationReport): CommandRecord {
     const now = this.host.now();
-    let rec = this.find(v.commandId);
+    // An instructor command that left the log is answered, but does not come back into it.
+    let rec = this.find(v.commandId) ?? this.dropped.get(v.commandId);
     if (!rec) {
       rec = {
         commandId: v.commandId, name: '(not issued by this ground)', opcode: 0, args: {}, channel: 'operator', target: this.target, issuedAtMs: now, stage: 'sent', reason: null,
@@ -277,7 +298,12 @@ export class Commanding<C extends CommandHeader> {
   /** Add to the log. A command whose record left the log cannot be sent again, so its copy goes too. */
   private append(rec: CommandRecord) {
     this.log.push(rec);
-    if (this.log.length > COMMAND_LOG_SIZE) this.sent.delete(this.log.shift()!.commandId);
+    const gone = dropOldest(this.log, instructorRecord(rec), instructorRecord);
+    if (!gone) return;
+    this.sent.delete(gone.commandId);
+    if (!instructorRecord(gone)) return;
+    this.dropped.set(gone.commandId, gone);
+    if (this.dropped.size > DROPPED_KEPT) this.dropped.delete(this.dropped.keys().next().value!);
   }
 
   private nextSeq(): number { const n = this.seq; this.seq = (n + 1) % this.set.sequenceCounts; return n; }
@@ -295,7 +321,8 @@ export class Commanding<C extends CommandHeader> {
     const why = holdOverride && !refused ? { holdOverride } : {};
     const plan = refused || resend ? null : this.host.planned?.(rec) ?? null, compared = plan ? { plan } : {};
     this.tries.push({ atMs: this.host.now(), commandId, name, args, channel: rec.channel, resend, role, position, ...own, outcome: refused ? 'refused' : 'sent', reason: refused?.reason ?? null, ...(refused ? { rule: refused.rule } : {}), ...why, ...compared });
-    if (this.tries.length > COMMAND_LOG_SIZE) this.tries.shift();
+    const mine = (a: CommandAttempt) => a.channel === 'instructor' && a.role === 'instructor';
+    dropOldest(this.tries, mine(this.tries.at(-1)!), mine);
     this.host.event(refused ? 'command_refused' : 'command_sent', { commandId, name, args, ...(refused ? { reason: refused.reason } : { sends: rec.sends }), ...(resend ? { resend } : {}), ...own, role, position, ...why, ...compared });
   }
 

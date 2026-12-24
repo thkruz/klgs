@@ -15,11 +15,12 @@ export interface ReplayHost {
   /** forget the replay target and start it over; [hello] is the recorded hello of the session (or null) */
   replayReset(hello: unknown | null): void;
   /** feed received packets through the normal decode and view path */
-  replayFeed(chunks: Uint8Array[]): void;
+  /** [passedOver]: those of the chunks that answer the instructor. */
+  replayFeed(chunks: Uint8Array[], passedOver: ReadonlySet<Uint8Array>): void;
   replayActive(active: boolean): void;
 }
 
-interface Rec { t: number; bytes: Uint8Array }
+interface Rec { t: number; bytes: Uint8Array; instructor: boolean; /** Instructor records up to and including this one. */ hidden: number }
 
 /**
  * Plays the received packets of one past session through [host] with their original spacing. The clock runs in recorded time:
@@ -34,6 +35,7 @@ export class Replay {
   private win: Rec[] = [];      // the current batch
   private winStart = 0;         // absolute index (among the source's received packets) of win[0]
   private i = 0;                // absolute index of the next packet to feed
+  private hidden = 0;           // instructor records among those fed
   private total = 0;
   private reader: AsyncGenerator<Rec> | null = null;
   private readerDone = false;   // the reader has delivered its last batch
@@ -57,17 +59,19 @@ export class Replay {
   /** Packets held in memory right now. */
   get held(): number { return this.win.length; }
   current(): ReplayStatus | null {
-    return this.status ? { ...this.status, fed: this.i } : null;
+    return this.status ? { ...this.status, fed: this.i - this.hidden } : null;
   }
   /** Resolves when no background read is pending (tests; the server does not need it). */
   async settled(): Promise<void> { while (this.filling) await this.filling; }
 
   private async *records(): AsyncGenerator<Rec> {
+    let hidden = 0;
     for await (const r of readLog(this.file)) {
       if (r.dir !== 'rx' || r.target !== this.src) continue;
       let bytes: Uint8Array;
       try { bytes = fromHex(r.hex); } catch { continue; /* bad hex */ }
-      yield { t: r.t, bytes };
+      if (r.instructor) hidden++;
+      yield { t: r.t, bytes, instructor: !!r.instructor, hidden };
     }
   }
 
@@ -81,9 +85,9 @@ export class Replay {
       const src = source ?? sum.source;
       if (!src) return 'that session has no received packets';
       // pass 1: count and span only, nothing is kept
-      let count = 0, startMs = 0, endMs = 0;
+      let count = 0, hidden = 0, startMs = 0, endMs = 0;
       this.file = file; this.src = src;
-      for await (const r of this.records()) { if (count === 0) startMs = r.t; endMs = r.t; count++; }
+      for await (const r of this.records()) { if (count === 0) startMs = r.t; endMs = r.t; count++; hidden = r.hidden; }
       if (count === 0) return `session ${id} has no ${src} packets`;
       this.stopTimer();
       this.total = count;
@@ -112,9 +116,9 @@ export class Replay {
       await this.fill();
       this.status = {
         session: id, label: readLabel(this.sessionsDir, id), source: src, startMs, endMs, positionMs: startMs, speed: 1, playing: false, finished: false,
-        contacts, markers, packets: count, fed: 0, recordedDevice: this.hello !== null,
+        contacts, markers, packets: count - hidden, fed: 0, recordedDevice: this.hello !== null,
       };
-      this.i = 0;
+      this.i = 0; this.hidden = 0;
       this.host.replayReset(this.hello);
       this.host.replayActive(true);
       this.feedUpTo(startMs);
@@ -126,7 +130,7 @@ export class Replay {
     this.stopTimer();
     this.epoch++; this.filling = null; this.fillId++;
     this.reader?.return(undefined).catch(() => { /* closing */ });
-    this.reader = null; this.win = []; this.winStart = 0; this.status = null; this.i = 0; this.total = 0;
+    this.reader = null; this.win = []; this.winStart = 0; this.status = null; this.i = 0; this.hidden = 0; this.total = 0;
     this.host.replayActive(false);
     this.host.replayReset(null);
   }
@@ -149,7 +153,7 @@ export class Replay {
     const s = this.status; if (!s || !Number.isFinite(ms)) return;
     const to = Math.min(s.endMs, Math.max(s.startMs, ms));
     if (to < s.positionMs) {
-      this.host.replayReset(this.hello); this.i = 0;
+      this.host.replayReset(this.hello); this.i = 0; this.hidden = 0;
       // a log that fits in one batch is still in memory; a longer one is read again from its start
       if (this.winStart !== 0) { this.restartReader(); void this.fill(); }
     }
@@ -214,16 +218,17 @@ export class Replay {
   private feedUpTo(ms: number) {
     this.wantMs = ms;
     if (this.filling) return; // the fill's completion feeds on
-    const chunks: Uint8Array[] = [];
+    const chunks: Uint8Array[] = [], passedOver = new Set<Uint8Array>();
     let needMore = false;
     while (this.i < this.total) {
       const k = this.i - this.winStart;
       if (k >= this.win.length) { needMore = !this.readerDone; break; }
       const rec = this.win[k];
       if (rec.t > ms) break;
-      chunks.push(rec.bytes); this.i++;
+      chunks.push(rec.bytes); this.i++; this.hidden = rec.hidden;
+      if (rec.instructor) passedOver.add(rec.bytes);
     }
-    if (chunks.length) this.host.replayFeed(chunks);
+    if (chunks.length) this.host.replayFeed(chunks, passedOver);
     if (needMore) void this.fill();
   }
   private stopTimer() { if (this.timer) { clearInterval(this.timer); this.timer = null; } }

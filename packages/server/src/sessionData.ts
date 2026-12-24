@@ -31,7 +31,8 @@ export function writeLabel(dir: string, id: string, label: string): void {
 }
 
 // ---------- packet log reading ----------
-export interface LogRecord { t: number; dir: 'rx' | 'tx'; target: string; hex: string }
+/** [instructor]: an instructor command or its answer, which is no traffic of the operators. */
+export interface LogRecord { t: number; dir: 'rx' | 'tx'; target: string; hex: string; instructor?: boolean }
 
 /** Every line of a packets.jsonl in file order; a torn or invalid line is skipped. */
 export async function* readLog(file: string): AsyncGenerator<LogRecord> {
@@ -63,7 +64,9 @@ const summaryCache = new Map<string, { key: string; s: Scan }>();
 async function scan(file: string): Promise<Scan> {
   let packets = 0, startMs: number | null = null, endMs: number | null = null;
   const per: Record<string, number> = {};
+  let hidden = 0;
   for await (const r of readLog(file)) {
+    if (r.instructor) { hidden += Buffer.byteLength(JSON.stringify(r)) + 1; continue; }
     packets++;
     if (r.dir === 'rx') per[r.target] = (per[r.target] ?? 0) + 1;
     if (startMs === null) startMs = r.t;
@@ -71,7 +74,7 @@ async function scan(file: string): Promise<Scan> {
   }
   const src = (['phone','sim','bench','hackrf'] as const).filter(id=>per[id]).sort((a,b)=>per[b]-per[a])[0] ?? null;
   let bytes = 0;
-  try { bytes = statSync(file).size; } catch { /* none */ }
+  try { bytes = statSync(file).size - hidden; } catch { /* none */ }
   return { startMs, endMs, durationS: startMs !== null && endMs !== null ? Math.round((endMs - startMs) / 1000) : 0, source: src, packets, bytes };
 }
 
