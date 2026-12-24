@@ -1,0 +1,40 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "uplift-v2-t-frame",
+  "name": "V2 T-frame sit-stand desk",
+  "maker": "UPLIFT",
+  "category": "furniture",
+  "sources": {},
+  "document": "Specification sheet FRMA-2",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "AC power inlet",
+        "connector": "IEC C14 mains inlet",
+        "gender": "male",
+        "signalClass": "power",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      }
+    ],
+    "paths": []
+  }
+}

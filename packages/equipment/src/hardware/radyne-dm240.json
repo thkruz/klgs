@@ -1,0 +1,205 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "radyne-dm240",
+  "name": "DM240 digital modulator, L-band output",
+  "maker": "Radyne",
+  "category": "modem",
+  "sources": {},
+  "document": "Installation and Operation Manual TM083 Rev 4.0, pages 22-26 and 59-66",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "AC power inlet",
+        "connector": "IEC C14 mains inlet",
+        "gender": "male",
+        "signalClass": "power",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Ground stud",
+        "connector": "Ground stud",
+        "gender": null,
+        "signalClass": "ground",
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "ASI in (slot 1, J1)",
+        "connector": "BNC",
+        "gender": "female",
+        "signalClass": null,
+        "direction": "in",
+        "impedanceOhm": 75,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "HSSI data and clock (slot 2, J1)",
+        "connector": "HSSI connector",
+        "gender": null,
+        "signalClass": "serial",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Ethernet (J2)",
+        "connector": "RJ-45",
+        "gender": "female",
+        "signalClass": "network",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "External reference in (J3)",
+        "connector": "BNC",
+        "gender": "female",
+        "signalClass": "10MHz",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          10,
+          10
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": "needs",
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Remote port (J4)",
+        "connector": "D-sub-9",
+        "gender": "female",
+        "signalClass": null,
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Terminal port (J5)",
+        "connector": "D-sub-9",
+        "gender": "female",
+        "signalClass": null,
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Alarm port (J6)",
+        "connector": "D-sub-9",
+        "gender": "male",
+        "signalClass": null,
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "IF monitor (J13)",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          950,
+          1750
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Transmit IF out (J7)",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          950,
+          1750
+        ],
+        "levelDbm": {
+          "min": -30,
+          "max": -5,
+          "nominal": -15,
+          "basis": "stated"
+        },
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      }
+    ],
+    "kind": "modem",
+    "paths": []
+  }
+}

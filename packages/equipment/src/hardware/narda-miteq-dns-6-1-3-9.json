@@ -1,0 +1,133 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "narda-miteq-dns-6-1-3-9",
+  "name": "DNS-6.1/3.9 transmit-to-receive test translator",
+  "maker": "Narda-MITEQ",
+  "category": "converter",
+  "sources": {},
+  "document": "Data sheets D-320 and D-339",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "AC power inlet",
+        "connector": "IEC C14 mains inlet",
+        "gender": "male",
+        "signalClass": "power",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Ground stud",
+        "connector": "Ground stud",
+        "gender": null,
+        "signalClass": "ground",
+        "direction": "out",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "RF input A",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "RF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          5850,
+          6425
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "10 MHz input",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "10MHz",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          10,
+          10
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": "needs",
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Ethernet",
+        "connector": "RJ-45",
+        "gender": "female",
+        "signalClass": "network",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "RF output",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "RF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          3625,
+          4200
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      }
+    ],
+    "paths": [
+      {
+        "from": "RF input A",
+        "to": "RF output",
+        "gainDb": null,
+        "basis": {}
+      }
+    ],
+    "kind": "translator",
+    "offsetMHz": 2225
+  }
+}

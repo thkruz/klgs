@@ -1,0 +1,106 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "probecom-c-band-diplexer-cpr137",
+  "name": "Standard C-band two-port diplexer, linear polarization, CPR-137F option",
+  "maker": "Probecom",
+  "category": "diplexer",
+  "sources": {},
+  "document": "Product data sheet",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Common port",
+        "connector": "round-waveguide-flange",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": null,
+          "kind": "not-stated",
+          "basis": "not-stated"
+        },
+        "required": true
+      },
+      {
+        "id": "Transmit port",
+        "connector": "CPR-137F",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          5850,
+          6425
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 1000,
+          "kind": "cw",
+          "basis": "assumed"
+        },
+        "required": true,
+        "notes": "1 kW, assumed average, not stated by the maker."
+      },
+      {
+        "id": "Receive port",
+        "connector": "CPR-229F",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "out",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          3625,
+          4200
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      }
+    ],
+    "paths": [
+      {
+        "from": "Transmit port",
+        "to": "Common port",
+        "gainDb": {
+          "min": -0.2,
+          "max": -0.2
+        },
+        "basis": {
+          "gainDb": "stated"
+        }
+      },
+      {
+        "from": "Common port",
+        "to": "Receive port",
+        "gainDb": null
+      }
+    ],
+    "kind": "diplexer",
+    "notes": {
+      "txRxIsolationDb": 80
+    }
+  }
+}

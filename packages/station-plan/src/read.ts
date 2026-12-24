@@ -1,3 +1,4 @@
+import { findProduct } from '@klgs/equipment/hardware/products';
 import { FORMAT, SIGNAL_CLASSES } from './types';
 import type { Basis, DcRole, InternalPath, LevelRange, Link, MainsRole, Model, ModeledOn, Port, PortRef, PowerRating, Range, StationPlan, Unit } from './types';
 
@@ -169,19 +170,72 @@ function differentPaths(paths: InternalPath[], at: string): void {
   });
 }
 
-function modeledOn(v: unknown, at: string): ModeledOn {
+/** `makerless`: the model follows a record without a maker, so there is no maker and product to name. */
+function modeledOn(v: unknown, at: string, makerless: boolean): ModeledOn {
   const o = record(v, at, 'maker', 'product', 'document', 'differs');
+  const name = (x: unknown, p: string) => makerless ? maybe(x, p, text) : text(x, p);
   return {
     ...o,
-    maker: text(o.maker, `${at}.maker`),
-    product: text(o.product, `${at}.product`),
+    maker: name(o.maker, `${at}.maker`),
+    product: name(o.product, `${at}.product`),
     document: maybe(o.document, `${at}.document`, text),
     differs: maybe(o.differs, `${at}.differs`, text),
   };
 }
 
+/** The entries of the product, each with the fields that the station states for it, and after them the station's own. */
+function overlay(base: unknown[], own: unknown, at: string, keys: string[]): unknown[] {
+  // Absent and null are the same, and the order in a list such as `carries` does not matter.
+  const keyOf = (x: Obj) => JSON.stringify(keys.map((k) => { const v = x[k]; return Array.isArray(v) ? [...v].sort() : v ?? null; }));
+  const stated = new Map<string, Obj>();
+  for (const x of maybe(own, at, (v, p) => list(v, p, object)) ?? []) {
+    if (stated.has(keyOf(x))) fail(at, `has "${keys.flatMap((k) => x[k] ?? []).join(' ')}" twice`);
+    stated.set(keyOf(x), x);
+  }
+  const known = new Set((base as Obj[]).map(keyOf));
+  const taken = new Set<Obj>();
+  const merged = (base as Obj[]).map((b) => {
+    // As in `differentPaths`, a path without a position is the same path as one with a position: the station names it.
+    const x = stated.get(keyOf(b)) ?? (keys.includes('position') && b.position == null
+      ? [...stated].find(([k, v]) => !known.has(k) && !taken.has(v) && keyOf({ ...v, position: null }) === keyOf(b))?.[1] : undefined);
+    if (x) taken.add(x);
+    if (!x) return structuredClone(b);
+    const out: Obj = { ...structuredClone(b), ...x };
+    // A basis of the record is for its own value. A value that the station states without one is not stated by the record.
+    if (x.damageDbm !== undefined && x.damageBasis === undefined) delete out.damageBasis;
+    // The basis of a path is stated per value, so one new value leaves the basis of the others.
+    if (b.basis !== undefined) {
+      const kept = Object.entries(object(b.basis, at)).filter(([k]) => x[k] === undefined);
+      out.basis = { ...Object.fromEntries(kept), ...maybe(x.basis, `${at}.basis`, object) };
+    }
+    return out;
+  });
+  return [...merged, ...[...stated.values()].filter((x) => !taken.has(x))];
+}
+
+/**
+ * A model that follows a product record, as a whole model. The station states what differs; the maker, name and
+ * documents are those of the record. A whole model that was read before reads the same again.
+ */
+function followed(o: Obj, at: string): Obj {
+  if (o.product === undefined) return o;
+  const found = findProduct(text(o.product, `${at}.product`)) ?? fail(`${at}.product`, `"${o.product}" is not a known product`);
+  const said = maybe(o.modeledOn, `${at}.modeledOn`, (x, p) => record(x, p, 'maker', 'product', 'document', 'differs')) ?? {};
+  const from: Obj = { ...(found.maker !== null && { maker: found.maker, product: found.name }), ...(found.document && { document: found.document }) };
+  for (const k of ['maker', 'product', 'document']) if (said[k] != null && said[k] !== from[k]) fail(`${at}.modeledOn.${k}`, 'comes from the product record');
+  const base = found.model as unknown as Obj & { ports: unknown[]; paths: unknown[] };
+  return {
+    ...structuredClone(base),
+    ...o,
+    ports: overlay(base.ports, o.ports, `${at}.ports`, ['id']),
+    paths: overlay(base.paths, o.paths, `${at}.paths`, ['from', 'to', 'position', 'carries']),
+    // A record without a maker names no product to follow, but the station can still say what differs.
+    modeledOn: found.maker === null && said.differs == null ? null : { ...(found.maker === null && { maker: null, product: null }), ...from, ...(said.differs != null && { differs: said.differs }) },
+  };
+}
+
 function model(v: unknown, at: string): Model {
-  const o = record(v, at, 'kind', 'ports', 'paths', 'loMHz', 'loOptionsMHz', 'inverting', 'offsetMHz', 'modeledOn', 'notes');
+  const o = followed(record(v, at, 'product', 'kind', 'ports', 'paths', 'loMHz', 'loOptionsMHz', 'inverting', 'offsetMHz', 'modeledOn', 'notes'), at);
   const ports = list(o.ports, `${at}.ports`, port);
   unique(ports.map((p) => p.id), `${at}.ports`);
   const paths = maybe(o.paths, `${at}.paths`, (x, p) => list(x, p, path)) ?? [];
@@ -189,7 +243,7 @@ function model(v: unknown, at: string): Model {
   const sends = ports.findIndex((p) => p.transmitDbm);
   if (sends >= 0 && o.kind !== 'transceiver') fail(`${at}.ports[${sends}].transmitDbm`, 'is only for a transceiver');
   return {
-    ...o,
+    ...(o as { product?: string }),
     kind: maybe(o.kind, `${at}.kind`, text),
     ports,
     paths,
@@ -197,7 +251,7 @@ function model(v: unknown, at: string): Model {
     loOptionsMHz: maybe(o.loOptionsMHz, `${at}.loOptionsMHz`, (x, p) => list(x, p, positive)),
     inverting: maybe(o.inverting, `${at}.inverting`, flag),
     offsetMHz: maybe(o.offsetMHz, `${at}.offsetMHz`, number),
-    modeledOn: maybe(o.modeledOn, `${at}.modeledOn`, modeledOn),
+    modeledOn: maybe(o.modeledOn, `${at}.modeledOn`, (x, p) => modeledOn(x, p, o.product !== undefined && findProduct(o.product as string)!.maker === null)),
   };
 }
 

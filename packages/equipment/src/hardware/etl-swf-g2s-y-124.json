@@ -1,0 +1,160 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "etl-swf-g2s-y-124",
+  "name": "Genus 1U chassis with SWF-G2S-Y-124 redundancy switch module",
+  "maker": "ETL Systems",
+  "category": "switch",
+  "sources": {},
+  "document": "SWF-G2S-Y-124-S5S5 data sheet, V1.3",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "AC in 1",
+        "connector": "IEC C14 mains inlet",
+        "gender": "male",
+        "signalClass": "power",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "AC in 2",
+        "connector": "IEC C14 mains inlet",
+        "gender": "male",
+        "signalClass": "power",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Reference input A",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "10MHz",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          10,
+          10
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": "needs",
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Reference input B",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "10MHz",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          10,
+          10
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": "needs",
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Reference output",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "10MHz",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          10,
+          10
+        ],
+        "levelDbm": {
+          "min": null,
+          "max": null,
+          "nominal": null
+        },
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": "supplies",
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Ethernet",
+        "connector": "RJ-45",
+        "gender": "female",
+        "signalClass": "network",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "External reference in",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "10MHz",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          10,
+          10
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      }
+    ],
+    "paths": [
+      {
+        "from": "Reference input A",
+        "to": "Reference output",
+        "gainDb": null,
+        "position": "A"
+      },
+      {
+        "from": "Reference input B",
+        "to": "Reference output",
+        "gainDb": null,
+        "position": "B"
+      }
+    ],
+    "kind": "reference-switch"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "cpi-9m-cassegrain-extended-c",
+  "name": "9.0 m Cassegrain antenna, extended C-band linear feed",
+  "maker": "CPI",
+  "category": "antenna",
+  "sources": {},
+  "document": "9.0 Meter Cassegrain Antennas data sheet 655-0025C (10-2023)",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [],
+    "paths": []
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "fairview-fmwct1114",
+  "name": "FMWCT1114 WR-137 crossguide coupler, 40 dB",
+  "maker": "Fairview Microwave",
+  "category": "coupler",
+  "sources": {},
+  "document": "FMWCT1114 data sheet with outline drawing, page 4",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Main line, input",
+        "connector": "CPR-137G",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          5850,
+          8200
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Main line, output",
+        "connector": "CPR-137G",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "out",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          5850,
+          8200
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Sample port",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": "RF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          5850,
+          8200
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      }
+    ],
+    "paths": [
+      {
+        "from": "Main line, input",
+        "to": "Main line, output",
+        "gainDb": {
+          "min": -0.1,
+          "max": -0.1
+        },
+        "basis": {
+          "gainDb": "stated"
+        }
+      },
+      {
+        "from": "Main line, input",
+        "to": "Sample port",
+        "gainDb": {
+          "min": -40,
+          "max": -40
+        },
+        "basis": {
+          "gainDb": "stated"
+        }
+      }
+    ],
+    "kind": "coupler"
+  }
+}

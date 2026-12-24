@@ -1,0 +1,40 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "poly-blackwire-5220",
+  "name": "Blackwire 5220",
+  "maker": "Poly",
+  "category": "peripheral",
+  "sources": {},
+  "document": "Blackwire 5220 data sheet",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Cable",
+        "connector": "USB cable",
+        "gender": null,
+        "signalClass": "usb",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      }
+    ],
+    "paths": []
+  }
+}

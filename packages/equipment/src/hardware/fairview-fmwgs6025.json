@@ -1,0 +1,161 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "fairview-fmwgs6025",
+  "name": "FMWGS6025 WR-137 waveguide switch, 28 V latching",
+  "maker": "Fairview Microwave",
+  "category": "switch",
+  "sources": {},
+  "document": "FMWGS6025 data sheet with outline drawing, page 3",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Port 1",
+        "connector": "CPR-137",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          5850,
+          8200
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 12000,
+          "kind": "cw",
+          "basis": "stated"
+        },
+        "required": true
+      },
+      {
+        "id": "Port 2",
+        "connector": "CPR-137",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "out",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          5850,
+          8200
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 12000,
+          "kind": "cw",
+          "basis": "stated"
+        },
+        "required": true
+      },
+      {
+        "id": "Port 3",
+        "connector": "CPR-137",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          5850,
+          8200
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 12000,
+          "kind": "cw",
+          "basis": "stated"
+        },
+        "required": false,
+        "notes": "Delivered as SPDT with a shorting plate on port 3."
+      },
+      {
+        "id": "Port 4",
+        "connector": "CPR-137",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "out",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          5850,
+          8200
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 12000,
+          "kind": "cw",
+          "basis": "stated"
+        },
+        "required": true
+      },
+      {
+        "id": "Control connector",
+        "connector": "Circular connector, 10 pins",
+        "gender": null,
+        "signalClass": "control",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": {
+          "role": "needs",
+          "volts": null,
+          "minV": 21,
+          "maxV": 32
+        },
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true,
+        "notes": "TTL command 2.4 to 5.5 V on, 0 to 0.8 V off; supply 28 V nominal. Break before make: no RF while the switch moves."
+      }
+    ],
+    "paths": [
+      {
+        "from": "Port 1",
+        "to": "Port 2",
+        "gainDb": {
+          "min": -0.02,
+          "max": -0.012
+        },
+        "position": "1-2",
+        "basis": {
+          "gainDb": "assumed"
+        }
+      },
+      {
+        "from": "Port 1",
+        "to": "Port 4",
+        "gainDb": {
+          "min": -0.02,
+          "max": -0.012
+        },
+        "position": "1-4",
+        "basis": {
+          "gainDb": "assumed"
+        }
+      }
+    ],
+    "kind": "transfer-switch"
+  }
+}

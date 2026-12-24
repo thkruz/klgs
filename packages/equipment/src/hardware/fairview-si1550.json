@@ -1,0 +1,72 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "fairview-si1550",
+  "name": "SI1550 minimum loss pad, 50 to 75 ohm",
+  "maker": "Fairview Microwave",
+  "category": "attenuator",
+  "sources": {},
+  "document": "SI1550 data sheet",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Output",
+        "connector": "F",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 75,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Input",
+        "connector": "N",
+        "gender": "male",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 1,
+          "kind": "cw",
+          "basis": "stated"
+        },
+        "required": false
+      }
+    ],
+    "paths": [
+      {
+        "from": "Input",
+        "to": "Output",
+        "gainDb": {
+          "min": -5.7,
+          "max": -5.7
+        },
+        "basis": {
+          "gainDb": "stated"
+        }
+      }
+    ],
+    "kind": "pad"
+  }
+}
