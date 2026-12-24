@@ -55,7 +55,7 @@ A `powerRating` with `"kind": "time-limited"` also states `seconds`. Power over 
 
 ### DC current
 
-`dc.amps` is, on a port that supplies, the most it gives, and on a port that needs DC, the most it takes. `fuseA` on a path that carries `dc` is the current of a fuse. The check adds up the ports that each supply and fuse reaches. More than it gives is `dc-over-current`. Where a limit is stated and a port behind it does not say what it takes, that is `value-unknown` with `dc.amps`. A port that only passes the supply on by a path is not asked. Without a stated limit, nothing is asked. Where a consumer has two ways to its supply, nothing says how they share the current. A limit that the other way avoids is then only a warning, and an error when the consumers that have no other way are already over it. The same holds when the other way is not known, for example a battery port without `dc`, and the check then asks for what is missing.
+`dc.amps` is, on a port that supplies, the most it gives, and on a port that needs DC, the most it takes. `fuseA` on a path that carries `dc` is the current of a fuse, or the most that a part in the line may carry, such as a bias tee. The check adds up the ports that each supply and fuse reaches. More than it gives is `dc-over-current`. Where a limit is stated and a port behind it does not say what it takes, that is `value-unknown` with `dc.amps`. A port that only passes the supply on by a path is not asked. Without a stated limit, nothing is asked. Where a consumer has two ways to its supply, nothing says how they share the current. A limit that the other way avoids is then only a warning, and an error when the consumers that have no other way are already over it. The same holds when the other way is not known, for example a battery port without `dc`, and the check then asks for what is missing.
 
 A converter is a port that supplies its own `volts` without a path that carries `dc` to it. Where the input that feeds it states `amps`, that is all that the converter takes, and its load is not added on the input side. The load still counts against the `amps` of the output. A unit that only passes DC on needs a path with `carries: ["dc"]`.
 
@@ -133,6 +133,10 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 
 - Leakage from transmit into receive is not checked, for example through a diplexer into the LNB.
 - Noise, intermodulation, mains power load and cable length are not checked.
+- A strong neighbor carrier is not compared with the wanted one. Only the total level at a port is checked.
+- The level of a 10 MHz reference is checked only between ports of its own, not when it shares a cable with a signal.
+- The size of a waveguide says nothing about its frequencies. State `frequencyMHz` on its ports.
+- A modem that is only on a test loop, with no way to an antenna, gives `no-path`. As a `spare` it is only a warning.
 - Mains and other power loads without a way back to a power source are not found, for example an outlet strip that is not plugged in.
 - Switch positions are all tried, whatever `position` says. `switch-cuts-off` is information that names the transmitters and receivers that the set position cuts off from the antenna feed.
 

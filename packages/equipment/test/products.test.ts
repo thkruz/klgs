@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { identifyUsb, PRODUCTS, productById, tuningRange } from '../src/receivers/products';
+import { identifyUsb, PRODUCTS, productById, takesSampleRate, tuningRange } from '../src/receivers/products';
 import { HardwareError, readProduct } from '../src/receivers/read-product';
 
 const folder = new URL('../src/receivers/', import.meta.url);
@@ -74,5 +74,18 @@ describe('tuningRange', () => {
     const gap = structuredClone(v4);
     gap.radio!.tuning[1]!.maxHz = 14e6;
     expect(tuningRange(gap, ['tuner', 'upconverter'])).toBeNull();
+  });
+});
+
+describe('takesSampleRate', () => {
+  const v3 = productById('rtlsdr-blog-v3')!;
+  it('refuses the rates between two ranges, as the driver does', () => {
+    for (const hz of [225_001, 300_000, 900_001, 2_400_000, 3_200_000]) expect(takesSampleRate(v3, hz), `${hz}`).toBe(true);
+    for (const hz of [225_000, 300_001, 500_000, 900_000, 3_200_001]) expect(takesSampleRate(v3, hz), `${hz}`).toBe(false);
+  });
+  it('is null when the record does not state the rates', () => {
+    const unknown = structuredClone(v3);
+    unknown.radio!.sampleRatesHz.value = null;
+    expect(takesSampleRate(unknown, 2_400_000)).toBeNull();
   });
 });

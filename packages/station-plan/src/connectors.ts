@@ -1,6 +1,6 @@
 import type { Gender } from './types';
 
-/** SMA, 3.5 mm and 2.92 mm connectors have the same thread and pin, so they mate with each other. */
+/** SMA, 3.5 mm and 2.92 mm connectors mate with each other. An SMA plug can wear out a precision socket: its pin is made less exactly. */
 const SMA_FAMILY = ['SMA', '3.5 mm', '2.92 mm'];
 const COAX = /^(N|F|UHF|RP-SMA|SMA|SMB|SMC|BNC|TNC|MCX|MMCX|7\/16 DIN|4\.3-10|2\.92 mm|3\.5 mm)$/;
 const STANDARD = /^(D-sub-\d+|RJ-\d+|(WR|CPR)-\d+|USB type .+|DisplayPort|HDMI|HSSI connector|SFP cage|LC|SC|IEC C\d+|M\d+|power pole|banana|binding post|barrel 5\.5x2\.[15]|audio (2\.5|3\.5|6\.35) mm)$/;

@@ -166,6 +166,7 @@ export const RTLSDR_BLOG_V3: ReceiverProfile = {
   // Measured: no lost samples in 60 s at 1.024, 2.048, 2.4, 2.56 and 3.2 MS/s. Lower limit: the driver refuses
   // rates at or below 225 kHz; the passband is only measured from 1.024 MS/s (held constant below) and up to 2.4 MS/s
   // (ASSUMED: the 2.4 MS/s roll-off is held above, so 2.56 and 3.2 MS/s use it unchanged).
+  // The profile holds only the outer limits. The driver also refuses 300 001 to 900 000 S/s: ask `takesSampleRate`.
   maxSampleRateHz: Math.max(...rates.map((r) => r.max)),
   minSampleRateHz: Math.min(...rates.map((r) => r.min)),
   gainStepsDb: RTLSDR_V3_GAIN_STEPS_DB,
