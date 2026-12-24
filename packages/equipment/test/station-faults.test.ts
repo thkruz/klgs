@@ -188,6 +188,16 @@ describe('station faults', () => {
       expect(locks()).toEqual([true, true]);
     });
 
+    it('shows the dips of the notches only when it is ahead of them', () => {
+      const { front, run } = rig();
+      front.coupler.setTapPointA(TapPoint.RX_IF);
+      front.notchFilter.setNotch(0, { centerFrequency: 1980 as never, bandwidth: 4 as never, depth: 40 as never, enabled: true });
+      run(1, { openIfSegments: ['lnbToFilter'] });
+      expect([front.tapLines().a.notches, front.receiveLine().notches]).toMatchObject([{ length: 1 }, { length: 1 }]);
+      run(1, { openIfSegments: ['filterToAgc'] });
+      expect([front.tapLines().a.notches, front.receiveLine().notches]).toEqual([[], []]);
+    });
+
     it('behind the analyzer tap takes the signal from the modems only', () => {
       const { front, run, locks } = rig();
       run(6);
