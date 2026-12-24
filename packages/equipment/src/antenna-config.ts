@@ -40,8 +40,8 @@ export interface DishConfig {
 }
 
 /**
- * A 3.7 m S-band dish for tracking low orbit satellites. Every value is assumed, a typical figure for this class and
- * not taken from a datasheet of a particular product.
+ * A 3.7 m S-band dish for tracking low orbit satellites. A value with no source named is assumed, a typical figure for
+ * this class and not taken from a datasheet of a particular product.
  */
 export const S_BAND_LEO_3M7: Readonly<DishConfig> = Object.freeze({
   name: '3.7 m S-band LEO',
@@ -61,5 +61,6 @@ export const S_BAND_LEO_3M7: Readonly<DishConfig> = Object.freeze({
   pointingSigmaDeg: 0.05,
   spilloverK: 5,
   feedPhysicalK: 290,
+  // Talent Microwave TLLA2.2G2.3G-46-6 data sheet, p. 1: 0.6 dB nominal, 2.2 to 2.3 GHz.
   lnaNoiseFigureDb: 0.6,
 });

@@ -108,6 +108,7 @@ const OCXO = {
   allanDeviation1s: 1e-11,
   /** Free-running offset once discipline is lost: 1.67 us of time error per hour. */
   holdoverOffset: 1.67e-6 / 3600,
+  // Symmetricom 2012 product catalog, p. 19, XLi enhanced low phase noise output 87-8040.
   phaseNoise10Hz: -127,
   lockedUtcAccuracyNs: 30,
 } as const;
@@ -121,6 +122,7 @@ const WARMUP_SPEC_S = 600;
 /** Stability ticks between satellite-count changes, so at most one a minute. */
 const SATELLITE_DRIFT_TICKS = 12;
 const DEFAULT_SATELLITE_COUNT = 9;
+// The oven set point, ambient and thermal rates are assumed.
 const OVEN_TARGET_C = 70;
 const AMBIENT_C = 25;
 /** Thermal steps per call. One call is one 1/60 s step. */
@@ -165,6 +167,7 @@ export class Gpsdo {
       holdoverError: 0,
       active10MHzOutputs: 2,
       max10MHzOutputs: 5,
+      // dBm. Diarcy Technologies DS-1000/DS-3000 data sheet, p. 1: 0 dBm +/- 1 dB into 50 ohm.
       output10MHzLevel: 0,
       ppsOutputsEnabled: false,
       operatingHours: 6,

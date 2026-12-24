@@ -32,7 +32,7 @@ export const CARRIER_LOOP_FRACTION = 1e-4;
 /** Narrowest carrier-recovery loop, Hz */
 export const MIN_CARRIER_LOOP_HZ = 100;
 
-/** LO phase-noise plateaus, dBc/Hz (class values) */
+/** LO phase-noise plateaus, dBc/Hz (assumed class values) */
 export const LO_PHASE_NOISE_DBC_HZ = {
   /** Synthesiser locked to a disciplined 10 MHz reference */
   locked: -95,

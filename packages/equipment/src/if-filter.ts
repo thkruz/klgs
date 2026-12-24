@@ -11,7 +11,7 @@ export interface FilterBandwidthConfig {
   label: string;
 }
 
-/** The bank's settings, by index. */
+/** The bank's settings, by index. The insertion losses are assumed. */
 export const FILTER_BANDWIDTH_CONFIGS: readonly FilterBandwidthConfig[] = [
   { bandwidth: 0.0001 as MHz, noiseFloor: -154, insertionLoss: 6.0, label: '100 Hz' },
   { bandwidth: 0.0005 as MHz, noiseFloor: -147, insertionLoss: 5.5, label: '500 Hz' },
