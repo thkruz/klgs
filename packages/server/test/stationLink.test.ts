@@ -48,9 +48,9 @@ describe('the link of the first station, against the anchors of the bare link bu
     jitter: -pointingLossDb(DISH, 0, frequencyHz),
     polarization: -circularPolarizationLossDb({ axialRatio: axialRatioFromOppositeHandLossDb(DISH.xpdDb!), hand: 'matched' }),
   });
-  /** Gas at 40 degrees instead of the 1 dB of the bare budget, and 86.37 K with 0.035 K of low ground instead of its 150 K (worked out below). */
+  /** Gas at 40 degrees instead of the 1 dB of the bare budget, and 85.77 K with 0.035 K of low ground instead of its 150 K (worked out below). */
   const gas = { down: 1 - 0.05518, up: 1 - 0.05471 };
-  const noise = 10 * Math.log10(150 / 86.405);
+  const noise = 10 * Math.log10(150 / 85.806);
   const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b);
 
   it('has the overall efficiency of the ground radio, with blockage and surface error counted once', () => {
@@ -62,8 +62,8 @@ describe('the link of the first station, against the anchors of the bare link bu
     expect(t.jitter).toBeCloseTo(-0.0047, 3); expect(t.polarization).toBeCloseTo(-0.0137, 3);
     expect(now.down!.carrierDbw - bare.down!.carrierDbw).toBeCloseTo(sum(t) + gas.down, 4);
     expect(now.down!.cn0DbHz - bare.down!.cn0DbHz).toBeCloseTo(sum(t) + gas.down + noise, 3);
-    // 83.5256 with 1 dB and 150 K, then 0.9448 dB less path loss and 2.3956 dB less noise
-    expect(now.down!.cn0DbHz).toBeCloseTo(86.8661, 3);
+    // 83.5256 with 1 dB and 150 K, then 0.9448 dB less path loss and 2.4257 dB less noise
+    expect(now.down!.cn0DbHz).toBeCloseTo(86.8962, 3);
   });
   it('differs on the uplink by the same but the noise, with no feed loss: the power is given at the feed', () => {
     const t = terms(craft.uplink.frequencyHz);
@@ -92,7 +92,7 @@ describe('gas, rain and noise over elevation', () => {
   const GAS = [[5, 0.38156, 0.37821], [10, 0.20081, 0.19908], [40, 0.05518, 0.05471], [90, 0.0355, 0.0352]] as const;
   const loss = (db: number) => 10 ** (-db / 10);
   /** Ground noise above the 5 K of the zenith, at the LNA input, K: the pattern summed point by point over the sphere, apart from the engine's rings. */
-  const LOW_GROUND_K = { 5: 9.374, 10: 4.432, 40: 0.035, 90: 0 };
+  const LOW_GROUND_K = { 5: 9.395, 10: 4.442, 40: 0.035, 90: 0 };
 
   it('charges the gas loss of each elevation once in each direction', () => {
     const zenith = at(90);
@@ -104,8 +104,8 @@ describe('gas, rain and noise over elevation', () => {
   });
 
   it('sums sky, spillover, feed and LNA once each at the LNA input', () => {
-    // Sky: 275 K of air, and 2.725 K cosmic plus 0.90 K galactic behind it. Spillover 5 K. Feed 0.5 dB at 290 K. LNA 0.6 dB, and a 16 dB mixer behind its 40 dB.
-    const galacticK = 290 * 10 ** ((52 - 23 * Math.log10(2245)) / 10); expect(galacticK).toBeCloseTo(0.90, 2);
+    // Sky: 275 K of air, and 2.725 K cosmic plus 0.22 K galactic behind it. Spillover 5 K. Feed 0.5 dB at 290 K. LNA 0.6 dB, and a 16 dB mixer behind its 40 dB.
+    const galacticK = 290 * 10 ** 0.6 * 22.45 ** -2.75; expect(galacticK).toBeCloseTo(0.22, 2);
     const lnaK = 290 * (10 ** 0.06 - 1) + (290 * (10 ** 1.6 - 1)) / 1e4;
     const systems = GAS.map(([el, down]) => {
       const skyK = 275 * (1 - loss(down)) + (2.725 + galacticK) * loss(down);
@@ -116,7 +116,7 @@ describe('gas, rain and noise over elevation', () => {
       expect(link!.carrierDbw - link!.cn0DbHz).toBeCloseTo(10 * Math.log10(1.380649e-23 * noise.systemK), 3);
       return systemK;
     });
-    [103.66, 94.25, 86.37, 85.29].forEach((k, i) => expect(systems[i]).toBeCloseTo(k, 1));
+    [103.10, 93.67, 85.77, 84.68].forEach((k, i) => expect(systems[i]).toBeCloseTo(k, 1));
   });
 
   it('loses more C/N0 to rain than its attenuation, by the noise the rain adds, and only on the downlink', () => {
@@ -165,7 +165,7 @@ describe('gas, rain and noise over elevation', () => {
     const b = budget(g, { ...craft, downlink: { ...craft.downlink, frequencyHz: 400e6 } });
     expect(Number.isFinite(b.down!.cn0DbHz)).toBe(true);
     // Only the cosmic and galactic background is left of the sky
-    expect(station.systemNoise(400e6, 0).skyK).toBeCloseTo(2.725 + 290 * 10 ** ((52 - 23 * Math.log10(400)) / 10), 6);
+    expect(station.systemNoise(400e6, 0).skyK).toBeCloseTo(2.725 + 290 * 10 ** 0.6 * 4 ** -2.75, 6);
   });
 });
 

@@ -108,14 +108,14 @@ describe('the recording of a pass', () => {
     const digests = Object.fromEntries(Object.entries(out).map(([name, values]) => [name, createHash('sha256').update(JSON.stringify(values, rounded)).digest('hex').slice(0, 16)]));
     expect(digests).toEqual({
       frames: 'ed4787096be3d7d5',
-      views: 'c473da3f289187f5',
-      truth: '4fbd32978b5d6d1b',
-      station: 'dc64d8a859bc7da6',
-      symbols: '1cdf5b891006eacf',
-      prediction: 'bbe4734a53c55a33',
+      views: '25f4e648369dc658',
+      truth: '6b5d2d1a0e399c58',
+      station: 'f5316180530b6ac0',
+      symbols: 'a630df7fd723d456',
+      prediction: '69ba5e5402767b8f',
       events: 'ae4efa225ed585b3',
-      contacts: 'f6418a50c97071a0',
-      snapshots: 'b481f891dcd15062',
+      contacts: 'b385b77ed9a44384',
+      snapshots: '9ac5c7f167ff948a',
     });
   }, 60_000);
 });
