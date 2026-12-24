@@ -11,6 +11,7 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
+    "@klgs/host": "*",
     "@klgs/mission": "*"
   }
 }

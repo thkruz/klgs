@@ -22,7 +22,7 @@ export class PlaybackAck {
     this.waiting.set(apid, [...(this.waiting.get(apid) ?? []), p.seq]);
     this.timer ??= setTimeout(() => this.flush(), WAIT_MS); this.timer.unref?.();
     // Bytes 2 and 3 carry the sequence count, the only part that differs in a repeat.
-    const key = `${Buffer.from(bytes.subarray(0, 2)).toString('latin1')}${Buffer.from(bytes.subarray(4)).toString('latin1')}`;
+    const key = Array.from(bytes, (b, i) => (i === 2 || i === 3 ? '' : String.fromCharCode(b))).join('');
     if (this.seen.has(key)) return false;
     this.seen.add(key);
     if (this.seen.size > REMEMBER) this.seen.delete(this.seen.values().next().value!);

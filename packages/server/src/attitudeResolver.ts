@@ -1,6 +1,5 @@
-import { createReadStream, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { createInterface } from 'node:readline';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, readLines } from '@klgs/host/fs';
+import { dirname, join } from '@klgs/host/path';
 import { decode, fromHex } from '@klgs/mission-klsat/codec';
 import { HistoryStore, rebuildFromFile } from './history';
 import type { StoredAttitude } from '@klgs/mission/api';
@@ -30,8 +29,7 @@ interface RangeEntry { bytes: number; ranges: Record<string, [number, number]> }
 /** Range of attitude sample times per target in one session log, by streaming the file (nothing is kept in memory). */
 async function scanRanges(file: string): Promise<Record<string, [number, number]>> {
   const out: Record<string, [number, number]> = {};
-  const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-  for await (const line of rl) {
+  for await (const line of readLines(file)) {
     if (!line || !line.includes('"rx"')) continue;
     try {
       const r = JSON.parse(line);

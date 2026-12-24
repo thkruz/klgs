@@ -1,5 +1,5 @@
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeSync } from 'node:fs';
-import { join } from 'node:path';
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeSync } from '@klgs/host/fs';
+import { join } from '@klgs/host/path';
 import { skipNumbers } from './linkSecurity';
 import type { LinkSecuritySaved } from './linkSecurity';
 import type { SpaceLinkSaved } from './spaceLink';

@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from '@klgs/host/fs';
+import { join } from '@klgs/host/path';
 import type { Schedule, ScheduleMeta } from '@klgs/passes/schedule';
 import { RUN_FILE, readRunFile, windowOpen } from './runFile';
 import type { RunFile, SentRecord, SentTarget } from './runFile';

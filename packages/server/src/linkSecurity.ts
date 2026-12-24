@@ -1,6 +1,6 @@
 // Frame security of one space link on the ground, and the key procedures. The caller checks who may do what.
 // Key octets never leave this class except through `keyText` (the key file of the run) and `reset` (the message to the craft).
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '@klgs/host/crypto';
 import { decodeSpacePacket, encodeSpacePacket } from '@klgs/link-frames';
 import {
   EpInitiator, KeyFile, KeyStore, SECURITY_LENGTHS, SaTable, SecurityError, applySecurity, decodeFsr, exportSecretKeyFile, isFsr,
@@ -679,7 +679,7 @@ export function skipNumbers(saved: { state: LinkSecuritySaved; keys: string }, o
 /** One-way: it tells whether two files have the same keys. */
 export function markOf(file: KeyFile): string {
   const keys = KeyStore.fromFile(file);
-  return createHash('sha256').update(keys.list().map((k) => `${k.id} ${keys.fingerprint(k.id)}`).sort().join()).digest('hex');
+  return sha256Hex(keys.list().map((k) => `${k.id} ${keys.fingerprint(k.id)}`).sort().join());
 }
 const LOG_TAGS: Readonly<Record<number, string>> = { 1: 'wrong association', 2: 'wrong authentication code', 3: 'wrong sequence number', 4: 'procedure refused' };
 const label = (c: Channel): string => (c.link === 'tc' ? `up VC ${c.vcid} MAP ${c.mapId}` : `down VC ${c.vcid}`);

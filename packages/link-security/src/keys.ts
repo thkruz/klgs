@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '@klgs/host/crypto';
 import { sameBytes } from './bytes';
 import { KEY_BYTES } from './crypto';
 import { SecurityError } from './errors';
@@ -28,7 +28,7 @@ export function keyKind(id: number): KeyKind {
 const NEXT: Partial<Record<KeyState, KeyState>> = { 'pre-active': 'active', active: 'deactivated', deactivated: 'destroyed' };
 
 /** One-way: tells whether two keys are the same without showing either. The prefix keeps it apart from any other hash of a key. */
-function digest(bytes: Uint8Array): string { return createHash('sha256').update('klgs/link-security/key-digest/1\0').update(bytes).digest('hex'); }
+function digest(bytes: Uint8Array): string { return sha256Hex('klgs/link-security/key-digest/1\0', bytes); }
 
 /** Keys live in a private field: JSON.stringify and console output show IDs and states only. */
 export class KeyStore {

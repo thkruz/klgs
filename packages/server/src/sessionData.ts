@@ -1,6 +1,5 @@
-import { createReadStream, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { createInterface } from 'node:readline';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, readLines } from '@klgs/host/fs';
+import { join } from '@klgs/host/path';
 import { OPCODE_NAMES, decode, fromHex } from '@klgs/mission-klsat/codec';
 import { INSTRUCTOR_OPS } from '@klgs/mission-klsat/commands';
 import type { Packet } from '@klgs/mission-klsat/codec';
@@ -44,8 +43,7 @@ export interface LogRecord { t: number; dir: 'rx' | 'tx'; target: string; hex: s
 /** Every line of a packets.jsonl in file order; a torn or invalid line is skipped. */
 export async function* readLog(file: string): AsyncGenerator<LogRecord> {
   if (!existsSync(file)) return;
-  const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-  for await (const line of rl) {
+  for await (const line of readLines(file)) {
     if (!line) continue;
     try {
       const r = JSON.parse(line);
@@ -57,8 +55,7 @@ export async function* readLog(file: string): AsyncGenerator<LogRecord> {
 export async function* readEvents(dir: string, id: string): AsyncGenerator<{ t: number; kind: string; target?: string; detail?: any; instructor?: boolean }> {
   const file = join(dir, id, 'events.jsonl');
   if (!existsSync(file)) return;
-  const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-  for await (const line of rl) {
+  for await (const line of readLines(file)) {
     if (!line) continue;
     try { const e = JSON.parse(line); if (typeof e.t === 'number' && typeof e.kind === 'string') yield e; } catch { /* torn line */ }
   }
@@ -73,7 +70,7 @@ async function scan(file: string): Promise<Scan> {
   const per: Record<string, number> = {};
   let hidden = 0;
   for await (const r of readLog(file)) {
-    if (r.instructor) { hidden += Buffer.byteLength(JSON.stringify(r)) + 1; continue; }
+    if (r.instructor) { hidden += new TextEncoder().encode(JSON.stringify(r)).length + 1; continue; }
     packets++;
     if (r.dir === 'rx') per[r.target] = (per[r.target] ?? 0) + 1;
     if (startMs === null) startMs = r.t;

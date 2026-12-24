@@ -1,0 +1,30 @@
+{
+  "name": "@klgs/host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Files, cryptography and paths of the computer the ground segment runs on: Node, or a browser page",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./fs": {
+      "browser": "./src/fs.browser.ts",
+      "default": "./src/fs.ts"
+    },
+    "./crypto": {
+      "browser": "./src/crypto.browser.ts",
+      "default": "./src/crypto.ts"
+    },
+    "./path": {
+      "browser": "./src/path.browser.ts",
+      "default": "./src/path.ts"
+    },
+    "./fs.browser": "./src/fs.browser.ts",
+    "./crypto.browser": "./src/crypto.browser.ts",
+    "./path.browser": "./src/path.browser.ts"
+  },
+  "dependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/hashes": "2.5.1"
+  }
+}

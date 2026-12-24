@@ -292,7 +292,7 @@ export function buildEnduranceSchedule(opts: EnduranceOptions): DemoResult {
     validForS, initial: { contact: model.look(startMs).contact, sun: SUN_CODE[initialSun] },
     events, power: opts.power ?? DEFAULT_POWER,
   };
-  const bytes = (s: Schedule) => Buffer.byteLength(JSON.stringify(s));
+  const bytes = (s: Schedule) => new TextEncoder().encode(JSON.stringify(s)).length;
   const rd = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
   const makeTrack = (stepS: number): GroundTrack => {
     const samples: GroundTrack['samples'] = [];

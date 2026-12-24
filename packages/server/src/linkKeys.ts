@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync } from '@klgs/host/fs';
 import { KeyFile, missionPlan, provision, trainingKeyFileFor } from '@klgs/link-security';
 import { StartError } from './startError';
 
@@ -29,7 +29,7 @@ export function namedKeys(path: string | undefined): LinkKeySets {
   }
   const used = new Map<string, number>();
   const claim = (scid: number, file: KeyFile) => file.each((key) => {
-    const text = Buffer.from(key.bytes).toString('hex'), other = used.get(text);
+    const text = Array.from(key.bytes, (b) => b.toString(16).padStart(2, '0')).join(''), other = used.get(text);
     // The numbers of two craft run on their own, so with one key the same IV would come twice.
     if (other !== undefined) throw stop(`${craft(other)} and ${craft(scid)} share a key (${key.id}); each needs its own`);
     used.set(text, scid);
