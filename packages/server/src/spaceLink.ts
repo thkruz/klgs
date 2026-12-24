@@ -464,8 +464,8 @@ export class SpaceLink {
   private isClear(vc: number): boolean { return !!this.o.protection && !(vc in this.o.protection.tmLengths); }
   private synced(): boolean { return this.lastGoodAt !== null && this.o.clock() - this.lastGoodAt < SYNC_LOST_MS + this.extraMs; }
   /** One CADU as the craft sent it. */
-  receive(sent: Uint8Array) {
-    const rate = this.o.channel.symbolErrorRate('down');
+  /** Takes a coded frame. `rate` is the symbol error rate of the path when the craft sent it. */
+  receive(sent: Uint8Array, rate = this.o.channel.symbolErrorRate('down')) {
     if (rate !== null && rate >= 0.5) { this.o.channel.count('down', false); return; }
     for (const cadu of filterCadus(this.caduFilters, rate ? flipBits(sent, rate, this.o.random) : sent)) this.decode(cadu);
   }

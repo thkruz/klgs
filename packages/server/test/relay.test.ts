@@ -8,6 +8,7 @@ import type { Relay } from '@klgs/space-link';
 import { Ground } from '../src/ground';
 import { relaysOf } from '../src/run';
 import { RadioLink } from '../src/radioLink';
+import { CADU_LENGTH } from '../src/spaceLink';
 
 const fixtures = JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')) as { name: string; text: string }[];
 const named = (name: string) => JSON.parse(fixtures.find((f) => f.name === name)!.text);
@@ -118,6 +119,12 @@ describe('a relay spacecraft in a ground session', () => {
       r.g.command('operator', { type: 'command', name: 'PING' } as never, { expedited: true } as never);
       (r.g as any).applyHold((r.g as any).t.sim, { state: (r.g as any).t.sim.hold, send: { type: 'contact_instruction', action: 'RELEASE' } });
       expect(r.order.length).toBe(from); vi.advanceTimersByTime(delayMs! + 5); expect(r.order.slice(from)).toEqual(['frame', 'RELEASE']);
+      // A frame that is on its way when the craft stops sending still arrives, and one sent in silence never does.
+      const { link } = (r.g as any).t.sim.space, heard = vi.spyOn(link, 'receive'), nowMs = r.radio.missionTimeMs;
+      const cadu = new Uint8Array(CADU_LENGTH); cadu.set([0x1a, 0xcf, 0xfc, 0x1d]);
+      r.g.flightBinary('sim', cadu); r.fly(nowMs, { transmitting: false }); r.g.flightBinary('sim', cadu); r.fly(nowMs);
+      expect(heard).not.toHaveBeenCalled(); vi.advanceTimersByTime(delayMs! + 5);
+      expect(heard.mock.calls.map((c) => (c[1] as number) < 0.1)).toEqual([true, false]);
       // What the craft says about a contact takes the same time.
       const asleep = () => (r.g as any).t.sim.sleeping as boolean;
       r.g.flightText('sim', JSON.stringify({ type: 'sleep_notice', reason: 'released' })); expect(asleep()).toBe(false);

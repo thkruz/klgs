@@ -1184,11 +1184,12 @@ export class Ground implements ReplayHost {
   flightBinary(id: TargetId, bytes: Uint8Array) {
     const { framed, space } = this.t[id];
     if (framed && space && isCadu(bytes)) {
-      const { link } = this.t[id];
+      // The path counts as it is when the craft sends, also when the frame is on its way for a while.
+      const { link, radio } = this.t[id], rate = radio?.symbolErrorRate('down') ?? null;
       this.travel(this.t[id], 'down', () => {
         // A frame that was still on its way when the connection changed belongs to none.
         if (this.t[id].link !== link || this.t[id].space !== space) return;
-        space.link.receive(bytes);
+        space.link.receive(bytes, rate);
         this.repairLink(id as SentTarget);
       });
     } else this.acceptPacket(id, bytes, false);
