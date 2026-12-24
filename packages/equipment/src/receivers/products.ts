@@ -46,3 +46,9 @@ export function tuningRange(product: Product, ways: readonly TuningWay[]): { min
   }
   return { minHz: ranges[0]!.minHz, maxHz };
 }
+
+/** Whether the radio itself delivers this rate. There can be a gap between its rates. Null when they are not stated. */
+export function takesSampleRate(product: Product, hz: number): boolean | null {
+  const ranges = product.radio?.sampleRatesHz.value;
+  return ranges ? ranges.some((r) => hz >= r.min && hz <= r.max) : null;
+}

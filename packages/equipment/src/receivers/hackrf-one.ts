@@ -202,9 +202,9 @@ export const HACKRF_ONE_AMP_NOISE_FIGURE_DB = 3;
 /** Output power of the amplifier chip at 1 dB compression, dBm: typical values 14.7 to 15.1 in [AMP]. */
 const AMP_OUTPUT_P1DB_DBM = 14.9;
 
-/** Loss of one SP3T switch, dB: line through the typical values in [SW3], within 0.15 dB. */
+/** Loss of one SP3T switch, dB: line through the typical values in [SW3], within about 0.2 dB. */
 const sp3tLossDb = (hz: number): number => 0.4 + (0.08 * hz) / 1e9;
-/** Loss of one SPDT switch, dB: line through the typical values in [SW2], within 0.05 dB. */
+/** Loss of one SPDT switch, dB: line through the typical values in [SW2], within about 0.1 dB. */
 const spdtLossDb = (hz: number): number => 0.38 + (0.05 * hz) / 1e9;
 
 /** Transceiver double-sideband noise figure by LNA setting, dB. [XCVR] at 40, 32, 24 and 8; estimates at 16 and 0. */
