@@ -1450,9 +1450,11 @@ export class Ground implements ReplayHost {
   private canCallUp(s: TargetState): boolean {
     return s.framed && s.hello.capabilities.link.listensAlways === true && !!s.radio?.isInView;
   }
+  /** From this age on telemetry counts as old. On a slow downlink a packet waits for the frames before it. */
+  private staleAfterMs(id: TargetId): number { return this.frameStaleMs + (this.t[id]?.radio?.answerDelayMs ?? 0); }
   private telemetryFor(id: TargetId): TargetState['tm'] {
     return new TargetTelemetry(KLSAT_TELEMETRY, {
-      now: () => this.now(), staleAfterMs: () => this.frameStaleMs, configuredLinkMode: () => this.linkModeConfigured,
+      now: () => this.now(), staleAfterMs: () => this.staleAfterMs(id), configuredLinkMode: () => this.linkModeConfigured,
       event: (kind, detail) => this.event(kind, id, detail), everyKindIsFrame: id === 'bench' || id === 'hackrf',
     });
   }
@@ -2102,7 +2104,7 @@ export class Ground implements ReplayHost {
   private gpsView(s: TargetState, sched: Schedule, now: number): GpsView {
     const g = s.tm.last('gps');
     const ageMs = s.tm.ageMs('gps', now);
-    const fresh = g !== null && ageMs !== null && ageMs <= 3 * 5000 + this.frameStaleMs;
+    const fresh = g !== null && ageMs !== null && ageMs <= 3 * 5000 + this.staleAfterMs(s.id);
     const num = (v: number | null) => v;
     const track: [number, number][] = [];
     const tr = sched.track;
@@ -2210,7 +2212,7 @@ export class Ground implements ReplayHost {
     const autonomy = autonomyOf(craftStatus?.control, craftStatus?.pointing); const thermal = thermalOf(craftStatus?.thermal); const sources = sensorSources(s.tm.last('sensors')?.fieldSources);
     const statusAge = s.tm.age('craftStatus', now);
     const attAge = s.tm.ageMs('attitude', now) ?? 0;
-    const attStale = !att || attAge > this.frameStaleMs || att.quality !== 0;
+    const attStale = !att || attAge > this.staleAfterMs(s.id) || att.quality !== 0;
     const pv = (cid: string) => {
       const c = channels.find((x) => x.id === cid)!;
       return c.value === null ? 'n/a' : `${c.value.toFixed(2)} ${c.unit}${c.stale ? ' STALE' : ''}`;
