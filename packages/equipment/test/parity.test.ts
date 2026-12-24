@@ -67,6 +67,19 @@ function checkOutageHoldover(actual: any[], recorded: any[]): void {
   });
 }
 
+/**
+ * BUC samples 27 to 31 follow a staged 72 degrees C on the way to 112. The heating curve that the original wrote as its
+ * past had no lower limit and went below the ambient 25 degrees C; fixed here. Asserts the corrected values, then puts
+ * back the recorded ones.
+ */
+function checkThermalPast(actual: any[], recorded: any[]): void {
+  for (let i = 27; i <= 31; i++) {
+    expect(recorded[i].earlier).toBeLessThan(25);
+    expect(actual[i].earlier).toBe(25);
+    actual[i].earlier = recorded[i].earlier;
+  }
+}
+
 describe.each(modules)('%s parity', (name, script, driver) => {
   it('matches the recorded run', () => {
     const { samples } = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
@@ -76,6 +89,7 @@ describe.each(modules)('%s parity', (name, script, driver) => {
       checkOutageHoldover(actual, samples);
       checkReacquisition(actual)(samples);
     }
+    if (name === 'buc') checkThermalPast(actual, samples);
     expectSame(actual, samples, name);
   });
 });

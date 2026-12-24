@@ -42,10 +42,29 @@ describe('ThermalTrendLog short-window trend', () => {
 
   it('a backfilled hot unit reads its approach slope: 62 heading for 65 with tau 10 min is about +0.3 degC/min', () => {
     const log = new ThermalTrendLog();
-    log.backfill(1_000_000, 62, 65, 600);
+    log.backfill(1_000_000, 62, 65, 600, 25);
     const trend = log.trendCPerMin() as number;
     expect(trend).toBeGreaterThan(0.25);
     expect(trend).toBeLessThan(0.4);
     expect(log.readingMinutesAgo(10) as number).toBeCloseTo(65 - 3 * Math.E, 1);
+  });
+
+  it('a unit that heats up was never colder than ambient', () => {
+    const log = new ThermalTrendLog();
+    log.backfill(0, 62, 65, 600, 25);
+    // 65 - 3 e^(20/10) = 42.8 after 20 minutes; the curve alone would give 4.7 after 30
+    expect(log.readingMinutesAgo(20)).toBeCloseTo(42.8, 1);
+    expect(log.readingMinutesAgo(30)).toBe(25);
+    expect(Math.min(...log.samples.map((s) => s.celsius))).toBe(25);
+    // Already below ambient: it stays there
+    log.backfill(0, 20, 65, 600, 25);
+    expect(log.readingMinutesAgo(30)).toBe(20);
+  });
+
+  it('a unit that cools down has a flat past', () => {
+    const log = new ThermalTrendLog();
+    log.backfill(0, 90, 65, 600, 25);
+    expect(new Set(log.samples.map((s) => s.celsius))).toEqual(new Set([90]));
+    expect(log.samples).toHaveLength(361);
   });
 });
