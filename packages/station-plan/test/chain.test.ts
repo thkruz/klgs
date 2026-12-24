@@ -127,6 +127,10 @@ describe('feeds and redundancy', () => {
     expect(feed({ consumers: ['modem 1', 'modem 2', 'converter 1', 'converter 2'] })).toEqual([]);
     expect(feed({ consumers: ['modem 1', 'combiner'] })).toMatchObject([{ code: 'feed-mismatch', units: ['clock', 'combiner'], values: { feed: 'reference', wrong: 'consumers' } }]);
     expect(feed({ links: ['C1', 'C2', 'C3', 'C4', 'R2'] })).toMatchObject([{ code: 'feed-mismatch', links: ['R2'], values: { wrong: 'links' } }]);
+    // A consumer is on the feed, but the supply does not come from it.
+    for (const consumers of [['modem 1'], ['modem 1', 'modem 2', 'converter 1', 'converter 2']]) {
+      expect(feed({ source: 'modem 1', consumers })).toContainEqual(expect.objectContaining({ code: 'feed-mismatch', values: { feed: 'reference', wrong: 'links' } }));
+    }
     expect(feed({ source: 'supply', links: ['C1'] })).toMatchObject([{ code: 'feed-mismatch', links: ['C1'] }]);
   });
 

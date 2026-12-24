@@ -25,7 +25,7 @@ export function checkStation(plan: StationPlan): StationFinding[] {
   checkSignals(graph, new Signals(graph, report), report);
   checkSupplies(graph, report);
   checkPaths(graph, declaredOpen, report);
-  checkFeeds(plan, report);
+  checkFeeds(plan, graph, report);
   checkSwitches(graph, report);
   checkOpenPorts(graph, declaredOpen, report);
   checkRedundancy(plan, graph, report);

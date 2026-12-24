@@ -60,6 +60,9 @@ export interface Signal {
 /** The members of all lists, each once. */
 export const union = <T>(lists: T[][]): T[] => [...new Map(lists.flat().map((x) => [typeof x === 'string' ? x : JSON.stringify(x), x])).values()];
 
+/** After a loss that is not known. A level that was not known before the loss stays unknown, so a later amplifier limits it as usual. */
+const nothingCertain = (s: Signal) => s.reach === null ? null : -Infinity;
+
 type Level = 'free' | 'limited' | 'tripped' | 'reach' | 'certain';
 
 function merge(signals: Signal[], level: Pick<Signal, Level>): Signal {
@@ -208,7 +211,7 @@ export class Signals {
     const out = classConflict(f) || isRfIntoIf(f.from.port, f.to.port) || (s.amplifiers.length && isKind(f.to.model.kind, 'upconverter'));
     return {
       ...s, bands: out ? [] : s.bands,
-      free: less(s.free), limited: less(s.limited), tripped: less(s.tripped), reach: less(s.reach), certain: loss === null ? -Infinity : less(s.certain),
+      free: less(s.free), limited: less(s.limited), tripped: less(s.tripped), reach: less(s.reach), certain: loss === null ? nothingCertain(s) : less(s.certain),
       min: loss === null ? null : less(s.min),
       minCauses: loss === null ? [...s.minCauses, { node: f.to, missing: 'lossDb', link: f.link }] : s.minCauses,
       assumed: union([s.assumed, assumed]), assumedLow: union([s.assumedLow, assumed]),
@@ -264,7 +267,7 @@ export class Signals {
     const atMost = most !== null && free === most;
     const cap = path.saturationDbm !== null ? unlessStated({ port: n.key }, 'saturationDbm', path.basis.saturationDbm) : unlessStated({ port: n.key }, 'levelDbm.max', n.port.levelDbm?.basis);
     // An amplifier can be driven to its full power whatever the plan says about its input. Any other stage needs the level.
-    const certain = atMost && isKind(n.model.kind, 'amplifier') ? most : passive && gain === null ? -Infinity : raise(s.certain);
+    const certain = atMost && isKind(n.model.kind, 'amplifier') ? most : passive && gain === null ? nothingCertain(s) : raise(s.certain);
     const gainBasis = gain === null ? [] : unlessStated({ port: n.key }, 'gainDb', path.basis.gainDb);
     const noGain: Cause[] = gain === null ? [{ node: n, missing: 'gainDb' }] : [];
     const lowest = s.min === null || gain === null ? null : s.min + gain.min;

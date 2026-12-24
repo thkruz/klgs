@@ -3,7 +3,7 @@ import { isSignal, type Graph, type PortNode, type Report } from './graph';
 import { isKind, isKnownKind } from './kinds';
 import { sendsOwn } from './signals';
 import { feedingPorts } from './supplies';
-import type { InternalPath, Json, Severity, StationPlan, Unit } from './types';
+import type { InternalPath, Json, Link, Severity, StationPlan, Unit } from './types';
 
 /** Port keys with the side of the port: `in` for what arrives by a link, `out` for what leaves by one. */
 type Edges = Map<string, string[]>;
@@ -180,16 +180,21 @@ function supplyChains(graph: Graph): Map<string, Edges> {
 }
 
 /** What the plan says about feeds and redundancy, against its links. Names that do not exist are reported elsewhere. */
-export function checkFeeds(plan: StationPlan, report: Report): void {
+export function checkFeeds(plan: StationPlan, graph: Graph, report: Report): void {
   const units = new Set(plan.units.map((u) => u.id));
   const explained = new Set([...report.portsWith(['required-port-open', 'dc-supply-missing', 'reference-missing'])].map((k) => k.slice(0, k.indexOf(':'))));
   for (const f of plan.feeds) {
     const links = plan.links.filter((l) => f.links.includes(l.id));
     if (!links.length || !units.has(f.source)) continue;
     const reached = new Set([f.source]);
+    // A supply leaves a unit by an output and enters the next by an input. A port that does not exist is reported elsewhere.
+    const directionOf = (e: Link['from']) => graph.nodes.get(`${e.unit}:${e.port}`)?.port.direction;
+    const follow = (id: string, a: Link['from'], b: Link['from']) => {
+      if (a.unit === id && directionOf(a) !== 'in' && directionOf(b) !== 'out') reached.add(b.unit);
+    };
     // The set grows while the loop goes over it.
-    for (const id of reached) for (const l of links) if (l.from.unit === id || l.to.unit === id) reached.add(l.from.unit).add(l.to.unit);
-    const loose = links.filter((l) => !reached.has(l.from.unit));
+    for (const id of reached) for (const l of links) { follow(id, l.from, l.to); follow(id, l.to, l.from); }
+    const loose = links.filter((l) => !reached.has(l.from.unit) || !reached.has(l.to.unit));
     if (loose.length) report.add('feed-mismatch', 'error', [], loose, { feed: f.id, wrong: 'links' }, [f.source]);
     // A port without its supply is reported already. A link of the same kind that the feed does not list still joins the consumer to it.
     const alike = plan.links.filter((l) => links.some((x) => x.signalClass === l.signalClass));

@@ -147,6 +147,20 @@ describe('the protections of an amplifier', () => {
     // 150 W = 51.7609 dBm.
     expect(errors(run(150), limits(50, 52))).toEqual(['trip-above-rating run:A']);
   });
+
+  it('are certain when only the levels and losses before the amplifier are unknown', () => {
+    for (const loss of [1, null]) {
+      const found = checkChanged((d) => {
+        d.links.find((l: { id: string }) => l.id === 'T5').lossDb = loss;
+        d.models.modem.ports.find((p: { id: string }) => p.id === 'TX').levelDbm = null;
+        for (const m of ['amplifier', 'mixer']) for (const p of d.models[m].paths) p.saturationDbm = null;
+        delete d.units.find((u: { id: string }) => u.id === 'modem 1').settings.powerDbm;
+        d.models.guide.ports.find((p: { id: string }) => p.id === 'A').powerRating = watt(100);
+        Object.assign(d.units.find((u: { id: string }) => u.id === 'amplifier').settings, { outputLimitDbm: null, tripDbm: 52 });
+      });
+      expect(found.filter((f) => f.code === 'trip-above-rating').map((f) => f.severity)).toEqual(['error']);
+    }
+  });
 });
 
 it('does not follow a loop of links for ever and says where it is', () => {

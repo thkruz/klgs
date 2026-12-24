@@ -48,7 +48,7 @@ A supply starts at a port that supplies it. It does not start in a passive part.
 
 The `ref10MHz` of a port is `needs`, `supplies` or `none`. Null means that nobody has looked, so a port that needs a reference from there gets `value-unknown` and not an error. This matters when the reference goes over the coax of a signal. For a filter or a splitter in such a line, say what it does: write a second path with `carries: ["10MHz"]` beside the signal path when the reference goes through, or `ref10MHz: "none"` on its output when it does not.
 
-One missing supply gives one finding, at its cause. `values.neededAt` names the other ports that lose their supply for it.
+A missing supply is reported at its cause, not again at every port behind it. A cut cable at a `required` port can give both `required-port-open` and `reference-missing`. `values.neededAt` names the other ports that lose their supply for it.
 
 ### Converters and fiber
 
@@ -71,15 +71,15 @@ A port with several links can lose one of them without a finding. `requiredLinks
 - `frequencyMHz` is the range in use of a source, for example of a modem.
 - `outputLimitDbm` is the upper stop of the level control of an amplifier. With `levelControl: false` it does not act.
 - `tripDbm` is the output power at which the amplifier switches itself off.
-- `role: "spare"` marks a unit that may be without links. With no link at all it needs no supply and no required link. With one link, it is checked like any other unit.
+- `role: "spare"` marks a unit that may be without links. With no link at all it needs no supply and no required link. With a link, its links and supplies are checked like those of any other unit, but a signal path that it does not complete gives no `no-path`.
 - `position` is the position that a switch is set to.
 - `mustWorkWithAmplifierOff: true` on a unit, beside its settings, says that it has to work while the amplifier gives no output. A test loop is an example.
 
 A setting that does nothing on a unit of its kind, for example an output limit on a waveguide, gives the warning `setting-without-effect`.
 
-An entry in `open` with `declared: true` says that a port is left open on purpose. When such a port has a link, that is a warning.
+An entry in `open` with `declared: true` says that a port is left open on purpose. A port that is in `open` and has a link gives a warning, whatever `declared` says.
 
-`findUnknownReferences` lists names that do not exist. `applyPatch` makes a changed copy of a plan, for example to try a wrong connection.
+`findUnknownReferences` lists names that do not exist. `applyPatch` makes a changed copy of a plan, for example to try a wrong connection. A patch that removes a link also removes the link and its consumer from `feeds`, so a removed supply cable is found only when its port is `required`, states what it needs, or is in `requiredLinks`.
 
 ## How the check judges
 
