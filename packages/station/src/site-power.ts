@@ -17,7 +17,19 @@ export interface SiteLoad {
   draw: number;
 }
 
-/** Values of a small site with a rack-sized UPS and a diesel generator. Assumed. */
+/**
+ * Values of a small site with a rack-sized UPS and a diesel generator.
+ *
+ * - Generator, 15 s: assumed, a start and transfer for a site without a life safety duty. Emergency power under NFPA 110
+ *   Type 10 must be there in 10 s: https://www.cummins.com/sites/default/files/2019-03/PowerHour_NFPA110.pdf
+ * - Battery, 10 minutes: UPS batteries have traditionally been sized for 15 minutes, and shorter times are in use:
+ *   https://www.vertiv.com/48e0ba/globalassets/documents/battcon-static-assets/2011/important-considerations-when-reducing-the-run-times-of-vrla-ups-batteries.pdf
+ *   The 10 minutes within that are assumed.
+ * - Charge, 4 hours from empty: assumed, near the 3 h typical recharge time of a rack UPS:
+ *   https://cdn.blueally.com/apcguard/datasheets/SMT2200RM2UC_datasheet.pdf
+ *
+ * That the battery fills and drains in a straight line, also with loads shed, is an assumption for simplicity.
+ */
 export const DEFAULT_SITE_POWER: Readonly<SitePowerConfig> = Object.freeze({ generatorStartMs: 15_000, batteryRunMs: 600_000, batteryChargeMs: 14_400_000 });
 
 export type PowerSource = 'mains' | 'generator' | 'battery' | 'none';
