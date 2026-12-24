@@ -60,6 +60,11 @@ export interface CommandNetworkOptions extends NetworkExtras {
   onRecord?(machine: string, record: BundleRecord): void;
 }
 
+/** Makes the network of a ground session, which gives what the network needs from it. */
+export type NetworkFactory = (o: Omit<CommandNetworkOptions, keyof NetworkExtras>) => CommandNetwork;
+/** The option `network` of a ground session. */
+export const commandNetwork = (extras: NetworkExtras = {}): NetworkFactory => (o) => new CommandNetwork({ ...extras, ...o });
+
 /**
  * The simulated machines between mission control and the antenna. A command leaves the operations machine as a signed bundle, goes to
  * the gateway of the station over TCPCL with TLS, and from there to the uplink over LTP. Nothing here opens a real connection. The

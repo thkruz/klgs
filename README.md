@@ -61,6 +61,17 @@ Set `KLSAT_NETWORK=1` to send commands through a simulated ground network: signe
 - Only `server` may import everything. Only `missions/*` holds code for one spacecraft.
 - Nothing here imports a user interface, a radio driver, or the `klsat` flight code.
 
+## Ground session in a page
+
+`Ground` in `packages/server/src/ground.ts` is one ground session without a server. It runs in Node and in a browser page. `app.ts` and `run.ts` add the web server and read the environment variables.
+
+- `acceptFlight(ground, link)` from `flightLink.ts` reads what a spacecraft sends, from its first hello on. The link is a WebSocket in the server and can be a function call in a page.
+- Call `tickGround(ground)` every 250 ms (`GROUND_TICK_MS`) of the clock of the session.
+- Give the session a clock with the options `now` (mission time) and `clock` (monotonic time).
+- Three parts still use the timers of the computer and not that clock: the procedure runner, the replay, and the two short waits for a playback receipt and an attitude solution. A page that runs time faster or stops it must allow for this.
+- `network: commandNetwork()` adds the simulated ground network. It needs Node.
+- [`@klgs/host`](packages/host/README.md) says how a page keeps the files of a session.
+
 ## Ground station
 
 `GroundStation` in `packages/station` is one station: dish and pedestal, front end, and the path to one spacecraft. Any program can host it.

@@ -9,7 +9,9 @@ import type { ClientMessage, ConsolePosition, Role, TargetId } from '@klgs/missi
 import { parsePosition } from './positions';
 import { seesSecurity } from '@klgs/mission/security';
 import dictionary from '@klgs/mission-klsat/protocol/dictionary.json';
+import { commandNetwork } from './commandNetwork';
 import type { NetworkExtras } from './commandNetwork';
+import { GROUND_TICK_MS, acceptFlight, tickGround } from './flightLink';
 import { Ground } from './ground';
 import type { FlightLink } from './ground';
 import { namedKeys } from './linkKeys';
@@ -111,7 +113,8 @@ async function start(opts: ServerOptions, linkKeys: LinkKeySets): Promise<Runnin
     schedulesDir: opts.schedulesDir ?? join(groundRoot, 'schedules'),
     devToken: opts.devToken ?? process.env.KLSAT_DEV_TOKEN ?? undefined,
     port: opts.port ?? 8787, hosts: opts.hosts ?? ['localhost', ...hostAddresses()],
-    frameStaleMs: opts.frameStaleMs, autoListMinMs: opts.autoListMinMs,  liveSchedule: opts.liveSchedule, ootkVersion, newSession: opts.newSession, listenS: opts.listenS, resumeSession: opts.resumeSession, network: opts.network, networkExtras: opts.networkExtras,
+    frameStaleMs: opts.frameStaleMs, autoListMinMs: opts.autoListMinMs,  liveSchedule: opts.liveSchedule, ootkVersion, newSession: opts.newSession, listenS: opts.listenS, resumeSession: opts.resumeSession, network: opts.network ? commandNetwork(opts.networkExtras) : undefined,
+    scheduleFile: process.env.KLSAT_SCHEDULE_FILE, limitsOverride: process.env.KLSAT_LIMITS_OVERRIDE,
   });
 
   await ground.restoreHistory();
@@ -289,32 +292,18 @@ async function start(opts: ServerOptions, linkKeys: LinkKeySets): Promise<Runnin
   function onFlight(ws: WebSocket, tokenOk: boolean, remote?: string) {
     const refuse = (text: string) => ground.security({ kind: 'link_refused', level: 'caution', target: null, source: remote ?? 'unknown address', text });
     if (!tokenOk) { refuse('A connection with a wrong or expired pairing token'); ws.close(4001, 'bad or expired token'); return; }
-    let target: TargetId | null = null;
-    const remoteAddr = remote;
     const link: FlightLink = {
       send: (d) => { if (ws.readyState === WebSocket.OPEN) ws.send(d); },
       close: (code, reason) => ws.close(code, reason),
     };
     const failed = (e: unknown) => { ground.fault('spacecraft message', e); link.send(JSON.stringify({ type: 'error', text: INTERNAL_ERROR })); };
+    const craft = acceptFlight(ground, link, remote);
     ws.on('message', guarded(failed, (data, isBinary) => {
-      if (!isBinary) {
-        const text = data.toString();
-        if (target === null) {
-          let hello: any;
-          try { hello = JSON.parse(text); } catch { return; }
-          if (hello?.type !== 'hello') return;
-          if (!dictionary.protocolsAccepted.includes(hello.protocol)) { refuse('A connection with a protocol this ground does not know'); ws.close(4002, 'protocol version mismatch'); return; }
-          if (hello.target !== 'sim' && hello.target !== 'phone') { refuse('A connection from an unknown spacecraft'); ws.close(4002, 'unknown target'); return; }
-          target = hello.target as TargetId;
-          ground.flightConnected(target, link, remoteAddr);
-        }
-        if (ground.isCurrentLink(target, link)) ground.flightText(target, text);
-      } else if (target !== null && ground.isCurrentLink(target, link)) {
-        const buf = data as Buffer;
-        ground.flightBinary(target, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
-      }
+      if (!isBinary) { craft.text(data.toString()); return; }
+      const buf = data as Buffer;
+      craft.binary(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
     }));
-    ws.on('close', (code) => { if (target) ground.flightClosed(target, link, code === 1000 || code === 1001 ? 'closed by craft' : code === 1006 ? 'connection lost' : `closed (code ${code})`); });
+    ws.on('close', (code) => craft.closed(code === 1000 || code === 1001 ? 'closed by craft' : code === 1006 ? 'connection lost' : `closed (code ${code})`));
     ws.on('error', () => { /* close follows */ });
   }
 
@@ -329,7 +318,7 @@ async function start(opts: ServerOptions, linkKeys: LinkKeySets): Promise<Runnin
     server.once('error', fail);
     server.listen(opts.port ?? 8787, '0.0.0.0', () => { ground.startLinks(); ok(); });
   });
-  const timer = setInterval(() => { ground.holdTick(); ground.radioTick(); ground.queueTick(); ground.networkTick(); ground.timeTick(); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? 250);
+  const timer = setInterval(() => { tickGround(ground); for (const ws of consoles.keys()) push(ws); }, opts.broadcastMs ?? GROUND_TICK_MS);
   boundPort = (server.address() as { port: number }).port;
 
   return {

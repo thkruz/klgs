@@ -7,7 +7,7 @@ import type { Command } from '@klgs/mission-klsat/codec';
 import type { CommandMessage, ConsolePosition, Role } from '@klgs/mission/api';
 import { Ground } from '../src/ground';
 import { startServer } from '../src/app';
-import { CommandNetwork } from '../src/commandNetwork';
+import { CommandNetwork, commandNetwork } from '../src/commandNetwork';
 import type { NetworkExtras } from '../src/commandNetwork';
 
 const hello = JSON.parse(JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')).find((f: { name: string }) => f.name === 'hello-sim-klsat-2').text);
@@ -20,7 +20,7 @@ const PING: CommandMessage = { type: 'command', name: 'PING' }, SAFE: CommandMes
 
 function rig(network: boolean, mode = 1, networkExtras?: NetworkExtras) {
   const dir = folder(); let t = START;
-  const g = new Ground({ sessionsDir: dir, schedulesDir, port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t, network, networkExtras });
+  const g = new Ground({ sessionsDir: dir, schedulesDir, port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => t, network: network ? commandNetwork(networkExtras) : undefined });
   const sent: Command[] = [], seq = new SequenceCounter();
   const texts: string[] = [];
   const newLink = () => ({ send: (d: unknown) => { if (typeof d === 'string') texts.push(d); else { const c = decode(d as Uint8Array) as Command; sent.push(c); texts.push(OPCODE_NAMES[c.opcode]!); } }, close: () => undefined });

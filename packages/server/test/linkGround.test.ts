@@ -7,6 +7,7 @@ import type { Command, Packet } from '@klgs/mission-klsat/codec';
 import type { ClientMessage, ConsolePosition, Role } from '@klgs/mission/api';
 import { KeyStore, decodeEp, exportSecretKeyFile, trainingKeyFileFor } from '@klgs/link-security';
 import { TmSender, decodeSpacePacket } from '@klgs/link-frames';
+import { commandNetwork } from '../src/commandNetwork';
 import { startServer } from '../src/app';
 import { Ground } from '../src/ground';
 import { LINK_FOLDER, LinkStore, linkFileName } from '../src/linkFile';
@@ -28,7 +29,7 @@ function rig(o: RigOptions = {}) {
   let t = o.t ?? START, wall = 0;
   const g = new Ground({
     sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test',
-    now: () => t + wall, clock: () => t, network: o.network, resumeSession: o.resume, newSession: o.fresh, random: () => 0.25, linkKeyFile: o.keyFile,
+    now: () => t + wall, clock: () => t, network: o.network ? commandNetwork() : undefined, resumeSession: o.resume, newSession: o.fresh, random: () => 0.25, linkKeyFile: o.keyFile,
   });
   // What the server does once it listens.
   if (o.diskFull) mkdirSync(join(dir, LINK_FOLDER, `${LINK_FILE}.tmp`, 'x'), { recursive: true });
