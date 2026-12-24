@@ -9,3 +9,4 @@ export * from './resources/types';
 export * from './resources/observe';
 export * from './resources/read';
 export * from './resources/events';
+export * from './link-prediction';

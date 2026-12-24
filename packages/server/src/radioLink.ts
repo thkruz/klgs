@@ -3,10 +3,10 @@ import type { RandomStreams } from '@klgs/equipment';
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
 import { bpskSymbolErrorRate } from '@klgs/link-coding';
-import { DEFAULT_GROUND_RADIO, advance, directionBudget, frameChance, geometry, linkState, parseCraftState, seededRandom } from '@klgs/space-link';
+import { DEFAULT_GROUND_RADIO, KLSAT_NADIR, advance, directionBudget, frameChance, geometry, linkState, nadirLook, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
-import { ContactRecorder, GroundStation, S_BAND_LEO_STATION, STEPS_PER_SECOND, observeStation, readResources, resourceEvents } from '@klgs/station';
-import type { GroundStationConfig, GroundStationOutput, GroundStationSnapshot, ResourceEvent, ResourceView } from '@klgs/station';
+import { ContactRecorder, GroundStation, S_BAND_LEO_STATION, STEPS_PER_SECOND, linkPredictor, observeStation, predictPass, readResources, resourceEvents } from '@klgs/station';
+import type { GroundStationConfig, GroundStationOutput, GroundStationSnapshot, LinkPrediction, ResourceEvent, ResourceView } from '@klgs/station';
 import type { LinkTruthView, RadioView } from '@klgs/mission/api';
 import type { PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
 import { wattsToDbw } from 'rftk';
@@ -22,6 +22,8 @@ const UPLINK_ACQUIRE_HZ = 100e3;
 const CODE_RATE = { down: 223 / 255, up: 56 / 64 } as const;
 /** Eb/N0 at which a command frame nearly always arrives, the reference of the uplink margin with coded frames. */
 const CODED_UPLINK_EBN0_DB = 8.5;
+/** Spacing of the predicted points of a pass, s. */
+const PREDICTION_STEP_S = 10;
 
 /** What a restarted server needs to go on with the same station. */
 export interface RadioSaved { station: GroundStationSnapshot; random: ReturnType<RandomStreams['snapshot']> }
@@ -45,6 +47,7 @@ export class RadioLink {
   private truth: { state: CraftState; at: number } | null = null;
   private cached: { at: number; now: Now | null } | null = null;
   private model: { key: string; orbit: OrbitModel } | null = null;
+  private predictionMade: { key: string; prediction: LinkPrediction } | null = null;
   private random: () => number;
   private readonly stationRandom: RandomStreams;
   private readonly runMs: () => number;
@@ -115,6 +118,32 @@ export class RadioLink {
     const key = JSON.stringify(station);
     if (this.model?.key !== key) this.model = { key, orbit: new OrbitModel(KLSAT_TLE, station) };
     return this.model.orbit;
+  }
+
+  /**
+   * The margins the ground expects over the current pass of the schedule, or the next one. It knows the schedule, its own
+   * orbit prediction, the published radio and its station in good order, and nothing of what really happens. Null on a
+   * cable and after the last pass.
+   */
+  prediction(): LinkPrediction | null {
+    if (!this.current()) return null;
+    const meta = this.meta();
+    const pass = predictedPasses(meta).find((p) => p.losMs > this.missionMs);
+    if (!pass) return null;
+    const key = JSON.stringify([meta.station, pass, this.craft, this.framed]);
+    if (this.predictionMade?.key !== key) {
+      const { sat } = this.predicted(meta.station);
+      const at = linkPredictor(this.station.config, this.craft, (utcMs) => {
+        const { position, velocity } = sat.eci(new Date(utcMs))!;
+        return nadirLook(this.craft, meta.station, { utcMs, rKm: [position.x, position.y, position.z], vKmS: [velocity.x, velocity.y, velocity.z] });
+      });
+      let points = predictPass(at, pass, PREDICTION_STEP_S);
+      // With coded frames the uplink has another reference, the same as the instructor's view uses.
+      const shiftDb = this.framed ? this.craft.uplink.requiredEbN0Db - CODED_UPLINK_EBN0_DB : 0;
+      points = points.map((p) => ({ ...p, upMarginDb: p.upMarginDb === null ? null : p.upMarginDb + shiftDb }));
+      this.predictionMade = { key, prediction: { assumption: { pointing: 'nadir', ...structuredClone(KLSAT_NADIR) }, pass, stepS: PREDICTION_STEP_S, bitRateBps: this.craft.downlink.bitRateBps, points } };
+    }
+    return this.predictionMade.prediction;
   }
 
   private utcOfCraft(at: number): number {

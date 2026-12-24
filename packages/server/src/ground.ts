@@ -68,7 +68,7 @@ import { RadioLink } from './radioLink';
 import { TrackingRecorder } from './trackingRecorder';
 import type { RadioSaved } from './radioLink';
 import { ContactRecorder, DEFAULT_SHOWER } from '@klgs/station';
-import type { ContactRecord, SiteDevice } from '@klgs/station';
+import type { ContactRecord, LinkPrediction, SiteDevice } from '@klgs/station';
 import { InterfaceStats, classifyAddress } from '@klgs/mission/interfaces';
 import { Replay } from './replay';
 import type { ReplayHost } from './replay';
@@ -2097,6 +2097,11 @@ export class Ground implements ReplayHost {
       history: history.slice(-400), sys, device: this.deviceView(id), canCommand: refuseReason === null, refuseReason,
       board: this.boards[id].view((p) => this.positionConnected(p)), polledAtMs: this.polledAt[id], procedures: this.proc.view(id, viewer),
     };
+  }
+
+  /** The margins the ground expects over the current or next pass of a simulated craft. Null without a modeled radio link. */
+  linkPrediction(target: TargetId): LinkPrediction | null {
+    return this.t[target]?.radio?.prediction() ?? null;
   }
 
   snapshot(role: Role, port: number, position: ConsolePosition = 'FLIGHT', key?: object): Snapshot {
