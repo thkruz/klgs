@@ -85,18 +85,20 @@ export function preAgcGainDb(path: SignalPathState): number {
 export function noiseBandLossDb(path: SignalPathState): number {
   const band = path.noiseBand;
   const widthHz = path.filter.bandwidthMHz * 1e6;
-  if (!band || !(widthHz > 0)) return 0;
+  // Behind a break after the filters nothing shapes the noise, behind one before them only the notches do.
+  if (!band || !(widthHz > 0) || path.rxIfOpenBefore === 'agc') return 0;
+  const isOpen = path.rxIfOpenBefore === 'filter';
   const lowHz = band.isDirectSampling ? DIRECT_SAMPLING_PASSBAND_LOW_HZ : LNB_IF_PASSBAND_LOW_HZ;
   const highHz = band.isDirectSampling ? DIRECT_SAMPLING_PASSBAND_HIGH_HZ : LNB_IF_PASSBAND_HIGH_HZ;
   const active = band.notches.filter((n) => n.enabled);
   const startHz = band.centreHz - widthHz / 2;
-  if (active.length === 0 && startHz >= lowHz && startHz + widthHz <= highHz) return 0;
+  if (active.length === 0 && (isOpen || (startHz >= lowHz && startHz + widthHz <= highHz))) return 0;
 
   const notch = notchSetResponse(active);
   let sum = 0;
   for (let i = 0; i < NOISE_BAND_POINTS; i++) {
     const f = startHz + ((i + 0.5) / NOISE_BAND_POINTS) * widthHz;
-    sum += lnbPassbandPower(f, lowHz, highHz) * notch(f);
+    sum += (isOpen ? 1 : lnbPassbandPower(f, lowHz, highHz)) * notch(f);
   }
   return transmissionLossDb(sum / NOISE_BAND_POINTS);
 }
@@ -116,7 +118,7 @@ function openIfNoiseDbm(path: SignalPathState, bandwidthHz: number): number {
 
 /** Noise in the IF filter's bandwidth ahead of the AGC, dBm. */
 export function preAgcNoiseDbm(path: SignalPathState): number {
-  if (path.rxIfOpenBefore) return openIfNoiseDbm(path, path.filter.bandwidthMHz * 1e6);
+  if (path.rxIfOpenBefore) return openIfNoiseDbm(path, path.filter.bandwidthMHz * 1e6) - noiseBandLossDb(path);
   if (!path.filter.isPowered) return Number.NEGATIVE_INFINITY;
   // Switched off or without its supply, the LNB puts nothing on the IF line.
   if (!path.lnb.isLivePowered) return Number.NEGATIVE_INFINITY;
