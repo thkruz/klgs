@@ -99,6 +99,16 @@ describe('a fault at the station', () => {
     station.setSwitch('hpa', true); expect(run(1000).uplink).not.toBeNull();
   });
 
+  it('of the converter refuses to switch the amplifier on, also while the site has no power', () => {
+    const { station, run } = rig(); run(1000);
+    const dark = { isPlantPowered: false };
+    run(1000, dark); station.setFault('buc', true);
+    expect(station.setSwitch('hpa', true)).toBe(false);
+    run(1000, dark); expect(station.setSwitch('hpa', true)).toBe(false);
+    expect(station.equipmentView().transmit).toMatchObject({ amplifier: { switchedOn: false } });
+    station.setFault('buc', false); expect(station.setSwitch('hpa', true)).toBe(true);
+  });
+
   it('of the LNB stops the downlink only', () => {
     const { station, run } = rig(); run(1000);
     station.setFault('lnb', true); const out = run(1000);

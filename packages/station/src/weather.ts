@@ -71,6 +71,8 @@ const TIP_MM = 0.2;
 /** Without a tip for this long the gauge reports no rain, ms. Assumed: 15 minutes is under 1 mm/h with this bucket. */
 const GAUGE_DRY_MS = 900_000;
 const MS_PER_HOUR = 3_600_000;
+/** A shower that is stopped before it reaches this rate leaves nothing to see, mm/h. Assumed: the gauge then needs over an hour for one tip. */
+const NO_RAIN_MM_H = 0.13;
 
 const smooth = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : (1 - Math.cos(Math.PI * x)) / 2);
 const ramp = (elapsedMs: number, lengthMs: number) => (lengthMs > 0 ? smooth(elapsedMs / lengthMs) : elapsedMs >= 0 ? 1 : 0);
@@ -117,10 +119,10 @@ export class Weather {
     this.add({ ...DEFAULT_SHOWER, ...shower, startMs: this.ctx.clock.runMs() });
   }
 
-  /** The rain over the station begins to fall off now, over its own fall time. A shower that has not begun does not come. */
+  /** The rain over the station begins to fall off now, over its own fall time. A shower that has hardly begun ends at once. */
   stop(): void {
     const now = this.ctx.clock.runMs();
-    this.cells = this.cells.filter((c) => c.startMs < now);
+    this.cells = this.cells.filter((c) => now >= c.fallStartMs || rateOf(c, now) >= NO_RAIN_MM_H);
     for (const cell of this.cells) cell.fallStartMs = Math.min(cell.fallStartMs, now);
   }
 

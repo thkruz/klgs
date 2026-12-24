@@ -164,9 +164,10 @@ export class StationFrontEnd {
     return this.switches[device] ?? this.equipment[device].state.isPowered;
   }
 
-  /** The operator's power switch. False: refused, because the amplifier does not start without a powered converter. */
+  /** The operator's power switch. False: refused, because the amplifier does not start without a working converter that has power. */
   setSwitch(device: 'buc' | 'hpa', isOn: boolean): boolean {
     const { buc } = this.equipment;
+    if (device === 'hpa' && isOn && this.faults.has('buc')) return false;
     if (this.switches[device] !== undefined) this.switches[device] = isOn;
     else if (device === 'hpa' && isOn && !buc.state.isPowered) return false;
     else this.equipment[device].state.isPowered = isOn;
