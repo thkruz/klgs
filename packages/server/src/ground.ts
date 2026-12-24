@@ -1112,7 +1112,7 @@ export class Ground implements ReplayHost {
   /** Contact as the station sees it. */
   private fileContact(s: TargetState): boolean {
     // 'cable' is the radio that is not modeled: the ENGINEERING link, or a schedule whose contacts are not real passes.
-    if (!s.link || !this.filesOn(s) || (s.radio && !['locked', 'cable'].includes(s.radio.view().state))) return false;
+    if (!s.link || !this.filesOn(s) || (s.radio && !s.radio.isTwoWay)) return false;
     const contact = s.tm.contact();
     // The craft's own rule (PROTOCOL.md): in ENGINEERING link mode packets flow out of contact too, and its contact flag still follows the schedule.
     return contact.fresh && (contact.yes || s.tm.linkMode() === 'ENGINEERING');

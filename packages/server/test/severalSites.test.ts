@@ -183,4 +183,14 @@ describe('several ground sites for one spacecraft', () => {
     }
     expect(r.radio.siteViews().map((v) => v.state)).toEqual(['cable', 'cable']);
   });
+
+  it('has a way up and down when another site receives for the selected one, but not after the pass of the selected one', () => {
+    const r = rig(); r.radio.selectSite(WS); r.run(BOTH);
+    expect(r.radio.isTwoWay).toBe(true);
+    r.radio.operate((s) => s.setFault('lnb', true)); r.run(BOTH + 5);
+    expect(r.radio.view().state).not.toBe('locked'); expect(r.radio.isTwoWay).toBe(true);
+    r.run(SET + 5);
+    expect(r.radio.siteViews()[0]!.state).toBe('locked'); expect(r.radio.isTwoWay).toBe(false);
+    r.radio.selectSite('primary'); expect(r.radio.isTwoWay).toBe(true);
+  });
 });
