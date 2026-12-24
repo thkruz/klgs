@@ -110,7 +110,8 @@ export interface HpaInput {
 
 export type HpaCondition =
   | { code: 'hpa.overdrive'; imdDbc: number | null }
-  | { code: 'hpa.alc-at-max-gain' | 'hpa.alc-at-min-gain' | 'hpa.no-buc-power' }
+  /** `hpa.no-supply`: switched on, and it gets no power. */
+  | { code: 'hpa.no-supply' | 'hpa.alc-at-max-gain' | 'hpa.alc-at-min-gain' | 'hpa.no-buc-power' }
   | { code: 'hpa.over-temperature'; temperatureC: number }
   | { code: 'hpa.amplifying-noise'; isBucMuted: boolean; isBucOff: boolean }
   | { code: 'hpa.output-limited'; limitDbm: number }
@@ -496,6 +497,7 @@ export class Hpa {
   conditions(): HpaCondition[] {
     const { state, input } = this;
     const found: HpaCondition[] = [];
+    if (!this.hasSupply && this.isSwitchedOn) found.push({ code: 'hpa.no-supply' });
     if (state.isOverdriven && state.isPowered) {
       const imd = state.imdLevel;
       found.push({ code: 'hpa.overdrive', imdDbc: Number.isFinite(imd) && imd > NO_IMD_DBC ? imd : null });

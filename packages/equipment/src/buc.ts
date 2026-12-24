@@ -94,7 +94,8 @@ export interface BucInput {
 }
 
 export type BucCondition =
-  | { code: 'buc.acquiring-reference' | 'buc.not-locked' | 'buc.loopback' }
+  /** `buc.no-supply`: switched on, and it gets no power. */
+  | { code: 'buc.no-supply' | 'buc.acquiring-reference' | 'buc.not-locked' | 'buc.loopback' }
   | { code: 'buc.frequency-error'; errorHz: number }
   | { code: 'buc.near-saturation'; outputPowerDbm: number }
   | { code: 'buc.over-temperature'; temperatureC: number }
@@ -384,6 +385,7 @@ export class Buc {
 
   conditions(): BucCondition[] {
     const { state, memory } = this;
+    if (!this.hasSupply && this.isSwitchedOn) return [{ code: 'buc.no-supply' }];
     if (!state.isPowered) return [];
     const isAcquiring = this.isAcquiringReference;
     const isUnlocked = !state.isExtRefLocked && !isAcquiring;

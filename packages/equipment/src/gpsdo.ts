@@ -100,7 +100,8 @@ export interface GpsdoOutput {
 }
 
 export type GpsdoCondition =
-  | { code: 'gpsdo.not-locked' | 'gpsdo.gnss-lost' | 'gpsdo.self-test-failed' }
+  /** `gpsdo.no-supply`: switched on, and it gets no power. */
+  | { code: 'gpsdo.no-supply' | 'gpsdo.not-locked' | 'gpsdo.gnss-lost' | 'gpsdo.self-test-failed' }
   /** `errorUs` is the signed holdover time error. The near-limit condition compares its magnitude. */
   | { code: 'gpsdo.holdover' | 'gpsdo.holdover-near-limit'; errorUs: number }
   | { code: 'gpsdo.oven-temperature'; temperatureC: number };
@@ -416,6 +417,7 @@ export class Gpsdo {
 
   conditions(): GpsdoCondition[] {
     const { state } = this;
+    if (!this.hasSupply && this.isSwitchedOn) return [{ code: 'gpsdo.no-supply' }];
     if (!state.isPowered) return [];
     const found: GpsdoCondition[] = [];
     if (!state.isLocked && state.warmupTimeRemaining === 0) found.push({ code: 'gpsdo.not-locked' });

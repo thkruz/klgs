@@ -158,6 +158,7 @@ Faults of single cables and supplies are optional inputs of `chain.update`. Each
 | `plant.isAgcSupplyPowered` | False: nothing leaves the AGC, also when it is bypassed. |
 | `plant.isBucSupplyPowered`, `plant.isHpaSupplyPowered`, `plant.isGpsdoSupplyPowered` | False: the unit is dead. Its power switch stays where it is. |
 
+- `conditions()` has `agc.no-supply`, `buc.no-supply`, `hpa.no-supply` or `gpsdo.no-supply` while the unit has no power. A unit that is switched off has no such condition.
 - Do not write `state.isPowered` of the up-converter, the amplifier or the GPSDO to model a lost supply. `state.isPowered` says whether the unit runs, `isSwitchedOn` where its switch is and `hasSupply` whether it has power. `setPower` moves the switch, also while the supply is gone.
 - When the supply returns, a unit that is switched on runs again without an operator. The GPSDO warms up from the start. The amplifier takes its output enable back, after its warm-up where it has one.
 - An amplifier that has power while its up-converter has none switches itself off and stays off.
