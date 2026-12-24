@@ -396,7 +396,7 @@ export interface RadioView {
   /** cable: nothing is modeled, every frame arrives. none: no signal. weak: a signal, but under what the decoder needs. */
   state: 'cable' | 'none' | 'weak' | 'locked';
   frequencyHz: number; bitRateBps: number; requiredEbN0Db: number;
-  /** Where the dish points: the predicted direction of the craft. */
+  /** Where the dish points now. While it tracks it follows the station's prediction of the craft; stowed, off or broken, it can point elsewhere. Null while nothing is modeled. */
   dish: { azDeg: number; elDeg: number } | null;
   /** Signal power at the LNA input. */
   carrierDbm: number | null;
