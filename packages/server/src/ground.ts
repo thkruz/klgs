@@ -81,13 +81,12 @@ import type { Limits, RowSample, RowSpec } from '@klgs/mission/systems/limits';
 import { ProcedureRunner } from '@klgs/mission/procedures/runner';
 import type { Telemetry } from '@klgs/mission/procedures/runner';
 import { listReportSummaries, reportPath, storedReportHasSecurity } from '@klgs/mission/procedures/report';
-import { SESSION_ID } from './sessionData';
+import { SESSION_ID, INSTRUCTOR_NAMES, aboutInstructor } from './sessionData';
 import { PROCEDURES } from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/procedures/index';
 import { FIELD_NAMES } from '@klgs/mission/procedures/define';
 import { PROCEDURE_ENUMS } from '@klgs/mission-klsat/procedures';
 
 const dict = dictionary as any;
-const INSTRUCTOR_NAMES: ReadonlySet<string> = new Set([...INSTRUCTOR_OPS].map((op) => OPCODE_NAMES[op]));
 /** What a plan has of a command. `chunks` says how much of a picture was still missing, and nobody planned that. */
 const plannedPart = ({ name, args: { chunks: _, ...args } }: CommandRecord) => ({ name, args });
 const hex32 = (v: number) => v.toString(16).padStart(8, '0');
@@ -1301,12 +1300,13 @@ export class Ground implements ReplayHost {
         }
         // The instructor's commands are not part of the simulated ground segment.
         if (this.network && (id === 'sim' || id === 'phone') && !INSTRUCTOR_OPS.has(cmd.opcode)) {
-          if (!this.network.send(id, bytes, this.now(), s.link)) this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'the operations machine is off' });
+          if (!this.network.send(id, bytes, this.now(), s.link)) this.neverSent(id, cmd.commandId, 'the operations machine is off');
         } else this.uplink(id, bytes, s.link);
       },
       linkRefusal: (rec) => this.linkRefusal(id, rec.opcode, rec.args, rec.expedited),
       linkBlocked: (rec) => (this.t[id].framed && !INSTRUCTOR_OPS.has(rec.opcode) && !KLSAT_COMMANDS.neverHeld(rec.opcode, rec.args) ? this.t[id].space?.security.problem ?? null : null),
       planRefusal: (rec) => (id === 'sim' || id === 'phone' ? this.plans[id].refusal(plannedPart(rec)) : null),
+      resendRefusal: (rec) => (id === 'sim' || id === 'phone' ? this.plans[id].resendRefusal(rec.commandId) : null),
       planned: (rec) => {
         // Nobody plans what the ground asks for by itself or what the instructor does to the simulator.
         if ((id !== 'sim' && id !== 'phone') || rec.auto || rec.channel === 'instructor') return null;
@@ -1329,6 +1329,12 @@ export class Ground implements ReplayHost {
       },
     }, saved);
   }
+  /** A command of this ground that was lost and surely never left, so a planned one may go again. */
+  private neverSent(id: TargetId, commandId: number, reason: string) {
+    this.commanding[id].transported(commandId, 'not-sent', reason);
+    this.event('uplink_lost', id, { commandId, reason });
+    this.saveRun();
+  }
   /** A command reaches the transmitter. Since it left mission control, the craft can be gone or another one can have taken the connection. */
   private uplink(id: TargetId, bytes: Uint8Array, link: unknown) {
     const s = this.t[id];
@@ -1346,7 +1352,13 @@ export class Ground implements ReplayHost {
       if (s.link && !s.hello) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: 'the craft has not said hello' }); return; }
       link = s.link;
     }
-    if (!s.link || s.link !== link) { this.event('uplink_lost', id, { commandId: cmd.commandId, reason: s.link ? 'the connection changed' : 'no connection to the craft' }); return; }
+    if (!s.link || s.link !== link) {
+      const reason = s.link ? 'the connection changed' : 'no connection to the craft';
+      // Another copy of a bundle can still go out, unless the network drops copies.
+      if (own && (!this.network || this.network.protection.dropCopies)) this.neverSent(id, cmd.commandId, reason);
+      else this.event('uplink_lost', id, { commandId: cmd.commandId, reason });
+      return;
+    }
     if (s.framed && s.space && !INSTRUCTOR_OPS.has(cmd.opcode)) {
       // Refused here, it was not transmitted, so it is no traffic either.
       if (this.uplinkFramed(s, s.space.link, cmd, bytes, own)) return;
@@ -1924,7 +1936,7 @@ export class Ground implements ReplayHost {
   }
 
   /** Evaluate every numeric Systems row, log limit crossings and stale/recovered, and build View.sys. */
-  private sysView(s: TargetState, channels: ChannelView[], frameStale: boolean, frameAgeMs: number | null, powerSave: View['powerSave'], clockS: number | null, sched: Schedule, now: number): View['sys'] {
+  private sysView(s: TargetState, channels: ChannelView[], frameStale: boolean, frameAgeMs: number | null, powerSave: View['powerSave'], clockS: number | null, sched: Schedule, now: number, instructor: boolean): View['sys'] {
     const id = s.id;
     const silent = powerSave.asleep || (s.tm.linkMode() === 'MISSION' && clockS !== null && !!s.scheduleSent && !this.scheduledContact(sched, clockS));
     const samples: Record<string, RowSample> = {};
@@ -1952,7 +1964,11 @@ export class Ground implements ReplayHost {
       this.sysQuiet[id] = quiet;
     }
     for (const e of this.sysMon[id].update(now, samples, frameStale, silent)) this.event('sys_event', id, { kind: e.kind, level: e.level, tag: e.tag, text: e.text });
-    const log = buildEventLog(this.events, id, (cid) => { const r = this.commanding[id].find(cid); return r ? (r.auto || r.opcode === OPCODE.SET_FAULT ? null : r.name) : undefined; }, undefined, (name) => INSTRUCTOR_NAMES.has(name));
+    const events = instructor ? this.events : this.events.filter((e) => !aboutInstructor(e));
+    const log = buildEventLog(events, id, (cid) => {
+      const r = this.commanding[id].record(cid);
+      return r ? (r.auto || r.opcode === OPCODE.SET_FAULT || (!instructor && r.channel === 'instructor') ? null : r.name) : undefined;
+    }, undefined, (name) => INSTRUCTOR_NAMES.has(name));
     const v = this.sysMon[id].view(now, log);
     return { ...v, master: this.acks[id].apply(v.master.items) };
   }
@@ -2019,7 +2035,7 @@ export class Ground implements ReplayHost {
       structure: { Mode: sub.OBC[0].value, Attitude: sub.ADCS[0].value },
       phone: toMap(sub.OBC), payload: toMap(sub.PAYLOAD), eps: toMap(sub.EPS), adcs: toMap(sub.ADCS), com: toMap(sub.COM),
     };
-    const sys = this.sysView(s, channels, frameStale, frameAgeMs, powerSave, clock.s, sched, now);
+    const sys = this.sysView(s, channels, frameStale, frameAgeMs, powerSave, clock.s, sched, now, viewer.role === 'instructor');
     // One judge: a channel's band is the limits engine's state for the row that shows it. No engine row, no band.
     for (const d of this.sysDefs[id]) {
       if (d.src.kind !== 'channel') continue;
@@ -2051,7 +2067,7 @@ export class Ground implements ReplayHost {
       radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio ? { stationEquipment: s.radio.equipment() } : {}), ...(s.radio || s.radioSaved ? { contacts: s.contacts.records(CONTACTS_SHOWN) } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
-      timeline: buildTimeline(this.commanding[id].records.filter((c) => c.opcode !== OPCODE.SET_FAULT), now),
+      timeline: buildTimeline(this.commanding[id].records.filter((c) => (viewer.role === 'instructor' ? c.opcode !== OPCODE.SET_FAULT : c.channel !== 'instructor')), now),
       commandHold: this.holdView(id),
       ...(id === 'sim' || id === 'phone' ? { commandQueue: this.queues[id].view(), commandPlans: this.plans[id].view() } : {}),
       commandAudit: operatorAudit(this.commanding[id].attempts),

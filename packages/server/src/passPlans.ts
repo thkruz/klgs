@@ -22,17 +22,18 @@ export interface PassPlansHost {
 }
 export interface Pass extends PassWindow { id: string }
 /** [sent] has every id that was tried. [results] is missing in older files. */
-interface Known { window: PassWindow; sent: number[]; results?: PlanCommandResult[] }
+/** [replaced] has the commands whose planned command was tried again as a new command. */
+interface Known { window: PassWindow; sent: number[]; results?: PlanCommandResult[]; replaced?: number[] }
 
-const copy = (k: Known): Known => ({ window: { ...k.window }, sent: [...k.sent], results: k.results?.map((r) => ({ ...r })) ?? [] });
+const copy = (k: Known): Known => ({ window: { ...k.window }, sent: [...k.sent], results: k.results?.map((r) => ({ ...r })) ?? [], ...(k.replaced ? { replaced: [...k.replaced] } : {}) });
 /** The planned commands that count as sent. */
 const counted = (k: Known | undefined): number[] => k?.sent.filter((id) => !k.results?.some((r) => r.id === id && (r.result === 'rejected' || r.result === 'failed'))) ?? [];
 
 /** What the record says now, after what it said before. */
 function resultNow(before: PlanCommandResult['result'], rec: NonNullable<ReturnType<NonNullable<PassPlansHost['record']>>>): PlanCommandResult['result'] {
   const answered = before === 'accepted' || before === 'completed';
-  // The spacecraft turning away a second copy takes nothing back.
-  if (rec.stage === 'rejected') return answered && rec.reason === 'DUPLICATE' ? before : 'rejected';
+  // A duplicate repeats the final stage, so a rejection stands. A completion that the ground already saw is final.
+  if (rec.stage === 'rejected') return before === 'completed' && rec.reason === 'DUPLICATE' ? before : 'rejected';
   // A saved command log can be older than the saved plan, and no answer takes a rejection back.
   if (before === 'rejected' && rec.stage === 'sent') return before;
   if (rec.stage === 'completed' || before === 'completed') return 'completed';
@@ -88,7 +89,7 @@ export class PassPlans<C extends CommandHeader> {
   act(role: Role, position: ConsolePosition, message: unknown): PlanResult {
     const r = this.plans.act(role, position, message);
     if ('change' in r) for (const { id, startMs, endMs } of this.passes()) {
-      if (this.plans.view(id)) this.known.set(id, { window: { startMs, endMs }, sent: this.known.get(id)?.sent ?? [], results: this.known.get(id)?.results ?? [] });
+      if (this.plans.view(id)) this.known.set(id, { ...this.known.get(id), window: { startMs, endMs }, sent: this.known.get(id)?.sent ?? [], results: this.known.get(id)?.results ?? [] });
     }
     return r;
   }
@@ -102,6 +103,8 @@ export class PassPlans<C extends CommandHeader> {
     if (found && 'id' in found) {
       const k = this.known.get(found.passId)!;
       k.sent = [...k.sent.filter((id) => id !== found.id), found.id];
+      const last = k.results?.find((r) => r.id === found.id);
+      if (commandId !== undefined && last && last.commandId !== commandId) k.replaced = [...(k.replaced ?? []), last.commandId];
       if (commandId !== undefined) k.results = [...(k.results ?? []).filter((r) => r.id !== found.id), { id: found.id, commandId, result: 'sent' }];
     }
     return found;
@@ -114,6 +117,11 @@ export class PassPlans<C extends CommandHeader> {
     const found = this.compare(command, pass);
     if (!found) return 'only planned commands may go out, and this pass has no approved plan';
     return 'reason' in found ? `only planned commands may go out: ${found.reason}` : null;
+  }
+
+  /** Why a command may not be sent again, or null: its planned command has gone on as another command. */
+  resendRefusal(commandId: number): string | null {
+    return [...this.known.values()].some((k) => k.replaced?.includes(commandId)) ? 'this planned command was tried again as a new command' : null;
   }
 
   private passNow(): Pass | undefined { const atMs = this.host.now(); return this.passes().find((p) => p.startMs <= atMs && atMs <= p.endMs); }
@@ -150,7 +158,7 @@ export class PassPlans<C extends CommandHeader> {
     const known = this.known.get(passId); if (!known) return;
     // The schedule can start inside a pass and then holds only the rest of it.
     if (pass) known.window = { startMs: Math.min(pass.startMs, known.window.startMs), endMs: Math.max(pass.endMs, known.window.endMs) };
-    if (this.host.now() < known.window.startMs) { known.sent = []; known.results = []; }
+    if (this.host.now() < known.window.startMs) { known.sent = []; known.results = []; delete known.replaced; }
   }
 
   /** A plan with its whole record, the planned commands that count as sent, and what became of each tried one. */

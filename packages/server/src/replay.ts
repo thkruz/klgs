@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { fromHex } from '@klgs/mission-klsat/codec';
-import { SESSION_ID, readEvents, readLabel, readLog, recordedHello, sessionSummary } from './sessionData';
+import { SESSION_ID, readEvents, readLabel, readLog, recordedHello, sessionSummary, aboutInstructor } from './sessionData';
 import { existsSync } from 'node:fs';
 
 export const REPLAY_SPEEDS = [1, 4, 16, 60] as const;
@@ -95,7 +95,8 @@ export class Replay {
       const markers: ReplayMarker[] = [];
       let open: number | null = null;
       for await (const e of readEvents(this.sessionsDir, id)) {
-        if (e.target && e.target !== src) continue;
+        // Every console gets the markers.
+        if ((e.target && e.target !== src) || aboutInstructor(e)) continue;
         const d = e.detail ?? {};
         if (e.kind === 'contact_changed') {
           if (d.contact === 'YES' && open === null) { open = e.t; markers.push({ t: e.t, kind: 'mode', level: 'info', text: 'AOS (contact)' }); }

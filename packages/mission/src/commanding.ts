@@ -62,6 +62,8 @@ export interface CommandHost<C extends CommandHeader> {
   linkRefusal?(rec: CommandRecord): string | null;
   /** Why no command but SAFE can go. It comes before the contact, because nobody can wait for a contact that needs a repair first. */
   linkBlocked?(rec: CommandRecord): string | null;
+  /** Why the plan stops this command from going out again, or null. */
+  resendRefusal?(rec: CommandRecord): string | null;
   /** Compares a command that just went out for the first time with the plan. The answer goes in the log. */
   planned?(rec: CommandRecord): AttemptPlan | null;
   /** Puts the bytes on the link. Returning says nothing about whether the spacecraft got them. */
@@ -88,6 +90,8 @@ export interface CommandingSnapshot<C extends CommandHeader> {
   records: CommandRecord[]; sent: C[]; seq: number;
   /** Absent in a snapshot from before these existed. */
   attempts?: CommandAttempt[]; hold?: CommandHold | null;
+  /** Instructor commands that left the log: id, opcode and name. */
+  dropped?: [number, number, string][];
 }
 
 /** Who tries to send, and how. */
@@ -160,8 +164,15 @@ export class Commanding<C extends CommandHeader> {
     const s = structuredClone(saved);
     this.log = s?.records ?? []; this.sent = new Map(s?.sent.map((c) => [c.commandId, c])); this.seq = s?.seq ?? 0;
     this.tries = s?.attempts ?? []; this.held = s?.hold ?? null;
+    for (const [commandId, opcode, name] of s?.dropped ?? []) this.dropped.set(commandId, {
+      commandId, opcode, name, args: {}, channel: 'instructor', target, issuedAtMs: 0, stage: 'sent', reason: null, duplicate: false, sends: 1,
+      payloadText: null, updatedAtMs: 0, sentBy: 'instructor', sentAt: 'FLIGHT', stages: [],
+    });
   }
-  snapshot(): CommandingSnapshot<C> { return structuredClone({ records: this.log, sent: [...this.sent.values()], seq: this.seq, attempts: this.tries, hold: this.held }); }
+  snapshot(): CommandingSnapshot<C> {
+    const dropped = [...this.dropped.values()].map((r): [number, number, string] => [r.commandId, r.opcode, r.name]);
+    return structuredClone({ records: this.log, sent: [...this.sent.values()], seq: this.seq, attempts: this.tries, hold: this.held, ...(dropped.length ? { dropped } : {}) });
+  }
 
   /** The command log, oldest first. The records are live: they change as verifications arrive. */
   get records(): readonly CommandRecord[] { return this.log; }
@@ -169,6 +180,8 @@ export class Commanding<C extends CommandHeader> {
   get attempts(): readonly CommandAttempt[] { return this.tries; }
   get hold(): CommandHold | null { return this.held; }
   find(commandId: number): CommandRecord | undefined { return this.log.find((r) => r.commandId === commandId); }
+  /** Also an instructor command that left the log. */
+  record(commandId: number): CommandRecord | undefined { return this.find(commandId) ?? this.dropped.get(commandId); }
   /** An instructor command that the instructor sent, also one that left the log. */
   fromInstructor(commandId: number): boolean {
     const rec = this.find(commandId);
@@ -261,7 +274,8 @@ export class Commanding<C extends CommandHeader> {
     if (!rec || !cmd) return null;
     const hold = this.passHold(rec.opcode, rec.args, role, position, holdOverride);
     const attempt = { role, position, resend: true, holdOverride: hold.override };
-    const refuse = first([['authority', this.set.resendAuthority(rec, role, position)], ['hold', hold.refused], ['target', this.host.linkBlocked?.(rec)], this.targetRule(rec.opcode, role), ['target', this.host.linkRefusal?.(rec)]]);
+    const refuse = first([['authority', this.set.resendAuthority(rec, role, position)], ['hold', hold.refused], ['target', this.host.linkBlocked?.(rec)], this.targetRule(rec.opcode, role), ['target', this.host.linkRefusal?.(rec)],
+      ['plan', this.set.neverHeld(rec.opcode, rec.args) ? null : this.host.resendRefusal?.(rec)]]);
     if (refuse) { this.attempted(rec, attempt, refuse); return { record: rec, refused: refuse.reason }; }
     this.transmit({ ...cmd, seq: this.nextSeq() }, rec, attempt);
     return { record: rec, refused: null };
@@ -271,7 +285,7 @@ export class Commanding<C extends CommandHeader> {
   verify(v: VerificationReport): CommandRecord {
     const now = this.host.now();
     // An instructor command that left the log is answered, but does not come back into it.
-    let rec = this.find(v.commandId) ?? this.dropped.get(v.commandId);
+    let rec = this.record(v.commandId);
     if (!rec) {
       rec = {
         commandId: v.commandId, name: '(not issued by this ground)', opcode: 0, args: {}, channel: 'operator', target: this.target, issuedAtMs: now, stage: 'sent', reason: null,

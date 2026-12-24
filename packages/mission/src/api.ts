@@ -335,7 +335,7 @@ export interface SysView {
   /** Rows in caution or warning, worst first, then profile order. */
   master: { count: number; unacked: number; ackedBy: Role | null; ackedAt: ConsolePosition | null; ackedAtMs: number | null;
     items: { mnemonic: string; blockId: string; blockLabel: string; level: 'caution' | 'warning'; since: number; text: string; acked: boolean }[] };
-  /** About the last 12 events, newest first. */
+  /** About the last 12 events, newest first. Only the instructor gets those about instructor commands. */
   events: SysEvent[];
 }
 
@@ -488,7 +488,7 @@ export interface View {
   parts: Record<string, Record<string, string>>;
   attitude: { q: [number, number, number, number]; stale: boolean; ageMs: number } | null;
   commands: CommandRecord[];
-  /** Command timeline, newest first, all commands of this target (operator and instructor), identical for every console. SET_FAULT is left out: the operator has to find a fault from its effects. */
+  /** Command timeline of this target, newest first. Instructor commands are only in the instructor's view, and there without SET_FAULT. */
   timeline: TimelineRow[];
   /** Set while commands to this target are on hold. */
   commandHold: CommandHold | null;

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SequenceCounter, encode } from '@klgs/mission-klsat/codec';
 import { Ground } from '../src/ground';
-import { listSessionSummaries } from '../src/sessionData';
+import { listSessionSummaries, writeCommandsCsv } from '../src/sessionData';
 import { Replay } from '../src/replay';
 
 const hello = JSON.parse(JSON.parse(readFileSync(join(__dirname, '../../../missions/klsat/protocol/hello-fixtures.json'), 'utf8')).find((f: { name: string }) => f.name === 'hello-sim-klsat-2').text);
@@ -33,13 +33,15 @@ describe('instructor activity in the operator records', () => {
     expect(g.sendSchedule('sim')).toBe(true); beacon();
     const view = () => g.snapshot('operator', 0, 'FLIGHT').view!;
     const events = () => (g as unknown as { events: { kind: string; detail?: { commandId?: number } }[] }).events;
+    const lost = () => { const { tm } = (g as unknown as { t: { sim: { tm: { sequenceGaps: number; packetsLost: number } } } }).t.sim; return [tm.sequenceGaps, tm.packetsLost]; };
+    const commandLog = () => view().sys.events.filter((e) => e.kind === 'CMD');
     const ping = () => { expect(g.handleMessage('operator', { type: 'command', name: 'PING' }, 'FLIGHT')).toBeNull(); const id = view().commandAudit[0].commandId; answer(id); return id; };
     const first = ping();
     const summary = async () => { const [s] = await listSessionSummaries(dir, g.missionId); return { packets: s.packets, bytes: s.bytes, source: s.source }; };
-    const counters = () => ({ interfaces: g.snapshot('operator', 0, 'FLIGHT').interfaces, packets: g.packetStore.list('sim'), gaps: view().linkGaps });
+    const counters = () => ({ interfaces: g.snapshot('operator', 0, 'FLIGHT').interfaces, packets: g.packetStore.list('sim'), gaps: lost() });
     await vi.waitFor(async () => expect((await summary()).packets).toBeGreaterThan(0));
     await new Promise((r) => setTimeout(r, 300));
-    const before = counters(), logged = await summary(), commands = view().commands, audit = view().commandAudit;
+    const before = counters(), logged = await summary(), commands = view().commands, audit = view().commandAudit, timeline = view().timeline, log = commandLog();
     const own = events().filter((e) => e.detail?.commandId === first);
     expect(own.map((e) => e.kind)).toEqual(['command_sent', 'verification', 'verification']);
 
@@ -51,6 +53,8 @@ describe('instructor activity in the operator records', () => {
 
     expect(view().commands).toEqual(commands);
     expect(view().commandAudit).toEqual(audit);
+    expect(view().timeline).toEqual(timeline);
+    expect(commandLog()).toEqual(log);
     expect(events()).toEqual(expect.arrayContaining(own));
     expect(events().length).toBeLessThanOrEqual(1000);
     expect(counters()).toEqual(before);
@@ -60,10 +64,14 @@ describe('instructor activity in the operator records', () => {
     expect(instructor.commands.filter((c) => c.channel === 'instructor')).toHaveLength(60);
     expect(instructor.commands[0]).toMatchObject({ name: 'SET_OVERRIDE', stage: 'completed' });
     expect(instructor.events.length).toBe(80);
+    // Also the answers to commands that left the log have their names for the instructor.
+    const told = g.snapshot('instructor', 0, 'FLIGHT').view!.sys.events.filter((e) => e.kind === 'CMD').map((e) => e.text);
+    expect(told.filter((t) => t.startsWith('Command '))).toEqual([]);
+    expect(told.filter((t) => t.startsWith('SET_OVERRIDE ')).length).toBeGreaterThan(0);
 
     // The operators' next answer counts no loss for the answers that were not theirs.
     ping();
-    expect(view().linkGaps).toEqual(before.gaps);
+    expect(lost()).toEqual(before.gaps);
     const interfaces = g.snapshot('operator', 0, 'FLIGHT').interfaces;
     expect(JSON.stringify(interfaces)).not.toBe(JSON.stringify(before.interfaces));
 
@@ -89,9 +97,42 @@ describe('a recorded answer to the instructor', () => {
     expect(status.packets).toBe(5);
     replay.seek(status.endMs); await replay.settled();
     expect(replay.current()!.fed).toBe(5);
-    const view = (g as unknown as { buildView(id: string): { linkGaps: unknown[] } }).buildView('replay');
-    expect(view.linkGaps).toEqual([]);
+    const { tm } = (g as unknown as { t: { replay: { tm: { sequenceGaps: number } } } }).t.replay;
+    expect(tm.sequenceGaps).toBe(0);
     expect(g.packetStore.list('replay').find((p) => p.apid === 9)!.count).toBe(4);
+    replay.close();
+  });
+});
+
+describe('instructor commands', () => {
+  it('are in no console of a trainee, no replay marker and no download', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'klgs-instructor-')); dirs.push(dir);
+    const { g, answer } = session(dir);
+    const say = (role: 'operator' | 'instructor', m: Parameters<Ground['handleMessage']>[1]) => { const why = g.handleMessage(role, m, 'FLIGHT'); answer(g.snapshot('instructor', 0, 'FLIGHT').instructor!.commands[0].commandId); return why; };
+    expect(say('operator', { type: 'command', name: 'PING' })).toBeNull();
+    expect(say('instructor', { type: 'override', channel: 0, value: 12, durationS: 60 })).toBeNull();
+    expect(say('instructor', { type: 'clear_override', channel: 0 })).toBeNull();
+    expect(say('instructor', { type: 'command', name: 'SET_GPS', gpsReceiver: true, gpsReal: false } as never)).toBeNull();
+    // A trainee's own try must not say what the instructor can do.
+    expect(g.handleMessage('operator', { type: 'override', channel: 0, value: 12, durationS: 60 }, 'FLIGHT')).not.toBeNull();
+    const secret = /SET_OVERRIDE|CLEAR_OVERRIDE|SET_GPS|SET_FAULT/;
+    const view = (role: 'operator' | 'instructor') => g.snapshot(role, 0, 'FLIGHT').view!;
+    for (const part of [view('operator').timeline, view('operator').sys.events]) {
+      expect(JSON.stringify(part)).toContain('PING');
+      expect(JSON.stringify(part)).not.toMatch(secret);
+    }
+    for (const part of [view('instructor').timeline, view('instructor').sys.events]) expect(JSON.stringify(part)).toMatch(/CLEAR_OVERRIDE/);
+
+    let csv = '';
+    await vi.waitFor(async () => { csv = ''; await writeCommandsCsv(dir, g.missionId, (c) => { csv += c; }); expect(csv).toContain('completed,PING'); });
+    await new Promise((r) => setTimeout(r, 300));
+    csv = ''; await writeCommandsCsv(dir, g.missionId, (c) => { csv += c; });
+    expect(csv).not.toMatch(secret);
+    expect(csv.trim().split('\n').slice(1).map((l) => l.split(',')[3]).filter((n) => n !== 'LIST_IMAGES')).toEqual(['PING', 'PING', 'PING']);
+
+    const replay = new Replay(g, dir, g.missionId);
+    expect(await replay.openSession(g.missionId)).toBeNull();
+    expect(replay.current()!.markers.filter((m) => m.kind === 'command').map((m) => m.text)).toEqual(['PING sent']);
     replay.close();
   });
 });
