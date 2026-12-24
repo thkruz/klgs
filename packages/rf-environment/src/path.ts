@@ -4,7 +4,7 @@
  * host's. Antenna gain, pattern, pointing, polarization, feed loss and ice are the antenna's and never charged here.
  */
 import type { Direction } from '@klgs/equipment';
-import { freeSpacePathLossDb, rainSlantPathLengthKmP618, specificRainAttenuationP838 } from 'rftk';
+import { crossPolarizationDiscriminationP618, freeSpacePathLossDb, P618_XPD_ELEVATION_RANGE_DEG, P618_XPD_FREQUENCY_RANGE_GHZ, rainSlantPathLengthKmP618, specificRainAttenuationP838 } from 'rftk';
 
 /** Below this the rain loss is taken as 0 dB: P.838-3 starts here. */
 const RAIN_MIN_FREQUENCY_HZ = 1e9;
@@ -67,6 +67,38 @@ export function rainLossDb(model: PathModel, frequencyHz: number, elevationDeg: 
   const specificDbPerKm = specificRainAttenuationP838({ frequencyGHz: frequencyHz / 1e9, rainRateMmPerH: rainRateMmH, elevationDeg, tiltDeg });
   const slantKm = rainSlantPathLengthKmP618({ rainHeightAboveStationKm: model.rainHeightKm, elevationDeg });
   return specificDbPerKm * slantKm * model.rainPathFactor(slantKm * Math.cos((elevationDeg * Math.PI) / 180), rainRateMmH);
+}
+
+/** The lower edge of extended C-band. The scaling rule is printed from 4 GHz up; between the two it is carried on (assumed). */
+const RAIN_XPD_MIN_FREQUENCY_HZ = 3.4e9;
+
+export interface RainXpdInput {
+  frequencyHz: number;
+  elevationDeg: number;
+  /** Polarization tilt from horizontal, degrees; 45 for circular (`rainTiltDeg`). */
+  tiltDeg: number;
+  /** Rain attenuation of the wanted polarization on this path at a frequency, dB. Below 6 GHz it is asked at 6 GHz. */
+  rainAttenuationDb: (frequencyHz: number) => number;
+}
+
+/**
+ * Cross-polar discrimination that rain leaves a carrier, dB: ITU-R P.618-14 section 4.1, equation 76, and below 6 GHz the
+ * value of 6 GHz scaled with equation 79. Section 4.2 takes this value as the mean for a given attenuation, which is how
+ * it is used here for the rain of the moment. Raindrops are taken to fall without a spread of their canting angle, which gives the
+ * lowest value, and the ice term is left out because it depends on a share of time. Above 60 degrees of elevation the
+ * value of 60 degrees holds. Undefined without rain, below 3.4 GHz and above 55 GHz.
+ */
+export function rainXpdDb({ frequencyHz, elevationDeg, tiltDeg, rainAttenuationDb }: RainXpdInput): number | undefined {
+  const [minGHz, maxGHz] = P618_XPD_FREQUENCY_RANGE_GHZ, minHz = minGHz * 1e9;
+  if (!(elevationDeg > 0) || !(frequencyHz >= RAIN_XPD_MIN_FREQUENCY_HZ) || frequencyHz > maxGHz * 1e9) return undefined;
+  const methodHz = Math.max(frequencyHz, minHz), attenuationDb = rainAttenuationDb(methodHz);
+  if (!(attenuationDb > 0)) return undefined;
+  const { xpdRainDb } = crossPolarizationDiscriminationP618({
+    rainAttenuationDb: attenuationDb, frequencyGHz: methodHz / 1e9, elevationDeg: Math.min(elevationDeg, P618_XPD_ELEVATION_RANGE_DEG[1]), tiltDeg,
+    // The share of time enters only the ice term, which is not used.
+    percent: 1, cantingSigmaDeg: 0,
+  });
+  return Math.max(0, xpdRainDb - 20 * Math.log10(frequencyHz / methodHz));
 }
 
 /** Loss of a path at one emitted frequency. */

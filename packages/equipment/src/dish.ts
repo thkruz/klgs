@@ -15,6 +15,7 @@ import {
   wavelengthM,
 } from 'rftk';
 import type { DishConfig } from './antenna-config';
+import { dbToLinearPower, linearPowerToDb } from './db';
 import type { RfCarrier } from './units';
 
 export type Handedness = 'LHCP' | 'RHCP';
@@ -109,16 +110,19 @@ export function pointingLossDb(config: DishConfig, offAxisDeg: number, frequency
 
 /**
  * Polarization mismatch, dB. `skewDeg` is the angle between a linear carrier and the feed. `handedness` is the port in
- * use on a circular feed; undefined is a feed with a port for each hand.
+ * use on a circular feed; undefined is a feed with a port for each hand. `rainXpdDb` is what rain leaves of the carrier's
+ * discrimination. It adds, as power, to what reaches the port of the other hand, and costs the port of its own hand nothing here.
  */
-export function polarizationMismatchDb(config: DishConfig, carrier: RfCarrier['polarization'], skewDeg: number, handedness?: Handedness): number {
+export function polarizationMismatchDb(config: DishConfig, carrier: RfCarrier['polarization'], skewDeg: number, handedness?: Handedness, rainXpdDb?: number): number {
   const antennaCircular = config.polType === 'circular';
   const signalCircular = carrier === 'RHCP' || carrier === 'LHCP';
   if (antennaCircular && signalCircular) {
     const crossLossDb = config.circularCrossPolLossDb ?? config.xpdDb ?? 30;
     // A feed that rejects the other hand by 3 dB or less is in effect linear
     const axialRatio = crossLossDb > linearOnCircularLossDb() ? axialRatioFromOppositeHandLossDb(crossLossDb) : Number.POSITIVE_INFINITY;
-    return circularPolarizationLossDb({ axialRatio, hand: handedness === undefined || handedness === carrier ? 'matched' : 'opposite' });
+    const isMatched = handedness === undefined || handedness === carrier;
+    const lossDb = circularPolarizationLossDb({ axialRatio, hand: isMatched ? 'matched' : 'opposite' });
+    return isMatched || rainXpdDb === undefined ? lossDb : Math.max(0, -linearPowerToDb(dbToLinearPower(-lossDb) + dbToLinearPower(-rainXpdDb)));
   }
   if (antennaCircular || signalCircular) return linearOnCircularLossDb();
   return linearPolarizationLossWithXpdDb({ skewDeg, xpdDb: config.xpdDb ?? 30 });

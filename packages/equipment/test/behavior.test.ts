@@ -346,6 +346,20 @@ describe('Omt', () => {
     expect(rxAt('r', unit).power).toBeCloseTo(-95 - unit.state.crossPolIsolation, 9);
   });
 
+  it('lets rain lower the isolation of a carrier, and only of that one', () => {
+    const unit = new Omt(context().ctx), input = omtInput();
+    unit.update(input);
+    const h = rxAt('h', unit).power, v = rxAt('v', unit).power;
+    const share = (xpdDb: number) => 10 ** (-xpdDb / 10);
+    // Feed angle 0 and the carrier along the other port: all that arrives is leakage.
+    const sig = { polarization: 'H' as const, rotation: 0 };
+    expect(unit.rxLinearCoupling({ ...sig, rainXpdDb: 15 })).toBeCloseTo(share(30) + share(unit.state.crossPolIsolation) + share(15), 12);
+    input.rxCarriers = input.rxCarriers.map((c) => (c.signalId === 'h' ? { ...c, rainXpdDb: 10 } : c));
+    unit.update(input);
+    expect(rxAt('h', unit).power).toBeGreaterThan(h);
+    expect(rxAt('v', unit).power).toBe(v);
+  });
+
   it('charges excess receive loss above the built value and all of the transmit loss', () => {
     const unit = new Omt(context().ctx);
     const input = omtInput();

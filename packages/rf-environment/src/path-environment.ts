@@ -3,7 +3,7 @@
  * isotropic antenna there receives, and it gives the same path losses to the noise model and to the uplink.
  */
 import type { AntennaArrival, AntennaNoiseInput, Direction, EquipmentContext, RfCarrier } from '@klgs/equipment';
-import { type PathGeometry, type PathLoss, type PathModel, pathLoss, rainLossDb, rainTiltDeg } from './path';
+import { type PathGeometry, type PathLoss, type PathModel, pathLoss, rainLossDb, rainTiltDeg, rainXpdDb } from './path';
 import { type FadingAntenna, PathFading, type PathFadingConfig, type PathFadingSaved } from './path-fading';
 
 export interface PathEnvironmentConfig extends PathModel {
@@ -73,7 +73,8 @@ export class PathEnvironment {
       .filter((source) => source.kind === 'surface' || source.direction.elDeg > 0)
       .flatMap((source) =>
         source.carriers.map((carrier) => {
-          const loss = this.pathLoss(source, carrier.frequency, rainTiltDeg(carrier.polarization, carrier.rotation));
+          const tiltDeg = rainTiltDeg(carrier.polarization, carrier.rotation), loss = this.pathLoss(source, carrier.frequency, tiltDeg);
+          const xpdDb = source.kind === 'space' ? this.rainXpdDb(carrier.frequency, source.direction.elDeg, tiltDeg) : undefined;
           const fadeDb = source.kind === 'space' ? this.fading?.step(source.id, carrier.frequency, source.direction.elDeg, antenna) : undefined;
           return {
             sourceId: source.id,
@@ -84,6 +85,7 @@ export class PathEnvironment {
               ...carrier,
               frequency: (carrier.frequency * source.dopplerFactor) as RfCarrier['frequency'],
               power: (carrier.power - loss.totalDb - (fadeDb ?? 0)) as RfCarrier['power'],
+              ...(xpdDb === undefined ? {} : { rainXpdDb: xpdDb }),
             },
           };
         }),
@@ -93,6 +95,12 @@ export class PathEnvironment {
   /** Loss at the current rain rate, for narrowing, readouts and planning. Changes nothing. */
   pathLoss(path: Omit<PathSource, 'carriers'>, frequencyHz: number, tiltDeg?: number): PathLoss {
     return pathLoss(this.config, path, frequencyHz, this.rainRateMmH, tiltDeg);
+  }
+
+  /** Cross-polar discrimination that the current rain leaves a carrier on a path at this elevation, dB. Undefined without rain. */
+  rainXpdDb(frequencyHz: number, elevationDeg: number, tiltDeg: number): number | undefined {
+    const el = Math.max(this.config.minElevationDeg, elevationDeg);
+    return rainXpdDb({ frequencyHz, elevationDeg: el, tiltDeg, rainAttenuationDb: (hz) => rainLossDb(this.config, hz, el, this.rainRateMmH, tiltDeg) });
   }
 
   /**

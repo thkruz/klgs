@@ -174,14 +174,15 @@ export class Omt {
 
   /**
    * Share of a linear carrier that reaches the receive port: cos^2(psi - theta) + L sin^2(psi - theta), with psi the
-   * carrier's angle (rotation, plus 90 degrees for V), theta the port angle and L the leakage of antenna and unit
-   * together (Maral and Bousquet, polarization mismatch).
+   * carrier's angle (rotation, plus 90 degrees for V), theta the port angle and L the leakage of antenna, unit and rain
+   * together, added as powers (Maral and Bousquet, polarization mismatch).
    */
-  rxLinearCoupling(sig: { polarization: Polarization; rotation?: number }): number {
+  rxLinearCoupling(sig: { polarization: Polarization; rotation?: number; rainXpdDb?: number }): number {
     const feed = this.input?.antenna?.polarizationDeg ?? 0;
     const psi = (sig.rotation ?? feed) + (sig.polarization === 'V' ? 90 : 0);
     const theta = feed + this.rxPortOffsetDeg;
-    const leak = dbToLinearPower(-(this.input?.antenna?.xpdDb ?? 30)) + dbToLinearPower(-this.state.crossPolIsolation);
+    const leak = dbToLinearPower(-(this.input?.antenna?.xpdDb ?? 30)) + dbToLinearPower(-this.state.crossPolIsolation)
+      + (sig.rainXpdDb === undefined ? 0 : dbToLinearPower(-sig.rainXpdDb));
     const xpdEffDb = -linearPowerToDb(leak);
     // rftk rejects a negative XPD and a non-finite angle. Those keep the direct sum.
     if (Number.isFinite(psi - theta) && Number.isFinite(xpdEffDb) && xpdEffDb >= 0) {

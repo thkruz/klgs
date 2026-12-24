@@ -154,7 +154,7 @@ export class Antenna {
   private polarizationLossDb(carrier: RfCarrier, polarizationDeg: number): number {
     if (dish.isAngleCoupled(this.config, carrier.polarization)) return 0;
     const skew = Math.abs((carrier.rotation ?? 0) - polarizationDeg);
-    return dish.polarizationMismatchDb(this.config, carrier.polarization, skew, this.state.circularHandedness);
+    return dish.polarizationMismatchDb(this.config, carrier.polarization, skew, this.state.circularHandedness, carrier.rainXpdDb);
   }
 
   /** Feed loss plus ice, dB: between the aperture and the LNA, or the amplifier on transmit. */
