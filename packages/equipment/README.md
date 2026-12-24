@@ -139,5 +139,5 @@ enable, use a directive. Writing `state.isHpaEnabled = false` does not cancel it
 `RfChain` runs one antenna's equipment in signal order: transmit modems, front end, receive modems. A station with several antennas has one chain for each. The antenna itself stays outside, because its input comes from the site.
 
 - Update the antenna first and pass its carriers and noise to `chain.update`.
-- `update` returns what the modems finished, with their place in the list.
+- `update` returns what the devices reported: `modulator` and `receiveModem` events with the modem's place in its list, and `frontEnd` events such as an amplifier trip.
 - `hasModemSupply: false` stops every carrier and lock. A transmit modem keeps its settings and sends again when the supply returns. It does not start up again.
