@@ -7,7 +7,7 @@ import {
 } from '@klgs/mission-klsat/codec';
 import { apidName } from '@klgs/mission-klsat/layout';
 import type { Command, Gps, Housekeeping, ImageChunk, ImageListEntry, Packet, Verification } from '@klgs/mission-klsat/codec';
-import { DEFAULT_POWER, buildDemoSchedule, buildEnduranceSchedule, timerFixtureSchedule, DEFAULT_STATION } from '@klgs/passes';
+import { DEFAULT_POWER, buildDemoSchedule, buildEnduranceSchedule, timerFixtureSchedule, DEFAULT_STATION, FIRST_SITE_ID } from '@klgs/passes';
 import type { DemoResult, Schedule, ScheduleMeta, Station } from '@klgs/passes';
 import type {
   Band, ChannelFull, ChannelView, ClientMessage, CommandRecord, HistoryPoint, ImageInfo, ImageListStatus, InstructorView, Role,
@@ -65,7 +65,7 @@ import { LinkSecurity, PROCEDURE_APID, markOf, restore } from './linkSecurity';
 import { MAP, SpaceLink, isCadu, filterCadus, tellCltu } from './spaceLink';
 import type { CaduFilter, CltuListener, LinkOutcome } from './spaceLink';
 import type { LinkDirection } from './radioLink';
-import { RadioLink } from './radioLink';
+import { RadioLink, joinContacts } from './radioLink';
 import { TrackingRecorder } from './trackingRecorder';
 import { MarginLog } from './marginLog';
 import type { LinkMargin } from './marginLog';
@@ -432,7 +432,7 @@ export class Ground implements ReplayHost {
     for (const id of ['sim', 'phone'] as const) {
       const rec = r.sent[id];
       if (!rec) continue;
-      this.t[id].scheduleSent = { sentAtMs: rec.sentAtMs, ackAtMs: rec.ackAtMs, missionId: rec.missionId, schedule: rec.schedule, contactsBefore: rec.contactsBefore, runningSinceUtcMs: rec.runningSinceUtcMs };
+      this.t[id].scheduleSent = { sentAtMs: rec.sentAtMs, ackAtMs: rec.ackAtMs, missionId: rec.missionId, schedule: rec.schedule, contactsBefore: rec.contactsBefore, siteContactsBefore: rec.siteContactsBefore, runningSinceUtcMs: rec.runningSinceUtcMs };
       // The craft's mission clock started when it received the schedule; the first housekeeping packet after the reconnect replaces this estimate.
       this.t[id].clockAnchor = { realMs: rec.sentAtMs, missionS: 0 };
     }
@@ -911,8 +911,12 @@ export class Ground implements ReplayHost {
 
   /** For each schedule that this ground makes, so that it has a pass list for every site. */
   private furtherStations() { const { furtherSites } = this.opts; return furtherSites?.length ? { furtherStations: furtherSites.map(({ id, station }) => ({ id, station })) } : {}; }
-  /** Newest first, of all sites. */
-  private contactsOf(s: TargetState, max?: number) { return s.radio ? s.radio.contacts(max) : s.contacts.records(max); }
+  /** Newest first, of all sites. After a restart the further sites are in the saved state until the craft connects. */
+  private contactsOf(s: TargetState, max?: number): ContactRecord[] {
+    if (s.radio) return s.radio.contacts(max);
+    const further = Object.entries(s.radioSaved?.sites ?? {}).map(([id, saved]) => ({ id, contacts: new ContactRecorder(saved.contacts) }));
+    return joinContacts([{ id: this.scheduleMeta.sites?.[0]?.id ?? FIRST_SITE_ID, contacts: s.contacts }, ...further], max);
+  }
 
   /** Goes on with the station of the earlier run, if there is one. */
   private newRadio(s: TargetState, craft: CraftRadio): RadioLink {

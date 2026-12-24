@@ -39,6 +39,13 @@ interface Now { craft: CraftState; geometry: LinkGeometry; link: LinkState; stat
 /** The contacts of each site have their own range of numbers, so a number names one contact of one site. */
 const CONTACT_RANGE = 1_000_000;
 
+/** The contacts of all sites, newest first. With several sites each says which one it is. */
+export function joinContacts(sites: readonly { id: string; contacts: ContactRecorder }[], max = CONTACTS_KEPT): ContactRecord[] {
+  if (sites.length === 1) return sites[0]!.contacts.records(max);
+  const startMs = (c: ContactRecord) => c.predicted?.aosMs ?? c.measured.aosMs ?? 0;
+  return sites.flatMap((u) => u.contacts.records(max).map((c) => ({ ...c, site: u.id }))).sort((a, b) => startMs(b) - startMs(a)).slice(0, max);
+}
+
 /** One site with what is its own: equipment, path to the craft, contact record and the noise at its receiver. */
 interface Unit { id: string; site: StationSite; path: SitePath; contacts: ContactRecorder; noiseDownDb: number }
 
@@ -64,9 +71,7 @@ export class RadioLink {
   get missionTimeMs() { return this.unit.site.missionTimeMs; }
   /** The contacts of all sites, newest first. With several sites each says which one it is. */
   contacts(max = CONTACTS_KEPT): ContactRecord[] {
-    if (this.units.length === 1) return this.unit.contacts.records(max);
-    const startMs = (c: ContactRecord) => c.predicted?.aosMs ?? c.measured.aosMs ?? 0;
-    return this.units.flatMap((u) => u.contacts.records(max).map((c) => ({ ...c, site: u.id }))).sort((a, b) => startMs(b) - startMs(a)).slice(0, max);
+    return joinContacts(this.units, max);
   }
   /** The answer counts at every site that sent the command. */
   commandAnswered(commandId: number, isRejected: boolean) { for (const u of this.units) u.contacts.commandAnswered(commandId, isRejected); }

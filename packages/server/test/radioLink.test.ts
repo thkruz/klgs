@@ -569,7 +569,14 @@ describe('a second ground site in a ground session', () => {
     expect(r.g.passRecord('sim')!.contacts).toEqual(contacts);
     r.g.handleMessage('instructor', { type: 'schedule_send' } as never);
     expect(r.g.passRecord('sim')!.contacts!.filter((c) => !c.open)).toEqual([]);
-    r.g.close(); const second = make(true, { dir: r.dir, utcMs: r.now() }, two);
+    const before = r.snap('operator').view!.contacts; r.g.close();
+    // The spacecraft has not connected yet, so the further site exists only in the saved state.
+    const waiting = new Ground({ sessionsDir: r.dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: r.now, ...two });
+    waiting.handleMessage('instructor', { type: 'select', target: 'sim' } as never);
+    expect(waiting.passRecord('sim')!.contacts!.filter((c) => !c.open)).toEqual([]);
+    expect(waiting.snapshot('operator', 0, 'FLIGHT').view!.contacts).toEqual(before);
+    waiting.close();
+    const second = make(true, { dir: r.dir, utcMs: r.now() }, two);
     second.state(second.now());
     expect(radiating(second)).toEqual([WS]); expect(second.snap().view!.contacts!.find((c) => c.id === own.id)).toEqual(own);
     expect(second.g.passRecord('sim')!.contacts!.filter((c) => !c.open)).toEqual([]);
