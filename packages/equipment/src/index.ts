@@ -16,6 +16,8 @@ export * from './frame-decoder';
 export * from './gpsdo';
 export * from './ground-noise';
 export * from './hpa';
+export type * from './hpa-protection';
+export type * from './hpa-warmup';
 export * from './if-filter';
 export * from './link-encryptor';
 export * from './lnb';

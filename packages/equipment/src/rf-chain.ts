@@ -1,16 +1,17 @@
 /** One antenna's RF chain: transmit modems, front end and receive modems, run in one fixed order. A station has one or more. */
 import type { Modulator, ModulatorEvent, ModulatorMemory, ModulatorState } from './modulator';
 import type { ReceiveModem, ReceiveModemEvent, ReceiveModemMemory, ReceiveModemState } from './receive-modem';
-import type { RfFrontEnd, RfFrontEndInput, RfFrontEndSnapshot } from './rf-front-end';
+import type { RfFrontEnd, RfFrontEndEvent, RfFrontEndInput, RfFrontEndSnapshot } from './rf-front-end';
 
 export interface RfChainInput extends Omit<RfFrontEndInput, 'transmit'> {
   /** The plant supplies the modems. */
   hasModemSupply: boolean;
 }
 
-/** `index` is the modem's place in its list. */
+/** What a device reported, in signal order. `index` is the modem's place in its list. */
 export type RfChainEvent =
   | { device: 'modulator'; index: number; event: ModulatorEvent }
+  | { device: 'frontEnd'; event: RfFrontEndEvent }
   | { device: 'receiveModem'; index: number; event: ReceiveModemEvent };
 
 export interface RfChainSnapshot {
@@ -32,13 +33,14 @@ export class RfChain {
     readonly receiveModems: readonly ReceiveModem[] = []
   ) {}
 
-  /** Advances the chain by one 1/60 s step, in signal order. Returns what the modems finished. */
+  /** Advances the chain by one 1/60 s step, in signal order. Returns what the devices reported. */
   update({ hasModemSupply, ...input }: RfChainInput): RfChainEvent[] {
     const events: RfChainEvent[] = [];
     this.modulators.forEach((m, index) => {
       for (const event of m.update()) events.push({ device: 'modulator', index, event });
     });
-    this.frontEnd.update({ ...input, transmit: transmitCarriers(hasModemSupply ? this.modulators : []) });
+    const transmit = transmitCarriers(hasModemSupply ? this.modulators : []);
+    for (const event of this.frontEnd.update({ ...input, transmit })) events.push({ device: 'frontEnd', event });
     const line = this.frontEnd.receiveLine();
     this.receiveModems.forEach((m, index) => {
       const event = m.update({ hasSupply: hasModemSupply, line });
