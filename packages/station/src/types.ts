@@ -85,6 +85,8 @@ export interface StationEquipmentView {
     generator: 'stopped' | 'starting' | 'running';
     batteryPercent: number;
     equipmentPowered: boolean;
+    /** The named loads behind the UPS. Only at a site that has them. */
+    loads?: { name: string; on: boolean }[];
   };
   /** Where the encoders say the dish points. `other`: a mode that no operator message sets. */
   dish: { mode: 'track' | 'stow' | 'other'; azDeg: number; elDeg: number; moving: boolean; conditions: string[] };
