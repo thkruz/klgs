@@ -10,6 +10,12 @@ export interface Station {
 }
 /** Default ground station: NASA Wallops Island, Virginia, a public site. Pass another Station to plan for a different one. */
 export const DEFAULT_STATION: Station = { name: 'Wallops Island, VA', latDeg: 37.94, lonDeg: -75.46, altM: 10, maskDeg: 5 };
+/**
+ * A second public site as an example of a network: NASA White Sands Complex, New Mexico. Position from the NASA Goddard
+ * ILRS site page of its White Sands station (https://ilrs.gsfc.nasa.gov/network/stations/inactive/LLCD_general.html),
+ * rounded. The elevation mask is assumed to be that of the first site.
+ */
+export const WHITE_SANDS_STATION: Station = { name: 'White Sands, NM', latDeg: 32.54, lonDeg: -106.61, altM: 1440, maskDeg: 5 };
 
 export type SunState = 'umbra' | 'penumbra' | 'sunlit';
 export const SUN_CODE: Record<SunState, 0 | 1 | 2> = { umbra: 0, penumbra: 1, sunlit: 2 };

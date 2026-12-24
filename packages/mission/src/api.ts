@@ -406,6 +406,18 @@ export interface RadioView {
   dopplerHz: number | null;
 }
 
+/** One of several ground sites, as far as the ground itself can know it. */
+export interface SiteView {
+  id: string; name: string;
+  /** The selected site: it transmits, and the station views and commands are about it. */
+  radiates: boolean;
+  state: RadioView['state'];
+  marginDb: number | null;
+  dish: RadioView['dish'];
+  /** The pass in progress or the next one, from the site's own prediction. Times are mission time in UTC. */
+  pass: { aosMs: number; losMs: number; maxElevationDeg: number } | null;
+}
+
 /** A pass with recorded tracking data, as `/api/tracking` lists it. Times are mission time in UTC. */
 export interface TrackingPass {
   id: string;

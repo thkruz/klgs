@@ -145,6 +145,16 @@ FLIGHT, COMMS and the instructor can operate the station. The server checks ever
 - A stowed dish, or one on its way to or from stow, does not radiate. The output is held back and the switches stay as they are. The transmit chain has the condition `transmit.dish-stow` and the transmit function reads `configured`. A return from stow ends when the dish is within 1 degree of the track (assumed), or at once when there is no prediction to come back to. Normal tracking inhibits nothing.
 - The view field `stationEquipment` shows the transmit chain, the site power, the dish and the rain gauge. It shows a dead device but not the reason. The faults and the real rain rate are in `instructor.stationTruth` only.
 
+## Several sites
+
+One control center can use several sites for one spacecraft. All of them follow it and receive. Only the selected one transmits, and the station views and commands are about it.
+
+- The schedule builders of `packages/passes` take `furtherStations`. The AOS and LOS events are then the contacts of all sites together; overlapping or touching contacts become one. `station` and `passes` of the schedule description stay those of the first site, and `sites` lists every site with its passes. `WHITE_SANDS_STATION` is an example of a second site.
+- `RadioLink` in `packages/server` takes the further sites with their equipment configuration. Positions and passes come from the schedule by id. Each site has its own equipment, random numbers and contact record, and the saved state keeps them and the selection.
+- `selectSite` hands over. `siteViews` gives for each site what the ground can know: signal, margin, dish and the next pass.
+- A frame arrives on the ground if at least one site receives it, with one draw against the combined chance. The symbol error rate is that of the best site, which ignores the small gain of combining. Extra noise on the downlink is local to the selected site's receiver.
+- The server does not offer this yet.
+
 ## Contact record
 
 `ContactRecorder` in `packages/station` writes down each contact. The run file keeps the last 50. The view field `contacts` has the last 10, newest first. A record that still runs has `open: true`.
