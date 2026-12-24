@@ -248,6 +248,14 @@ describe('ServingSatelliteScheduler gap reasons', () => {
     expect(ok.segments.length).toBe(1);
   });
 
+  it('gives a satellite due north an azimuth below 360', () => {
+    for (let el = 5; el < 85; el += 5) {
+      const { segments } = ServingSatelliteScheduler.schedule({ terminal, positions: synthetic({ 1: () => ({ az: 0, el, rng: 700 }) }), start: at(0), end: at(2) });
+
+      expect(segments[0].startAz).toBeLessThan(360);
+    }
+  });
+
   it('prefers a mask failure over a scan failure over a range failure when each is the only cause', () => {
     const scanOnly = (az: number, el: number) => !(el > 25 && az >= 0);
 

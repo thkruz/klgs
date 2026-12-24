@@ -1,9 +1,6 @@
 // Moved from ootk 8.5.0 (AGPL-3.0-or-later), which keeps the visibility and orbit math.
-import { calculateFspl, ValidationError } from 'ootk';
-import type { Antenna, GroundObject, Hertz, HorizonProfile, Kilometers, PositionSource, SkyUsageGrid } from 'ootk';
-
-const DEG2RAD = Math.PI / 180;
-const RAD2DEG = 180 / Math.PI;
+import { calculateFspl, ecef2rae, ValidationError } from 'ootk';
+import type { Antenna, Degrees, GroundObject, Hertz, HorizonProfile, Kilometers, LlaVec3, PositionSource, SkyUsageGrid } from 'ootk';
 
 /** Built-in selection strategies of {@link ServingSatelliteScheduler}. */
 export enum ServingStrategy {
@@ -276,13 +273,9 @@ class Run_ {
   private readonly o_: ServingSchedulerOptions;
   private readonly src_: PositionSource;
   private readonly n_: number;
-  private readonly gx_: number;
-  private readonly gy_: number;
-  private readonly gz_: number;
-  private readonly rowE_: [number, number, number];
-  private readonly rowN_: [number, number, number];
-  private readonly rowU_: [number, number, number];
-  private readonly sinThr_: number;
+  private readonly site_: LlaVec3<Degrees, Kilometers>;
+  /** Lowest elevation at which a satellite can be usable, degrees. */
+  private readonly coneEl_: number;
   private readonly minEl_: number;
   private readonly floor_: number;
   private readonly stepMs_: number;
@@ -313,22 +306,7 @@ class Run_ {
     this.src_ = o.positions;
     this.n_ = o.positions.ids.length;
     this.validate_();
-    const ecef = o.terminal.ecef();
-
-    this.gx_ = ecef.x;
-    this.gy_ = ecef.y;
-    this.gz_ = ecef.z;
-    // ECF -> ENU rotation, computed once (same rows as ecef2enu, geodetic latitude).
-    const lat = o.terminal.lat * DEG2RAD;
-    const lon = o.terminal.lon * DEG2RAD;
-    const sl = Math.sin(lat);
-    const cl = Math.cos(lat);
-    const so = Math.sin(lon);
-    const co = Math.cos(lon);
-
-    this.rowE_ = [-so, co, 0];
-    this.rowN_ = [-sl * co, -sl * so, cl];
-    this.rowU_ = [cl * co, cl * so, sl];
+    this.site_ = { lat: o.terminal.lat, lon: o.terminal.lon, alt: o.terminal.alt };
     this.minEl_ = o.minElevation ?? 0;
     let thr = Math.min(0, this.minEl_);
 
@@ -337,7 +315,7 @@ class Run_ {
         thr = Math.min(thr, p.el);
       }
     }
-    this.sinThr_ = Math.sin(thr * DEG2RAD);
+    this.coneEl_ = thr;
     this.floor_ = o.antennaGainFloorDbi ?? 0;
     this.isScan_ = !!o.antenna && typeof (o.antenna as { isWithinScan?: unknown }).isWithinScan === 'function';
     this.stepMs_ = Math.round((o.sampleStepSec ?? 1) * 1000);
@@ -389,12 +367,7 @@ class Run_ {
 
   // ---------- geometry ----------
 
-  /**
-   * @param alwaysAzimuth - Compute `az` even when the cone prefilter rejects the satellite. The
-   *   serving satellite needs it, since its segment end records the azimuth as it sets; the bulk
-   *   scan skips it to keep the prefilter cheap.
-   */
-  private assess_(x: number, y: number, z: number, a: Assessment, alwaysAzimuth = false): Assessment {
+  private assess_(x: number, y: number, z: number, a: Assessment): Assessment {
     a.inCone = false;
     a.usable = false;
     a.maskFail = false;
@@ -403,24 +376,15 @@ class Run_ {
     if (Number.isNaN(x) || Number.isNaN(y) || Number.isNaN(z)) {
       return a;
     }
-    const dx = x - this.gx_;
-    const dy = y - this.gy_;
-    const dz = z - this.gz_;
-    const rng = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const u = this.rowU_[0] * dx + this.rowU_[1] * dy + this.rowU_[2] * dz;
+    const rae = ecef2rae(this.site_, { x: x as Kilometers, y: y as Kilometers, z: z as Kilometers });
 
-    a.rng = rng;
-    a.el = Math.asin(Math.max(-1, Math.min(1, u / rng))) * RAD2DEG;
-    // Cheap cone test before the horizontal components and atan2.
-    if (u < this.sinThr_ * rng) {
-      if (alwaysAzimuth) {
-        a.az = this.azimuth_(dx, dy, dz);
-      }
-
+    a.rng = rae.rng;
+    a.az = mod_(rae.az, 360); // ootk can return 360 for north
+    a.el = rae.el;
+    if (rae.el < this.coneEl_) {
       return a;
     }
     a.inCone = true;
-    a.az = this.azimuth_(dx, dy, dz);
     const o = this.o_;
     let floor = this.minEl_;
 
@@ -428,7 +392,7 @@ class Run_ {
       floor = Math.max(floor, o.horizon.elevationAt(a.az));
     }
     a.maskFail = a.el < floor;
-    a.rangeFail = o.maxRange !== undefined && rng > o.maxRange;
+    a.rangeFail = o.maxRange !== undefined && rae.rng > o.maxRange;
     if (o.antenna) {
       a.scanFail = this.isScan_
         ? !(o.antenna as unknown as { isWithinScan(az: number, el: number): boolean }).isWithinScan(a.az, a.el)
@@ -457,18 +421,10 @@ class Run_ {
     }
   }
 
-  /** Azimuth (deg, 0-360) of an ECF offset from the ground site. */
-  private azimuth_(dx: number, dy: number, dz: number): number {
-    const e = this.rowE_[0] * dx + this.rowE_[1] * dy;
-    const nn = this.rowN_[0] * dx + this.rowN_[1] * dy + this.rowN_[2] * dz;
-
-    return mod_(Math.atan2(e, nn) * RAD2DEG, 360);
-  }
-
   private assessOne_(idx: number, tMs: number): Assessment {
     this.subset_(tMs, [idx], this.one_);
 
-    return this.assess_(this.one_[0], this.one_[1], this.one_[2], this.lastA_, true);
+    return this.assess_(this.one_[0], this.one_[1], this.one_[2], this.lastA_);
   }
 
   private fullEval_(tMs: number): FullEval {
