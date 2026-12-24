@@ -1,5 +1,6 @@
 export * from './types';
 export * from './ground-station';
+export * from './station-site';
 export { STEPS_PER_SECOND } from './front-end';
 export * from './contact-recorder';
 export { planAzimuthTurn, unwrapAzimuth } from './cable-wrap';
