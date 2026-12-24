@@ -47,6 +47,16 @@ describe('the operator at the station', () => {
     expect(back.dish.elDeg).toBeCloseTo(40, 1); expect(back.dish.azDeg).toBeCloseTo(direction(T0 + 121_000).azDeg, 1); expect(back.hasSignal).toBe(true);
   });
 
+  it('keeps working when the dish swings past the zenith', () => {
+    const { station, run } = rig(); run(1000); station.setDishMode('stow');
+    let el = 0; while (el < 89) el = run(100).dish.elDeg;
+    // It still rises, and brakes past the top.
+    station.setDishMode('track');
+    const highest = Math.max(...Array.from({ length: 40 }, () => run(100).dish.elDeg));
+    expect(highest).toBeGreaterThan(90); expect(highest).toBeLessThan(93);
+    expect(run(60_000)).toMatchObject({ hasSignal: true });
+  });
+
   it('can switch a device while it has no power, and finds the switch so when the power returns', () => {
     const { station, run } = rig(); run(1000); run(1000, { isPlantPowered: false });
     station.setSwitch('hpa', false);

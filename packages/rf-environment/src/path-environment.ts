@@ -105,13 +105,15 @@ export class PathEnvironment {
 
   /** The elevation, and gas and rain along boresight, for `Antenna.systemNoise`. The host adds `receiverK` and `aggregateK`. */
   noiseInput(boresight: Direction, frequencyHz: number, tiltDeg?: number): AntennaNoiseInput {
-    const elevationDeg = Math.max(this.config.minElevationDeg, boresight.elDeg);
+    // A dish can swing past the zenith. It then looks at the sky on the other side, and the loss models end at 90 degrees.
+    const elDeg = boresight.elDeg > 90 ? 180 - boresight.elDeg : boresight.elDeg;
+    const elevationDeg = Math.max(this.config.minElevationDeg, elDeg);
     return {
       frequencyHz,
-      elevationDeg: boresight.elDeg,
+      elevationDeg: elDeg,
       gasAttenuationDb: this.config.gasLossDb(frequencyHz, elevationDeg),
       rainAttenuationDb: rainLossDb(this.config, frequencyHz, elevationDeg, this.rainRateMmH, tiltDeg),
-      carrierRainAttenuationDb: rainLossDb(this.config, frequencyHz, boresight.elDeg, this.rainRateMmH, tiltDeg),
+      carrierRainAttenuationDb: rainLossDb(this.config, frequencyHz, elDeg, this.rainRateMmH, tiltDeg),
     };
   }
 

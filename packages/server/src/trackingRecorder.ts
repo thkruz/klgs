@@ -99,7 +99,7 @@ export class TrackingRecorder {
   list(): TrackingPass[] {
     return this.passes.filter((p) => p.samples.length).map((p) => ({
       id: p.id, target: p.target, startUtcMs: p.samples[0].utcMs, endUtcMs: p.samples.at(-1)!.utcMs, samples: p.samples.length,
-      maxElevationDeg: p.samples.reduce((max, s) => Math.max(max, s.elDeg), -90),
+      maxElevationDeg: p.samples.reduce((max, s) => Math.max(max, Math.min(90, s.elDeg)), -90),
     }));
   }
 

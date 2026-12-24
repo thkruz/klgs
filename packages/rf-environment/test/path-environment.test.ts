@@ -122,6 +122,12 @@ describe('PathEnvironment', () => {
     expect(env.noiseInput({ azDeg: 0, elDeg: -1 }, 8.2e9).carrierRainAttenuationDb).toBe(0);
   });
 
+  it('looks at the same sky from both sides of the zenith', () => {
+    const env = new PathEnvironment(ctx, config);
+    env.update({ rainRateMmH: 10, sources: [] });
+    expect(env.noiseInput({ azDeg: 0, elDeg: 90.5 }, 8.2e9)).toEqual(env.noiseInput({ azDeg: 180, elDeg: 89.5 }, 8.2e9));
+  });
+
   it('charges the uplink the target path, its pointing and its frame rotation', () => {
     const env = new PathEnvironment(ctx, config);
     env.update({ rainRateMmH: 10, sources: [] });
