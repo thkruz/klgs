@@ -14,13 +14,17 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 | `packages/mission` | Command and telemetry views, limits, procedures, timeline | In use |
 | `packages/passes` | Orbit, contact and eclipse prediction, schedules | In use |
 | `packages/space-link` | Modeled radio path to a simulated craft: link budget and frame loss | In use |
-| `packages/file-delivery` | CCSDS File Delivery Protocol (CFDP), classes 1 and 2. See its [conformance table](packages/file-delivery/CONFORMANCE.md) | Experimental, not yet used by the server |
+| `packages/file-delivery` | CCSDS File Delivery Protocol (CFDP), classes 1 and 2. See its [conformance table](packages/file-delivery/CONFORMANCE.md) | Experimental, used by the server when the craft sends pictures as files |
+| `packages/link-frames` | CCSDS space packets, time codes and transfer frames of the space link. See its [conformance table](packages/link-frames/CONFORMANCE.md) | Experimental, used by the server |
+| `packages/link-coding` | CCSDS channel coding of the space link. See its [conformance table](packages/link-coding/CONFORMANCE.md) | Experimental, used by the server |
+| `packages/cop1` | Communications Operation Procedure-1: confirmed delivery of commands. See its [conformance table](packages/cop1/CONFORMANCE.md) | Experimental, used by the server |
+| `packages/link-security` | CCSDS Space Data Link Security (SDLS) and its extended procedures: keys, encryption and authentication. See its [conformance table](packages/link-security/CONFORMANCE.md) | Experimental, used by the server |
 | `packages/packet-capture` | Turns simulated network traffic into PCAPNG files and reads them back. See its [README](packages/packet-capture/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
 | `packages/bundle-protocol` | Bundle Protocol 7, integrity blocks, TCPCLv4 and LTP byte formats. See its [README](packages/bundle-protocol/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
 | `packages/ground-network` | Simulated machines, links and routine traffic of a ground network. See its [README](packages/ground-network/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
 | `packages/ground-tls` | Repeatable TLS 1.3 sessions with a key log for the simulated ground network. See its [README](packages/ground-tls/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
 | `packages/bundle-node` | Bundle node for the simulated ground network: store, forward at planned times, sign and check. See its [README](packages/bundle-node/README.md) | Experimental, used by the server with `KLSAT_NETWORK=1` |
-| `packages/tracking-data` | CCSDS Tracking Data Messages in key-value form: writer and reader. See its [conformance notes](packages/tracking-data/CONFORMANCE.md) | Experimental |
+| `packages/tracking-data` | CCSDS Tracking Data Messages in key-value form: writer and reader. See its [conformance notes](packages/tracking-data/CONFORMANCE.md) | Experimental, used by the server |
 | `packages/station-plan` | Checks the connections of a station description: connectors, order, levels, power and supplies. See its [README](packages/station-plan/README.md) | Experimental |
 | `packages/payload` | Picture storage and retrieval | In use |
 | `packages/server` | A ground session with its HTTP and WebSocket interface | In use |
@@ -28,7 +32,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 
 ## Run
 
-You need Node.js 24 and npm.
+You need Node.js 24 and npm. A TypeScript project that imports the packages needs `ES2023` or later in `lib`.
 
 ```sh
 npm ci

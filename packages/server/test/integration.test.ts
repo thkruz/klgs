@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -88,6 +88,12 @@ describe('pairing', () => {
 describe('mission flow with a scripted sim target', () => {
   let sim: FakeFlight;
   const op = () => consoleWs('operator');
+  /** The ground refuses a command when it has heard nothing for `frameStaleMs`, so the craft keeps sending until the test ends. */
+  const stayInContact = async () => {
+    const beacons = setInterval(() => sim.beacon(), 100);
+    onTestFinished(() => clearInterval(beacons));
+    await waitFor(async () => (await state()).view!.canCommand, 'contact');
+  };
   it('pairs, selects SIM and shows the beacon with a SIM label', async () => {
     sim = await pair('sim');
     sim.beacon();
@@ -100,6 +106,7 @@ describe('mission flow with a scripted sim target', () => {
   });
   it('acknowledges SET_MODE once and a duplicate has no second effect', async () => {
     const c = op(); await c.opened;
+    await stayInContact();
     c.send({ type: 'command', name: 'SET_MODE', mode: 1 });
     const rec = await waitFor(async () => { const r = cmdOf(await state(), 'SET_MODE'); return r?.stage === 'completed' ? r : false; }, 'completed');
     expect(sim.mode).toBe(1);
@@ -135,6 +142,7 @@ describe('mission flow with a scripted sim target', () => {
   });
   it('shows REJECTED with the craft reason in the timeline', async () => {
     const c = op(); await c.opened;
+    await stayInContact();
     c.send({ type: 'command', name: 'SET_MODE', mode: 0, confirmed: true });
     await waitFor(async () => (await state()).view!.timeline.find((r) => r.name === 'SET_MODE' && r.args.mode === 0)?.final === 'COMPLETED', 'SAFE completed');
     c.send({ type: 'command', name: 'CAPTURE' });
@@ -227,7 +235,7 @@ describe('mission flow with a scripted sim target', () => {
   it('retrieves an image only after length and CRC match', async () => {
     sim.mode = 1; sim.chunkSize = 4096;
     const c = op(); await c.opened;
-    await waitFor(async () => { sim.beacon(); return (await state()).view!.canCommand; }, 'contact');
+    await stayInContact();
     c.send({ type: 'command', name: 'LIST_IMAGES' });
     await waitFor(async () => cmdOf(await state(), 'LIST_IMAGES')?.stage === 'completed', 'list');
     c.send({ type: 'command', name: 'GET_IMAGE', imageId: 1 });
@@ -247,10 +255,9 @@ describe('mission flow with a scripted sim target', () => {
     const id = sim.captureNow();
     sim.corruptCrc = true;
     const c = op(); await c.opened;
-    sim.beacon(); await sleep(60);
+    await stayInContact();
     c.send({ type: 'command', name: 'LIST_IMAGES' });
     await sleep(200);
-    sim.beacon(); await sleep(60);
     c.send({ type: 'command', name: 'GET_IMAGE', imageId: id });
     let s = await waitFor(async () => { const x = await state(); return x.view!.images.find((i) => i.imageId === id && i.status !== 'receiving') ? x : false; }, 'bad image');
     let img = s.view!.images.find((i) => i.imageId === id)!;
@@ -259,11 +266,9 @@ describe('mission flow with a scripted sim target', () => {
     expect((await fetch(`http://127.0.0.1:${srv.port}/api/image/sim/${id}`)).status).toBe(404);
     sim.corruptCrc = false;
     sim.dropChunks.add(1);
-    sim.beacon(); await sleep(60);
     c.send({ type: 'command', name: 'GET_IMAGE', imageId: id });
     s = await waitFor(async () => { const x = await state(); return x.view!.images.find((i) => i.imageId === id)?.status === 'incomplete' ? x : false; }, 'incomplete');
     sim.dropChunks.clear();
-    sim.beacon(); await sleep(60);
     c.send({ type: 'command', name: 'GET_IMAGE', imageId: id });
     s = await waitFor(async () => { const x = await state(); return x.view!.images.find((i) => i.imageId === id)?.status === 'ok' ? x : false; }, 'ok after retry');
     img = s.view!.images.find((i) => i.imageId === id)!;
@@ -272,26 +277,27 @@ describe('mission flow with a scripted sim target', () => {
   it('asks again only for the missing chunks, and ends a transfer that went silent', async () => {
     const id = sim.captureNow();
     const c = op(); await c.opened;
+    await stayInContact();
     const image = async (status: string, ms?: number) => waitFor(async () => (await state()).view!.images.find((i) => i.imageId === id && i.status === status), status, ms);
     const asked = () => sim.received.filter((r) => r.opcode === OPCODE.GET_IMAGE && r.imageId === id);
     const get = () => c.send({ type: 'command', name: 'GET_IMAGE', imageId: id });
     sim.dropChunks.add(1);
-    sim.beacon(); await sleep(60); get();
+    get();
     expect((await image('incomplete'))!.chunksHave).toBe(2);
     // A craft that does not announce ranges gets the plain command.
-    sim.beacon(); await sleep(60); get();
+    get();
     await waitFor(async () => asked().length === 2, 'second request');
     expect(asked()[1].imageRanges).toBeUndefined();
     await image('incomplete');
     sim.imageRanges = true; sim.hello(); await sleep(100);
     sim.dropImageEnd = true;
-    sim.beacon(); await sleep(60); get();
+    get();
     await waitFor(async () => asked().length === 3, 'third request');
     expect(asked()[2].imageRanges).toEqual([[1, 1]]);
     expect((await image('receiving'))!.chunksHave).toBe(2);
     await image('incomplete', 8000);
     sim.dropChunks.clear(); sim.dropImageEnd = false;
-    sim.beacon(); await sleep(60); get();
+    get();
     const ok = await image('ok');
     expect(asked()[3].imageRanges).toEqual([[1, 1]]);
     expect(ok!.crc32Hex).toBe(ok!.computedCrc32Hex);
@@ -448,8 +454,9 @@ describe('source label isolation', () => {
     c.send({ type: 'select', target: 'phone' });
     await waitFor(async () => (await state()).view?.target === 'phone', 'phone selected');
     phone.contact = 1;
-    phone.beacon();
-    await sleep(150);
+    const beacons = setInterval(() => phone.beacon(), 100);
+    onTestFinished(() => clearInterval(beacons));
+    await waitFor(async () => (await state()).view!.canCommand, 'phone in contact');
     c.send({ type: 'command', name: 'PING' });
     await waitFor(() => phone.received.length > simBefore, 'phone got ping');
   });

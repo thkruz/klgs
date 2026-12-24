@@ -23,6 +23,47 @@ at the start of the step, so every module reads the same reference. `signal-path
 To continue a station after a restart, save three things: `rfFrontEnd.snapshot()`, the random streams' `snapshot()` and
 the clock's step count.
 
+## Amplifier protection
+
+`Hpa` takes `HpaOptions` as its fourth argument, and `RfFrontEnd` takes `{ hpa }` as its third. They are station settings: not in `state` or a snapshot, and a restore keeps them. Without them the amplifier has no limit, trip or warm-up.
+
+| Setting | Meaning |
+| --- | --- |
+| `limitDbm` | Level control holds the total average output at this. A setting up to 0.05 dB over it passes. |
+| `tripDbm` | Total output over this for 200 ms and at least 3 readings trips the amplifier. The trip latches until reset. Set it more than 0.05 dB above `limitDbm`. |
+| `inputLimitDbm` | A trip with the input over this lists `input-overdrive`. |
+| `warmup.coldMs` | Warm-up from cold, and the most ever owed. |
+| `warmup.briefInterruptionMs` | A shorter power loss adds no warm-up (default 5000). |
+| `warmup.perTimeOff` | Warm-up added per unit of time off (default 1.5, a modeling assumption). |
+
+| Reading | Values |
+| --- | --- |
+| `operatingState` | `off`, `warming`, `standby`, `transmit` |
+| `warmupRemainingMs` | 0 when warm. With power off, what it would need if power came back now. |
+| `isEnableRequested` | The output switches on when the warm-up ends. |
+| `isLimiting` | Level control is holding the output at the limit. |
+| `trip` | `null` or `{ levelDbm, causes }` |
+| `resetBlockReason` | `null`, `unpowered`, `above-trip-level` |
+| `notReadyReason` | `null`, `unpowered`, `tripped`, `warming`, `output-off` |
+
+Trip causes are `level-control-off`, `input-overdrive`, `drive-above-control-range` and `level-control-fault`. The last one means that none of the others applies.
+
+The warm-up and the trip timer count on the run clock, so a loaded station must continue the clock of its save. To cancel a remembered
+enable, use a directive. Writing `state.isHpaEnabled = false` does not cancel it.
+
+| Event from `update` | Condition while it lasts |
+| --- | --- |
+| `hpa.limiting` `{ limitDbm }`, once per episode | `hpa.output-limited` `{ limitDbm }` |
+| `hpa.high-power-trip` `{ levelDbm, causes }` | `hpa.high-power-trip` `{ levelDbm, causes }` |
+| `hpa.enabled-after-warmup` | none |
+
+| Directive | Result |
+| --- | --- |
+| `toggleOutput()` | `hpa.enable-blocked-tripped` while tripped. While warming, `hpa.enable-requested` or `hpa.enable-request-withdrawn`. |
+| `withdrawEnableRequest()` | `hpa.enable-request-withdrawn`, or `null` with nothing requested. Works with the power off too. |
+| `resetTrip()` | `hpa.trip-reset`, or `hpa.trip-reset-refused` with the reason. `null` with nothing tripped. The output stays off. |
+| `setLimiterFailed(isFailed)` | Fault: level control ignores the limit. Saved in memory. |
+
 ## Restoring into a running station
 
 `rfFrontEnd.restore(snapshot)`, and `restore({ state, memory })` on each module, put a snapshot into objects already in use. A save synced back into a host, or loaded over it, does not rebuild them.
@@ -98,8 +139,30 @@ the clock's step count.
 `RfChain` runs one antenna's equipment in signal order: transmit modems, front end, receive modems. A station with several antennas has one chain for each. The antenna itself stays outside, because its input comes from the site.
 
 - Update the antenna first and pass its carriers and noise to `chain.update`.
-- `update` returns what the modems finished, with their place in the list.
+- `update` returns what the devices reported: `modulator` and `receiveModem` events with the modem's place in its list, and `frontEnd` events such as an amplifier trip.
 - `hasModemSupply: false` stops every carrier and lock. A transmit modem keeps its settings and sends again when the supply returns. It does not start up again.
+
+## Radios
+
+Each radio in `src/receivers` has one record, `<id>.json`: what its maker and its driver state, with the source of every value. The HackRF One and the RTL-SDR Blog V3 also have a receiver profile, `<id>.ts`, for how they behave. A profile reads its ranges, steps, rates and filters from the record, so software that uses the real radio and software that simulates it have the same limits.
+
+```ts
+import { identifyUsb, productById, tuningRange } from '@klgs/equipment/receivers/products';
+
+const product = identifyUsb({ vendorId: '0bda', productId: '2838', manufacturer: 'RTLSDRBlog', product: 'Blog V4' });
+tuningRange(product, ['tuner', 'upconverter']); // { minHz: 500000, maxHz: 1766000000 }
+```
+
+Every value in a record has a basis: `stated` names a public document in `sources`, `assumed` gives the reason in `note`, and `not-stated` is null.
+
+- **Public sources only.** Nothing from a document that is confidential, needs an agreement, or was leaked.
+- **Records are of products, not pieces.** What was measured on one unit belongs in a profile, marked as such. Serial numbers stay out.
+- **No promises.** Whether some software can use a real one is for that software to say.
+- `takesSampleRate(product, hz)` says whether the radio delivers a rate. The RTL-SDR Blog V3 has a gap from 300 001 to 900 000 S/s. The receiver model in `rftk/rx-frontend` knows only the lowest and the highest rate and accepts a rate in the gap, so ask first.
+- `identifyUsb` never guesses. Most RTL-SDRs share one ID and do not name themselves, and give `rtl2832u-generic`.
+- `receiverCapabilities` in `@klgs/rf-environment/product-source` makes a receiver of a record. `stationModel` in `@klgs/station-plan` gives its connections.
+
+To add a radio, write its `<id>.json`, add it to the list in `products.ts`, and run `npx vitest run packages/equipment packages/station-plan`.
 
 ## Receiver profiles
 

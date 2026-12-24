@@ -3994,9 +3994,9 @@
   "lnb": {
    "modeledOn": {
     "maker": "Swedish Microwave (SMW)",
-    "product": "C-BDC 5.25 C low noise block downconverter",
+    "product": "C-BDC 5.25 C C-band PLL block downconverter",
     "document": "Swedish Microwave catalog 2016 (local oscillator); Norsat data sheet PUB000612, page 1 (housing)",
-    "differs": "A custom unit of ours, not the catalog product: the frequency range and gain span are assumed. Only the 5.25 GHz local oscillator follows the catalog unit; the housing follows the Norsat 3000XI."
+    "differs": "A custom unit of ours, not the catalog product, which is a block downconverter for use with a separate low noise amplifier: the frequency range and gain span are assumed. Only the 5.25 GHz local oscillator follows the catalog unit; the housing follows the Norsat 3000XI."
    },
    "ports": [
     {

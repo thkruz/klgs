@@ -13,11 +13,11 @@ describe('RfFrontEnd', () => {
     const { clock, rf } = rig();
     const calls: string[] = [];
     for (const name of MODULES) {
-      const module = rf[name] as { update(input?: unknown): void };
+      const module = rf[name] as { update(input?: unknown): unknown };
       const update = module.update.bind(module);
       vi.spyOn(module, 'update').mockImplementation((input?: unknown) => {
         calls.push(name);
-        update(input);
+        return update(input);
       });
     }
     for (let step = 0; step < 3; step++) {

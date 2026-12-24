@@ -8,6 +8,8 @@
  * Applies to hardware revisions r1 to r8 and r10 (MAX2837 transceiver). Revision r9 has a MAX2839 ([DOC] "List of Hardware
  * Revisions") and is not covered.
  *
+ * What the maker states (ranges, steps, rates, filters, connections) is in `hackrf-one.json`. This file has how it behaves.
+ *
  * Documents:
  * - [DOC] HackRF documentation, github.com/greatscottgadgets/hackrf at commit 6166455a, docs/source.
  * - [SCH] same commit, hardware/hackrf-one KiCad files, and the block diagram in docs/images (r1 to r8).
@@ -24,6 +26,14 @@
  * 2.2 to 2.7 GHz (LNA, I/Q mixer, baseband filter, VGA) and one 8-bit converter each for I and Q.
  */
 import type { ReceiverProfile } from 'rftk/rx-frontend';
+import product from './hackrf-one.json';
+
+const { radio } = product;
+const [, LNA_STAGE, VGA_STAGE] = radio.gainStages.value;
+const stepsOf = (s: { minDb?: number; maxDb?: number; stepDb?: number } | undefined): number[] => {
+  const { minDb, maxDb, stepDb } = s as { minDb: number; maxDb: number; stepDb: number };
+  return Array.from({ length: Math.round((maxDb - minDb) / stepDb) + 1 }, (_, i) => minDb + i * stepDb);
+};
 
 const toLin = (db: number): number => 10 ** (db / 10);
 const toDb = (x: number): number => 10 * Math.log10(x);
@@ -114,24 +124,22 @@ export const HACKRF_ONE_ESTIMATES = {
 const EST = HACKRF_ONE_ESTIMATES;
 
 /** [DOC] "HackRF One", Features: 1 MHz to 6 GHz. */
-export const HACKRF_ONE_TUNING_RANGE_HZ: readonly [number, number] = [1e6, 6e9];
+export const HACKRF_ONE_TUNING_RANGE_HZ: readonly [number, number] = [radio.tuning[0]!.minHz, radio.tuning[0]!.maxHz];
 /** [DOC] "HackRF One", Features: 2 to 20 Msps. */
-export const HACKRF_ONE_SAMPLE_RATE_RANGE_HZ: readonly [number, number] = [2e6, 20e6];
+export const HACKRF_ONE_SAMPLE_RATE_RANGE_HZ: readonly [number, number] = [radio.sampleRatesHz.value[0]!.min, radio.sampleRatesHz.value[0]!.max];
 /** [DOC] "Sampling Rate and Baseband Filters": lower rates than this are not recommended. */
 export const HACKRF_ONE_RECOMMENDED_MIN_SAMPLE_RATE_HZ = 8e6;
 
 /** [DOC] "Setting Gain Controls for RX": IF ("lna") gain, 0 to 40 dB in 8 dB steps. */
-export const HACKRF_ONE_LNA_STEPS_DB: readonly number[] = [0, 8, 16, 24, 32, 40];
+export const HACKRF_ONE_LNA_STEPS_DB: readonly number[] = stepsOf(LNA_STAGE);
 /** [DOC] same section: baseband ("vga") gain, 0 to 62 dB in 2 dB steps. */
-export const HACKRF_ONE_VGA_STEPS_DB: readonly number[] = Array.from({ length: 32 }, (_, i) => 2 * i);
+export const HACKRF_ONE_VGA_STEPS_DB: readonly number[] = stepsOf(VGA_STAGE);
 
 /** Baseband filter settings the driver offers, Hz ([FW] hackrf.c, filter table; [XCVR] lists 2.25 MHz for the second). */
-export const HACKRF_ONE_FILTER_BANDWIDTHS_HZ: readonly number[] = [
-  1.75e6, 2.5e6, 3.5e6, 5e6, 5.5e6, 6e6, 7e6, 8e6, 9e6, 10e6, 12e6, 14e6, 15e6, 20e6, 24e6, 28e6,
-];
+export const HACKRF_ONE_FILTER_BANDWIDTHS_HZ: readonly number[] = radio.basebandFiltersHz.value;
 
 /** [DOC] "HackRF One", Maximum input power: -5 dBm; more can cause permanent damage. */
-export const HACKRF_ONE_MAX_INPUT_DBM = -5;
+export const HACKRF_ONE_MAX_INPUT_DBM = product.model.ports[0]!.damageDbm as number;
 
 /** Receive controls. `lnaDb` and `vgaDb` round down to a step, as the driver does. */
 export interface HackrfOneGains {
@@ -149,14 +157,15 @@ export interface HackrfOneSettings {
   filterHz?: number;
 }
 
-function snapDown(value: number, step: number, max: number, name: string): number {
+function snapGain(value: number, steps: readonly number[], name: string): number {
+  const max = steps.at(-1)!;
   if (!(value >= 0 && value <= max)) throw new RangeError(`${name} must be within 0 to ${max} dB`);
-  return Math.floor(value / step) * step;
+  return steps.findLast((s) => s <= value)!;
 }
 
 /** Gains the radio applies for a request ([FW] hackrf_set_lna_gain, hackrf_set_vga_gain: rounds down, refuses above the range). */
 export function snapHackrfOneGains(request: HackrfOneGains): HackrfOneGains {
-  return { ampOn: request.ampOn, lnaDb: snapDown(request.lnaDb, 8, 40, 'LNA gain'), vgaDb: snapDown(request.vgaDb, 2, 62, 'VGA gain') };
+  return { ampOn: request.ampOn, lnaDb: snapGain(request.lnaDb, HACKRF_ONE_LNA_STEPS_DB, 'LNA gain'), vgaDb: snapGain(request.vgaDb, HACKRF_ONE_VGA_STEPS_DB, 'VGA gain') };
 }
 
 function checkCentre(centreHz: number): void {
@@ -193,9 +202,9 @@ export const HACKRF_ONE_AMP_NOISE_FIGURE_DB = 3;
 /** Output power of the amplifier chip at 1 dB compression, dBm: typical values 14.7 to 15.1 in [AMP]. */
 const AMP_OUTPUT_P1DB_DBM = 14.9;
 
-/** Loss of one SP3T switch, dB: line through the typical values in [SW3], within 0.15 dB. */
+/** Loss of one SP3T switch, dB: line through the typical values in [SW3], within about 0.2 dB. */
 const sp3tLossDb = (hz: number): number => 0.4 + (0.08 * hz) / 1e9;
-/** Loss of one SPDT switch, dB: line through the typical values in [SW2], within 0.05 dB. */
+/** Loss of one SPDT switch, dB: line through the typical values in [SW2], within about 0.1 dB. */
 const spdtLossDb = (hz: number): number => 0.38 + (0.05 * hz) / 1e9;
 
 /** Transceiver double-sideband noise figure by LNA setting, dB. [XCVR] at 40, 32, 24 and 8; estimates at 16 and 0. */
@@ -268,7 +277,7 @@ export interface HackrfOneCascade {
  */
 export function hackrfOneCascade(settings: { centreHz: number; ampOn: boolean; lnaDb: number }): HackrfOneCascade {
   const { centreHz, ampOn } = settings;
-  const lnaDb = snapDown(settings.lnaDb, 8, 40, 'LNA gain');
+  const lnaDb = snapGain(settings.lnaDb, HACKRF_ONE_LNA_STEPS_DB, 'LNA gain');
   const { stages } = rfStages(centreHz, ampOn);
   const all = [...stages, { gainDb: 0, noiseFigureDb: TRANSCEIVER_NF_DB[lnaDb] as number }];
   let factor = 1;
@@ -374,7 +383,7 @@ export function hackrfOneProfile(settings: HackrfOneSettings): ReceiverProfile {
   const adcFloorDbfsHz = ADC_NOISE_DBFS - toDb(sampleRateHz);
   const fractionOfNyquist = Array.from({ length: 41 }, (_, i) => i / 40);
   return {
-    id: 'hackrf-one',
+    id: product.id,
     description: 'HackRF One, receive path (MAX2837 revisions), from published documents. EXPERIMENTAL, no unit measured.',
     provisional: true,
     tunerRangeHz: HACKRF_ONE_TUNING_RANGE_HZ,

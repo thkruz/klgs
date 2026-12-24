@@ -1,0 +1,231 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "hackrf-one",
+  "name": "HackRF One",
+  "maker": "Great Scott Gadgets",
+  "category": "sdr",
+  "sources": {
+    "docs": {
+      "title": "HackRF documentation, HackRF One",
+      "url": "https://hackrf.readthedocs.io/en/latest/hackrf_one.html",
+      "read": "2026-12-23"
+    },
+    "gain": {
+      "title": "HackRF documentation, Setting Gain Controls for RX",
+      "url": "https://hackrf.readthedocs.io/en/latest/setting_gain.html",
+      "read": "2026-12-23"
+    },
+    "clock": {
+      "title": "HackRF documentation, External Clock Interface",
+      "url": "https://hackrf.readthedocs.io/en/latest/external_clock_interface.html",
+      "read": "2026-12-23"
+    },
+    "libhackrf": {
+      "title": "libhackrf, host/libhackrf/src/hackrf.c",
+      "url": "https://github.com/greatscottgadgets/hackrf/blob/main/host/libhackrf/src/hackrf.c",
+      "read": "2026-12-23"
+    },
+    "revisions": {
+      "title": "HackRF documentation, List of Hardware Revisions",
+      "url": "https://github.com/greatscottgadgets/hackrf/blob/6166455a/docs/source/list_of_hardware_revisions.rst",
+      "revision": "6166455a",
+      "read": "2026-12-23"
+    },
+    "crystal": {
+      "title": "Abracon ABM8 data sheet, Options and Part Identification",
+      "url": "https://abracon.com/Resonators/abm8.pdf",
+      "read": "2026-12-23"
+    }
+  },
+  "usb": {
+    "ids": [
+      {
+        "vendorId": "1d50",
+        "productId": "6089"
+      }
+    ],
+    "source": "libhackrf",
+    "names": null
+  },
+  "radio": {
+    "receiveChannels": {
+      "value": 1,
+      "basis": "stated",
+      "source": "docs"
+    },
+    "transmits": {
+      "value": true,
+      "basis": "stated",
+      "source": "docs",
+      "note": "Half duplex: it receives or transmits."
+    },
+    "tuning": [
+      {
+        "minHz": 1000000,
+        "maxHz": 6000000000,
+        "by": "tuner",
+        "basis": "stated",
+        "source": "docs"
+      }
+    ],
+    "sampleRatesHz": {
+      "value": [
+        {
+          "min": 2000000,
+          "max": 20000000
+        }
+      ],
+      "basis": "stated",
+      "source": "docs"
+    },
+    "usableRateHz": {
+      "value": null,
+      "basis": "not-stated"
+    },
+    "resolutionBits": {
+      "value": 8,
+      "basis": "stated",
+      "source": "docs"
+    },
+    "sampleFormat": {
+      "value": "cs8",
+      "basis": "stated",
+      "source": "libhackrf",
+      "note": "Signed bytes, I then Q."
+    },
+    "gainStages": {
+      "value": [
+        {
+          "name": "amp",
+          "stepsDb": [
+            0,
+            11
+          ]
+        },
+        {
+          "name": "lna",
+          "minDb": 0,
+          "maxDb": 40,
+          "stepDb": 8
+        },
+        {
+          "name": "vga",
+          "minDb": 0,
+          "maxDb": 62,
+          "stepDb": 2
+        }
+      ],
+      "basis": "stated",
+      "source": "gain",
+      "note": "The amp gives about 11 dB, and less at high frequencies."
+    },
+    "basebandFiltersHz": {
+      "value": [
+        1750000,
+        2500000,
+        3500000,
+        5000000,
+        5500000,
+        6000000,
+        7000000,
+        8000000,
+        9000000,
+        10000000,
+        12000000,
+        14000000,
+        15000000,
+        20000000,
+        24000000,
+        28000000
+      ],
+      "basis": "stated",
+      "source": "libhackrf"
+    },
+    "tuner": {
+      "value": "MAX2837",
+      "basis": "stated",
+      "source": "revisions",
+      "note": "Revision r9 has a MAX2839."
+    },
+    "clockErrorPpm": {
+      "value": 10,
+      "basis": "stated",
+      "source": "crystal",
+      "note": "At 25 C, for the part ABM8-25.000MHZ-10-D1G-T of the schematic. The temperature adds 15 ppm and the first year 2 ppm."
+    }
+  },
+  "antennaPower": {
+    "value": {
+      "volts": 3.3,
+      "maxMilliamps": 50
+    },
+    "basis": "stated",
+    "source": "docs",
+    "note": "3.0 to 3.3 V. Off until software switches it on."
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [
+    "docs",
+    "clock"
+  ],
+  "model": {
+    "kind": "receiver",
+    "ports": [
+      {
+        "id": "ANT",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "RF",
+        "direction": "bidirectional",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          1,
+          6000
+        ],
+        "required": true,
+        "damageDbm": -5,
+        "damageBasis": "stated"
+      },
+      {
+        "id": "CLKIN",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "10MHz",
+        "direction": "in",
+        "frequencyMHz": [
+          10,
+          10
+        ],
+        "ref10MHz": "none",
+        "required": false,
+        "notes": "High impedance. Takes a 3.3 V square wave, never above 3.3 V or below 0 V. Without one the radio uses its own crystal."
+      },
+      {
+        "id": "CLKOUT",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "10MHz",
+        "direction": "out",
+        "frequencyMHz": [
+          10,
+          10
+        ],
+        "ref10MHz": "supplies",
+        "required": false,
+        "notes": "3.3 V square wave for a high impedance load. Off until software switches it on."
+      },
+      {
+        "id": "USB",
+        "connector": "USB Micro-B",
+        "gender": "female",
+        "signalClass": "usb",
+        "direction": "bidirectional",
+        "required": true
+      }
+    ],
+    "paths": []
+  }
+}

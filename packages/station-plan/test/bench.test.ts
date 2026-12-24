@@ -354,8 +354,11 @@ describe('a way back through an amplifier', () => {
     expect(errors(check(amplifier()))).not.toContain('level-over-limit transceiver:ANT');
   });
 
-  it.each([{ saturationDbm: 50 }, { ratedOutputDbm: 50 }, { p1dbDbm: 50 }, { gainDb: { min: 0, max: 3 } }])('is an amplifier when it states %o', (back) => {
-    expect(errors(check(amplifier(back)))).toContain('level-over-limit transceiver:ANT');
+  const powers = [{ saturationDbm: 50 }, { ratedOutputDbm: 50 }, { p1dbDbm: 50 }];
+
+  it.each([...powers, { gainDb: { min: 0, max: 3 } }])('gives nothing when nothing comes in, or only what an antenna receives, with %o', (back) => {
+    expect(errors(check(amplifier(back)))).not.toContain('level-over-limit transceiver:ANT');
+    expect(errors(check((p) => { amplifier(back)(p); antenna(p); }))).not.toContain('level-over-limit transceiver:ANT');
   });
 
   it('has no trip of its own', () => {
@@ -561,24 +564,19 @@ describe('what arrives at a meter', () => {
     expect(low(check((p) => { silent(p); needs30(p); instead('generator', 'reference', { levelDbm: level(-100, -60) })(p); }))).toContain('meter:ANT');
   });
 
-  it('is judged after a receiving amplifier', () => {
+  it('is left out after a receiving amplifier too', () => {
     const found = check((p) => {
       silent(p);
       amplifier({ gainDb: { min: 20, max: 20 } })(p);
       antenna(p);
       port(p, 'meter', 'ANT').levelDbm = level(30, null);
     });
-    expect(low(found)).toContain('meter:ANT');
-    expect(low(found)).toContain('booster:OUT');
+    expect(low(found)).not.toContain('meter:ANT');
+    expect(low(found)).not.toContain('booster:OUT');
   });
 });
 
 describe('a return path', () => {
-  it('adds no signal when nothing comes into the output', () => {
-    const found = check((p) => { amplifier()(p); delete port(p, 'transceiver', 'ANT').levelDbm.min; });
-    expect(missing(found)).not.toContain('levelDbm.min transceiver:ANT');
-  });
-
   it('leaves a received level out only at the output', () => {
     const found = check((p) => {
       silent(p);
@@ -680,5 +678,325 @@ describe('small rules', () => {
     const found = check((p) => { delete port(p, 'supply', 'OUT').gender; port(p, 'supply', 'OUT').connector = ' power pole '; });
     expect(found.filter((f) => f.code.startsWith('gender') && f.links.includes('mains side'))).toEqual([]);
     expect(missing(found).filter((m) => m.includes('gender'))).toEqual([]);
+  });
+});
+
+describe('an amplifier with power in both directions', () => {
+  const preamp = { gainDb: { min: 15, max: 15 } };
+  /** The gain of the power stage is not stated. Its output power is, on the path. */
+  const unsaid = (back: Fields, saturationDbm: number | null = 60) => (p: Fields) => { amplifier(back)(p); Object.assign(p.models.booster.paths[0], { gainDb: null, saturationDbm }); };
+
+  it.each([{}, preamp, { gainDb: null }])('is found at an analyzer without a radio, back: %o', (back) => {
+    const found = check((p) => { silent(p); unsaid(back)(p); analyzer()(p); });
+    expect(only(found, 'power-into-analyzer').values).toEqual({ from: ['booster'] });
+  });
+
+  it('does not compare a received signal with the least that its output gives', () => {
+    const found = check((p) => { amplifier(preamp)(p); antenna(p); });
+    expect(of(found, 'level-below-need').flatMap((f) => f.ports)).not.toContain('booster:OUT');
+  });
+
+  it('still compares a received signal with what its input needs', () => {
+    const found = check((p) => {
+      silent(p); amplifier()(p); antenna(p);
+      const l = link(p, 'boosted').from, s = link(p, 'sense').to;
+      [l.port, s.port] = [s.port, l.port];
+    });
+    expect(errors(found)).toContain('level-below-need booster:IN');
+  });
+});
+
+describe('a switch that is passed twice', () => {
+  /** A filter in the antenna line, or between the test port and the load, by one transfer switch. */
+  const filterSwitch = (test: Fields, change: (p: Fields) => void = () => {}) => check((p) => {
+    const ports = (...ids: string[]) => ids.map((id) => rf(id, 'bidirectional', 'N', { powerRating: watt(200) }));
+    const both = (a: string, b: string, position?: string) => [{ ...through(a, b, 0), position }, { ...through(b, a, 0), position }];
+    p.models.sw = { kind: 'transfer-switch', ports: ports('TRX', 'ANT', 'F1', 'F2', 'TEST', 'LOAD'),
+      paths: [...both('TRX', 'F1', 'operate'), ...both('F2', 'ANT', 'operate'), ...both('F2', 'TEST', 'measure'), ...both('F1', 'LOAD', 'measure')] };
+    p.models.filter = { kind: 'filter', ports: ports('A', 'B'), paths: both('A', 'B') };
+    p.models.test = test;
+    p.models.whip = { kind: 'antenna-feed', ports: ports('P') };
+    p.units = ['transceiver', 'sw', 'filter', 'test', 'whip', 'load'].map((id) => ({ id, model: id }));
+    p.links = [['transceiver:ANT', 'sw:TRX'], ['sw:F1', 'filter:A'], ['filter:B', 'sw:F2'], ['sw:ANT', 'whip:P'], ['sw:TEST', 'test:P'], ['sw:LOAD', 'load:IN']].map((ends, i) => {
+      const [from, to] = ends.map((e) => ({ unit: e.split(':')[0], port: e.split(':')[1] }));
+      return { id: `s${i}`, from, to, lossDb: 0 };
+    });
+    change(p);
+  });
+  const test = { kind: 'antenna-analyzer', ports: [rf('P', 'bidirectional', 'N')] };
+  const receiver = { kind: 'receiver', ports: [rf('P', 'in', 'N', { levelDbm: level(-110, 0), damageDbm: 10, damageBasis: 'stated' })] };
+
+  it('joins no paths of different positions on the way to an analyzer', () => {
+    expect(of(filterSwitch(test), 'power-into-analyzer')).toEqual([]);
+  });
+
+  it.each([[false, 'warning'], [true, 'error']])('behind too many positions to try them all, with a way in one position: %s, is a %s', (open, severity) => {
+    const found = filterSwitch(test, (p) => {
+      const ends = (l: Fields, from: string, to: string) => {
+        [l.from, l.to] = [from, to].map((e) => ({ unit: e.split(':')[0], port: e.split(':')[1] }));
+        return l;
+      };
+      const straight = [['A', 'C', 'straight'], ['B', 'D', 'straight'], ['A', 'D', 'crossed'], ['B', 'C', 'crossed']] as const;
+      p.models.cross = { kind: 'transfer-switch', ports: ['A', 'B', 'C', 'D'].map((id) => rf(id, 'bidirectional', 'N')),
+        paths: straight.flatMap(([a, b, position]) => [{ ...through(a, b, 0), position }, { ...through(b, a, 0), position }]) };
+      for (let i = 0; i < 16; i++) {
+        p.units.push({ id: `x${i}`, model: 'cross' });
+        if (i) p.links.push(ends({ id: `up${i}`, lossDb: 0 }, `x${i - 1}:C`, `x${i}:A`), ends({ id: `low${i}`, lossDb: 0 }, `x${i - 1}:D`, `x${i}:B`));
+      }
+      ends(link(p, 's4'), 'sw:TEST', 'x0:A');
+      p.links.push(ends({ id: 'last', lossDb: 0 }, 'x15:C', 'test:P'));
+      // A generator in place of the load does reach the analyzer, so that a signal arrives there.
+      p.models.load = { kind: 'reference', ports: [rf('IN', 'bidirectional', 'N', { levelDbm: level(-100, -60) })] };
+      if (open) for (const x of p.models.sw.paths) if (x.from === 'TEST' || x.to === 'TEST') x.position = 'operate';
+    });
+    expect(only(found, 'power-into-analyzer').severity).toBe(severity);
+  });
+
+  it('joins none for a level', () => {
+    expect(of(filterSwitch(receiver), 'level-over-limit')).toEqual([]);
+  });
+
+  it.each([test, receiver])('is an error when one position allows it: $kind', (part) => {
+    const found = filterSwitch(part, (p) => { for (const x of p.models.sw.paths) if (x.from === 'TEST' || x.to === 'TEST') x.position = 'operate'; });
+    expect(errors(found)).toContain(part === test ? 'power-into-analyzer test:P' : 'level-over-limit test:P');
+  });
+});
+
+describe('a fuse beside a way that is not known', () => {
+  const beside = (dc?: Fields) => check((p) => {
+    p.models.battery = { kind: 'battery', ports: [{ ...dcPort('OUT', 'out', {}), dc }] };
+    p.units.push({ id: 'battery', model: 'battery' });
+    p.models.fuse.paths[0].fuseA = 5;
+    port(p, 'transceiver', 'DC').multipleLinks = true;
+    p.links.splice(p.links.indexOf(link(p, 'receiver power')), 1);
+    p.links.push({ id: 'battery', from: { unit: 'battery', port: 'OUT' }, to: { unit: 'transceiver', port: 'DC' }, connectors: plug('power pole', 'power pole') });
+  });
+
+  it('only warns, and asks what the other way does', () => {
+    const found = beside();
+    expect(only(found, 'dc-over-current').severity).toBe('warning');
+    expect(missing(found)).toContain('dc battery:OUT');
+  });
+
+  it('is an error when the other way gives nothing', () => {
+    expect(only(beside({ role: 'blocks' }), 'dc-over-current').severity).toBe('error');
+  });
+});
+
+describe('a converter', () => {
+  const converter = (change: (p: Fields) => void = () => {}) => of(check((p) => {
+    p.models.converter = { kind: 'converter', ports: [dcPort('IN', 'in', needs(12)), dcPort('OUT', 'out', { role: 'supplies', volts: 28, amps: 6 })] };
+    p.units.push({ id: 'converter', model: 'converter' });
+    port(p, 'supply', 'OUT').dc.amps = 15;
+    port(p, 'receiver', 'DC').dc = { role: 'needs', minV: 24, maxV: 30, amps: 5 };
+    p.links = p.links.filter((l: Fields) => l.id !== 'radio power' && l.id !== 'mains side');
+    link(p, 'receiver power').from = { unit: 'converter', port: 'OUT' };
+    p.links.push({ id: 'to converter', from: { unit: 'supply', port: 'OUT' }, to: { unit: 'converter', port: 'IN' }, connectors: plug('power pole', 'power pole') });
+    change(p);
+  }), 'dc-over-current');
+
+  it('counts with its own input current, without its load', () => {
+    expect(converter()).toEqual([]);
+    expect(converter((p) => { port(p, 'supply', 'OUT').dc.amps = 11; }).map((f) => [f.severity, f.ports, f.values.totalA])).toEqual([['error', ['supply:OUT', 'converter:IN'], 12]]);
+  });
+
+  it('is still compared with its load at its output', () => {
+    expect(converter((p) => { port(p, 'converter', 'OUT').dc.amps = 4; }).map((f) => f.ports)).toEqual([['converter:OUT', 'receiver:DC']]);
+  });
+
+  it('is none when a path passes the supply on', () => {
+    expect(converter((p) => { p.models.converter.paths = [{ from: 'IN', to: 'OUT', carries: ['dc'] }]; }).map((f) => f.values.totalA)).toEqual([17]);
+  });
+});
+
+describe('a second port of a transceiver that only receives', () => {
+  const two = (direction: string) => check((p) => {
+    p.models.transceiver.ports.push(rf('RX', direction, 'N', { levelDbm: level(-120, -10), damageDbm: 10, damageBasis: 'stated' }));
+    extra(p, 'test', 'antenna-analyzer', {}, ['transceiver', 'RX']);
+  });
+
+  it('does not send', () => {
+    expect(of(two('in'), 'power-into-analyzer')).toEqual([]);
+    expect(errors(two('bidirectional'))).toContain('power-into-analyzer test:P');
+  });
+});
+
+describe('ways of a signal through switches and a two-way amplifier', () => {
+  type Ends = [string, string][];
+  const ports = (...ids: string[]) => ids.map((id) => rf(id, 'bidirectional', 'N', { powerRating: watt(500) }));
+  const both = (a: string, b: string, position?: string, db = 0) => [{ ...through(a, b, db), position }, { ...through(b, a, db), position }];
+  const radio = (dbm: number) => ({ kind: 'transceiver', ports: [rf('ANT', 'bidirectional', 'N', { levelDbm: level(-120, -10), transmitDbm: level(dbm, dbm), damageDbm: 10, damageBasis: 'stated' })] });
+  const booster = (forward: Fields = {}, back: Fields = {}) => ({
+    kind: 'high-power-amplifier', ports: [rf('IN', 'bidirectional', 'N', { levelDbm: level(30, 48) }), rf('OUT', 'bidirectional', 'N', { levelDbm: level(43, 60) })],
+    paths: [{ ...through('IN', 'OUT', 13), ...forward }, { ...through('OUT', 'IN', 15), ...back }],
+  });
+  const whip = (levelDbm: Fields | null = level(-100, -60)) => ({ kind: 'antenna-feed', ports: [rf('P', 'bidirectional', 'N', { powerRating: watt(500), levelDbm })] });
+  const load = (watts: number) => ({ kind: 'load', ports: [rf('P', 'in', 'N', { powerRating: watt(watts) })] });
+  const receiver = (damageDbm = 10) => ({ kind: 'receiver', ports: [rf('P', 'in', 'N', { levelDbm: level(-120, 0), damageDbm, damageBasis: 'stated' })] });
+  const cross = { kind: 'transfer-switch', ports: ports('A', 'B', 'C', 'D'), paths: [...both('A', 'B', 'p'), ...both('C', 'D', 'p'), ...both('A', 'D', 'q'), ...both('B', 'C', 'q')] };
+  const filter = { kind: 'filter', ports: ports('A', 'B'), paths: both('A', 'B', undefined, -0.1) };
+  const coupler = { kind: 'coupler', ports: [...ports('A', 'B'), rf('C', 'out', 'N')], paths: [...both('A', 'B'), through('A', 'C', -20)] };
+  const plan = (models: Fields, ends: Ends, units: Fields[] = Object.keys(models).map((id) => ({ id, model: id }))): Fields => ({
+    format: FORMAT, station: 'x', models, units, links: ends.map((pair, i) => {
+      const [from, to] = pair.map((e) => ({ unit: e.split(':')[0], port: e.split(':')[1] }));
+      return { id: `w${i}`, from, to, lossDb: 0.1, lossBasis: 'stated' };
+    }),
+  });
+  const run = (p: Fields) => checkStation(readStationPlan(p));
+  const serious = (p: Fields) => run(p).filter((f) => f.severity !== 'info').map((f) => `${f.severity} ${f.code} ${[...f.ports].sort()}`).sort();
+
+  let seed = 7;
+  const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const mix = <T>(list: T[]): T[] => {
+    for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [list[i], list[j]] = [list[j]!, list[i]!]; }
+    return list;
+  };
+  const shuffled = (plan: Fields): Fields => {
+    const p = structuredClone(plan);
+    mix(p.units); mix(p.links);
+    p.models = Object.fromEntries(mix(Object.entries(p.models)));
+    for (const m of Object.values<Fields>(p.models)) { mix(m.ports); if (m.paths) mix(m.paths); }
+    return p;
+  };
+  /** The different results of 200 orders of one plan. */
+  const results = (p: Fields) => [...new Set(Array.from({ length: 200 }, () => serious(shuffled(p)).join(' | ')))];
+
+  const meter = { kind: 'swr-meter', ports: ports('TX', 'ANT'), paths: both('TX', 'ANT', undefined, -0.2) };
+  const inLine: Ends = [['radio:ANT', 'booster:IN'], ['booster:OUT', 'meter:TX'], ['meter:ANT', 'end:P']];
+  it.each([[37, 'a load', load(500)], [47, 'a load', load(2000)], [37, 'an antenna without a level', whip(null)], [47, 'an antenna', whip()]])('%s dBm, a booster with a receive amplifier, a meter and %s are right', (dbm, _, end) => {
+    expect(serious(plan({ radio: radio(dbm), booster: booster(), meter: { ...meter, ports: ports('TX', 'ANT').map((x) => ({ ...x, powerRating: watt(2000) })) }, end: { ...end, ports: end.ports.map((x) => ({ ...x, powerRating: watt(2000) })) } }, inLine))).toEqual([]);
+  });
+
+  it.each([{ saturationDbm: 0 }, { gainDb: null, p1dbDbm: 10 }])('a receive amplifier that states %o gives no power of its own', (back) => {
+    expect(serious(plan({ radio: radio(37), booster: booster({}, back), meter, end: whip(null) }, inLine))).toEqual([]);
+  });
+
+  it.each([booster(), booster({ gainDb: null, ratedOutputDbm: 60 }), booster({}, { gainDb: null })])('does not judge what a two-way amplifier gives, and says so', (amp) => {
+    const found = run(plan({ radio: radio(37), booster: amp, tap: coupler, end: load(1), rx: receiver() }, [['radio:ANT', 'booster:IN'], ['booster:OUT', 'tap:A'], ['tap:B', 'end:P'], ['tap:C', 'rx:P']]));
+    expect(errors(found)).toEqual([]);
+    const said = of(found, 'value-unknown').filter((f) => f.values.missing === 'levelThroughTwoWayAmplifier').flatMap((f) => [...f.ports, ...f.values.neededAt as string[]]);
+    expect(said).toEqual(expect.arrayContaining(['booster:OUT', 'end:P', 'rx:P']));
+  });
+
+  it('still judges what is sent into a two-way amplifier', () => {
+    expect(errors(run(plan({ radio: radio(50), booster: booster(), end: load(500) }, [['radio:ANT', 'booster:IN'], ['booster:OUT', 'end:P']])))).toEqual(['level-over-limit booster:IN']);
+  });
+
+  it.each([[{}, {}], [{ gainDb: null }, { gainDb: null }]])('still compares frequencies behind a two-way amplifier', (forward, back) => {
+    const end = { ...load(500), ports: [rf('P', 'in', 'N', { frequencyMHz: [420, 450] })] };
+    expect(errors(run(plan({ radio: radio(37), booster: booster(forward, back), meter, end }, inLine)))).toEqual(['frequency-range-mismatch end:P']);
+  });
+
+  it('compares frequencies through a bypass, and says that it does not follow them round the amplifier', () => {
+    const end = { ...load(500), ports: [rf('P', 'in', 'N', { frequencyMHz: [420, 450] })] };
+    const p = plan({ radio: radio(37), sw: cross, booster: booster(), end }, [['radio:ANT', 'sw:A'], ['sw:B', 'booster:IN'], ['booster:OUT', 'sw:C'], ['sw:D', 'end:P']]);
+    expect(results(p)).toEqual(['error frequency-range-mismatch end:P']);
+    expect(missing(run(p))).toContain('frequencyThroughTwoWayAmplifier booster:OUT');
+  });
+
+  it('reports a test loop that needs a two-way amplifier although it must work without', () => {
+    const loop = { kind: 'translator', offsetMHz: 10, inverting: false, ports: [rf('P', 'in', 'N', { powerRating: watt(500) })] };
+    const at = (mustWorkWithAmplifierOff: boolean, back: Fields = {}, ends: Ends = [['radio:ANT', 'booster:IN'], ['booster:OUT', 'end:P']]) =>
+      results(plan({ radio: radio(37), booster: booster({}, back), end: loop }, ends, [{ id: 'radio', model: 'radio' }, { id: 'booster', model: 'booster' }, { id: 'end', model: 'end', mustWorkWithAmplifierOff }])).filter((x) => x.includes('chain-order'));
+    expect(at(true)).toEqual(['error chain-order booster:OUT,end:P']);
+    expect(at(true, { gainDb: { min: 0, max: 0 } })).toEqual(['error chain-order booster:OUT,end:P']);
+    expect(at(false)).toEqual(['warning chain-order booster:OUT,end:P']);
+    // The way back without gain works with the amplifier off.
+    expect(at(true, { gainDb: { min: 0, max: 0 } }, [['radio:ANT', 'booster:OUT'], ['booster:IN', 'end:P']])).toEqual([]);
+  });
+
+  it('accepts a transverter before a booster with a receive amplifier', () => {
+    const iff = rf('IF', 'bidirectional', 'N', { signalClass: 'IF' }), sent = { levelDbm: level(-120, 37) };
+    const transverter = (paths: Fields[], ...out: Fields[]) => ({ kind: 'block-upconverter', loMHz: 116, inverting: false, paths, ports: [iff, ...out] });
+    const early = (model: Fields, ends: Ends) =>
+      run(plan({ transverter: model, ...(ends.length > 1 && { relay }), booster: booster(), end: load(500) }, [...ends, ['booster:OUT', 'end:P']], [
+        { id: 'transverter', model: 'transverter' }, ...(ends.length > 1 ? [{ id: 'relay', model: 'relay' }] : []), { id: 'booster', model: 'booster' }, { id: 'end', model: 'end' },
+      ])).filter((f) => f.code === 'chain-order' && f.severity === 'error').length;
+    const relay = { kind: 'coax-switch', ports: ports('TX', 'RX', 'COM'), paths: [...both('TX', 'COM', 'send'), ...both('RX', 'COM', 'receive')] };
+    const onePort: Ends = [['transverter:RF', 'booster:IN']];
+    expect(early(transverter(both('IF', 'RF', undefined, 10), rf('RF', 'bidirectional', 'N', sent)), onePort)).toBe(0);
+    expect(early(transverter([through('IF', 'TX', 10), through('RX', 'IF', 10)], rf('TX', 'out', 'N', sent), rf('RX', 'in', 'N')), [
+      ['transverter:TX', 'relay:TX'], ['transverter:RX', 'relay:RX'], ['relay:COM', 'booster:IN'],
+    ])).toBe(0);
+    // Without a way down there is nothing to receive.
+    expect(early(transverter([through('IF', 'RF', 10)], rf('RF', 'bidirectional', 'N', sent)), onePort)).toBe(1);
+  });
+
+  const round = (part: string): Ends => [['radio:ANT', 'sw:A'], ['sw:B', `${part}:${part === 'filter' ? 'A' : 'IN'}`], [`${part}:${part === 'filter' ? 'B' : 'OUT'}`, 'sw:C'], ['sw:D', 'end:P']];
+  it('a booster in line or bypassed by one switch is right in any order', () => {
+    const p = plan({ radio: radio(37), sw: cross, booster: booster(), end: whip() }, round('booster'));
+    expect(results(p)).toEqual(['']);
+    expect(missing(run(p)).filter((m) => m.includes('levelIn'))).toEqual([]);
+  });
+
+  it.each(['booster', 'filter'])('a receiver behind a %s that one switch bypasses is found in any order', (part) => {
+    expect(results(plan({ radio: radio(37), sw: cross, [part]: part === 'filter' ? filter : booster(), end: receiver() }, round(part)))).toEqual(['error level-over-limit end:P']);
+  });
+
+  it('a level that is too high in one position is an error beside a source that is not known', () => {
+    const sw = { kind: 'switch', ports: ports('1', '2', 'COM'), paths: [...both('1', 'COM', '1'), ...both('2', 'COM', '2')] };
+    const found = (end: Fields) => run(plan({ radio: radio(37), source: { kind: 'low-noise-amplifier', ports: [rf('O', 'out', 'N')] }, sw, end }, [['radio:ANT', 'sw:1'], ['source:O', 'sw:2'], ['sw:COM', 'end:P']]));
+    for (const end of [receiver(), receiver(-5), load(1)]) {
+      expect(errors(found(end))).toEqual(['level-over-limit end:P']);
+      expect(missing(found(end))).toContain('levelDbm.max source:O');
+    }
+  });
+
+  it('a ring that is fed says that its level is not known', () => {
+    const join = { kind: 'coupler', ports: ports('A', 'B', 'C'), paths: [...both('A', 'B'), ...both('B', 'C')] };
+    const fed = run(plan({ radio: radio(37), join, sum: join, end: receiver() }, [['radio:ANT', 'join:A'], ['join:B', 'sum:B'], ['sum:A', 'end:P'], ['sum:C', 'join:C']]));
+    expect(missing(fed).some((m) => m.includes('levelInLoop'))).toBe(true);
+  });
+
+  /** Twelve switches in a row, so that the last port depends on 4096 sets of positions. */
+  const row = (pads: number): Fields => {
+    const units: Fields[] = [...['r1', 'r2'].map((id) => ({ id, model: 'radio' })), { id: 'end', model: 'end' }, { id: 'other', model: 'end' }];
+    const ends: Ends = [];
+    let [up, low] = ['r1:ANT', 'r2:ANT'];
+    for (let i = 0; i < 12; i++) {
+      units.push({ id: `x${i}`, model: 'cross' });
+      const on = (from: string, to: string) => {
+        for (let k = 0; k < pads; k++) { const id = `f${units.length}`; units.push({ id, model: 'filter' }); ends.push([from, `${id}:A`]); from = `${id}:B`; }
+        ends.push([from, to]);
+      };
+      on(up, `x${i}:A`); on(low, `x${i}:C`);
+      [up, low] = [`x${i}:B`, `x${i}:D`];
+    }
+    ends.push([up, 'end:P'], [low, 'other:P']);
+    return plan({ radio: radio(37), cross, filter, end: receiver() }, ends, units);
+  };
+  it('past the step limit, only what is proven to reach an analyzer is an error', () => {
+    const sum = { kind: 'combiner', ports: ports('A', 'B', 'C'), paths: [through('A', 'B', 0), through('C', 'B', 0)] };
+    const amp = { kind: 'high-power-amplifier', ports: [rf('OUT', 'out', 'N')] };
+    const analyzer = { kind: 'antenna-analyzer', ports: [rf('P', 'bidirectional', 'N')] };
+    const gate = { ...cross, paths: [...both('A', 'B', 'p'), ...both('C', 'D', 'q')] };
+    const names = Array.from({ length: 16 }, (_, i) => `x${i}`);
+    // The radio needs both positions of the gate, with too many sets of positions between them.
+    const ends: Ends = [['radio:ANT', 'gate:A'], ['gate:B', 'x0:A'], ...names.slice(1).flatMap((x, i): Ends => [[`x${i}:B`, `${x}:A`], [`x${i}:D`, `${x}:C`]]),
+      ['x15:B', 'gate:C'], ['gate:D', 'sum:A'], ['amp:OUT', 'sum:C'], ['sum:B', 'analyzer:P']];
+    const p = plan({ radio: radio(37), gate, cross, sum, amp, analyzer }, ends, [...['radio', 'gate', 'sum', 'amp', 'analyzer'].map((id) => ({ id, model: id })), ...names.map((id) => ({ id, model: 'cross' }))]);
+    for (const q of [p, shuffled(p), shuffled(p)]) {
+      expect(of(run(q), 'power-into-analyzer').map((f) => [f.severity, f.values.from])).toEqual([['error', ['amp']], ['warning', ['radio']]]);
+    }
+  });
+
+  it('200 units with 12 switches take less than two seconds', () => {
+    const p = row(8), start = performance.now(), found = run(p);
+    expect(p.units.length).toBeGreaterThan(200);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(errors(found)).toEqual(expect.arrayContaining(['level-over-limit end:P', 'level-over-limit other:P']));
+  });
+
+  it('finds one source that is too strong behind any of twelve separate switches', () => {
+    const N = 12, names = Array.from({ length: N }, (_, i) => `x${String(i).padStart(2, '0')}`);
+    const either = { kind: 'switch', ports: ports('A', 'B', 'C'), paths: [{ ...through('A', 'C', 0), position: 'p' }, { ...through('B', 'C', 0), position: 'q' }] };
+    const sum = { kind: 'combiner', ports: ports(...names, 'OUT'), paths: names.map((x) => through(x, 'OUT', 0)) };
+    const hub = (hot: string | null) => plan({ weak: radio(-30), strong: radio(37), either, sum, end: receiver() },
+      [...names.flatMap((x): Ends => [[`${x}a:ANT`, `${x}:A`], [`${x}b:ANT`, `${x}:B`], [`${x}:C`, `sum:${x}`]]), ['sum:OUT', 'end:P']],
+      [{ id: 'sum', model: 'sum' }, { id: 'end', model: 'end' }, ...names.flatMap((x) => [{ id: x, model: 'either' },
+        ...['a', 'b'].map((k) => ({ id: x + k, model: x + k === hot ? 'strong' : 'weak' }))])]);
+    const clean = run(hub(null));
+    expect(errors(clean)).toEqual([]);
+    for (const x of names) for (const k of ['a', 'b']) expect(errors(run(hub(x + k)))).toContain('level-over-limit end:P');
   });
 });

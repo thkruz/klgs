@@ -64,6 +64,24 @@ describe('RfChain', () => {
     expect(run(MODEM_BOOT_MS / 1000 + 0.1)).toEqual([{ device: 'modulator', index: 0, event: 'boot-complete' }]);
   });
 
+  it('passes on what the front end reports', () => {
+    const clock = new SimulationClock();
+    const warmup = { coldMs: 500, briefInterruptionMs: 100, perTimeOff: 1 };
+    const chain = new RfChain(new RfFrontEnd({ clock, random: randomStreams(7) }, undefined, { hpa: { warmup } }));
+    const run = (steps: number) => {
+      const events = [];
+      for (let i = 0; i < steps; i++) { clock.step(); events.push(...chain.update(input())); }
+      return events;
+    };
+    chain.frontEnd.hpa.state.isPowered = false;
+    run(60);
+    chain.frontEnd.hpa.state.isPowered = true;
+    run(1);
+    chain.frontEnd.hpa.toggleOutput();
+    const events = run(60);
+    expect(events).toEqual([{ device: 'frontEnd', event: { module: 'hpa', code: 'hpa.enabled-after-warmup' } }]);
+  });
+
   it('sends a carrier to the up-converter or back in loopback, never both', () => {
     const { chain, run } = rig({ isLoopback: false });
     run(1);
