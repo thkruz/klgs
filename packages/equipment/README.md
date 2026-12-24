@@ -141,3 +141,24 @@ enable, use a directive. Writing `state.isHpaEnabled = false` does not cancel it
 - Update the antenna first and pass its carriers and noise to `chain.update`.
 - `update` returns what the devices reported: `modulator` and `receiveModem` events with the modem's place in its list, and `frontEnd` events such as an amplifier trip.
 - `hasModemSupply: false` stops every carrier and lock. A transmit modem keeps its settings and sends again when the supply returns. It does not start up again.
+
+## Receiver profiles
+
+`src/receivers` describes two receive-only radios for the sample-level receiver model in `rftk/rx-frontend` (Experimental): gain steps, noise, clipping, frequency error, passband and 8-bit output.
+
+- **RTL-SDR Blog V3.** One unit, about +/-2 dB absolute. Passband, DC offset and the broadband clip level come from that unit receiving off-air on 2026-12-17, uncalibrated; the rest of the measurements from a signal generator and terminated-input runs. The +/-2 dB does not cover direct sampling (assumed full scale) or tuning below 30 MHz (response held). Unit-to-unit spread, cold start and the response above 340 MHz are not measured. The clock error is an assumed typical value.
+- **HackRF One.** Estimated from published documents (MAX2837 revisions, not r9). No unit has been measured. Levels are about +/-10 dB: use it for how the controls act, not for absolute power. Overload ahead of the converter is reported by `hackrfOneInputLimits`, not applied to the samples.
+
+The main index does not export them, so only code that imports a profile needs `rftk/rx-frontend`.
+
+```ts
+import { ReceiverFrontend } from 'rftk/rx-frontend';
+import { RTLSDR_BLOG_V3 } from '@klgs/equipment/receivers/rtlsdr-blog-v3';
+import { hackrfOneProfile } from '@klgs/equipment/receivers/hackrf-one';
+
+const rtlsdr = new ReceiverFrontend({ profile: RTLSDR_BLOG_V3, sampleRateHz: 2.4e6, centreHz: 435e6, gainDb: 29.7, seed: 1, reference: { kind: 'dbm', fullScaleDbm: -30 } });
+
+// A HackRF One profile holds for one tuning, rate, amplifier, LNA and filter setting. Build a new one after a change.
+const setting = { centreHz: 435e6, sampleRateHz: 10e6, ampOn: false, lnaDb: 16 };
+const hackrf = new ReceiverFrontend({ profile: hackrfOneProfile(setting), sampleRateHz: setting.sampleRateHz, centreHz: setting.centreHz, gainDb: 16, seed: 1, reference: { kind: 'dbm', fullScaleDbm: -30 } });
+```

@@ -33,7 +33,7 @@
     "@klgs/station": "*",
     "@klgs/tracking-data": "*",
     "ootk": "8.4.0",
-    "rftk": "npm:@thkruz/rftk@^0.2.0",
+    "rftk": "npm:@thkruz/rftk@^0.3.0",
     "ws": "8.23.4"
   }
 }
