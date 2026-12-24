@@ -28,6 +28,18 @@ describe('a lost supply', () => {
     for (const unit of [buc, hpa, gpsdo]) { expect(unit.state.isPowered).toBe(false); expect(unit.isSwitchedOn).toBe(false); }
   });
 
+  it('is a condition of a unit that is switched on, and only then', () => {
+    const { ctx } = rig(), buc = new Buc(ctx), hpa = new Hpa(ctx), gpsdo = new Gpsdo(ctx);
+    const codes = () => [buc, hpa, gpsdo].flatMap((unit) => unit.conditions().map((c) => c.code)).filter((code) => code.endsWith('.no-supply'));
+    expect(codes()).toEqual([]);
+    for (const unit of [buc, hpa, gpsdo]) unit.setSupply(false);
+    expect(codes()).toEqual(['buc.no-supply', 'hpa.no-supply', 'gpsdo.no-supply']);
+    for (const unit of [buc, hpa, gpsdo]) unit.setPower(false);
+    expect(codes()).toEqual([]);
+    for (const unit of [buc, hpa, gpsdo]) { unit.setPower(true); unit.setSupply(true); }
+    expect(codes()).toEqual([]);
+  });
+
   it('is in the snapshot', () => {
     const { ctx } = rig(), buc = new Buc(ctx), hpa = new Hpa(ctx), gpsdo = new Gpsdo(ctx);
     for (const unit of [buc, hpa, gpsdo]) unit.setSupply(false);

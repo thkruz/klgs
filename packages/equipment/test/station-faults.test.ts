@@ -240,7 +240,7 @@ describe('station faults', () => {
     expect(front.notchFilter.outputs).toHaveLength(1);
     expect(front.agc.outputs).toEqual([]);
     expect(front.agc.status()).toBe('no-supply');
-    expect(front.agc.conditions()).toEqual([]);
+    expect(front.conditions().filter((c) => c.module === 'agc')).toEqual([{ module: 'agc', code: 'agc.no-supply' }]);
     expect(front.receiveLine().noiseDbm(1e6)).toBe(Number.NEGATIVE_INFINITY);
     expect(gainToTapDb(front.pathState(), TapPoint.RX_IF)).toBe(Number.NEGATIVE_INFINITY);
     expect(locks()).toEqual([false, false]);

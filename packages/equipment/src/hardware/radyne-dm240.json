@@ -62,7 +62,7 @@
         "id": "ASI in (slot 1, J1)",
         "connector": "BNC",
         "gender": "female",
-        "signalClass": null,
+        "signalClass": "serial",
         "direction": "in",
         "impedanceOhm": 75,
         "frequencyMHz": null,

@@ -44,7 +44,7 @@ export interface AgcInput {
 }
 
 export type AgcStatus = 'active' | 'bypassed' | 'no-supply' | 'no-input' | 'at-max' | 'at-min';
-export type AgcCondition = { code: 'agc.noise-only' } | { code: 'agc.max-gain' | 'agc.min-gain'; gainDb: number };
+export type AgcCondition = { code: 'agc.no-supply' | 'agc.noise-only' } | { code: 'agc.max-gain' | 'agc.min-gain'; gainDb: number };
 
 const DETECTOR_FLOOR_DBM = -120;
 const NOISE_ONLY_MARGIN_DB = 0.5;
@@ -169,7 +169,8 @@ export class Agc {
   /** What is wrong now, as codes. A product supplies the wording. */
   conditions(): AgcCondition[] {
     const { state } = this;
-    if (!this.hasSupply || state.isBypassed || !this.isInputPowered) return [];
+    if (!this.hasSupply) return [{ code: 'agc.no-supply' }];
+    if (state.isBypassed || !this.isInputPowered) return [];
     const found: AgcCondition[] = [];
     if (this.memory.isNoiseOnly) {
       if (this.isNoiseOnlyHeld()) found.push({ code: 'agc.noise-only' });
