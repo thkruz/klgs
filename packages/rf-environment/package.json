@@ -12,6 +12,6 @@
   },
   "dependencies": {
     "@klgs/equipment": "0.1.0",
-    "rftk": "npm:@thkruz/rftk@^0.2.0"
+    "rftk": "npm:@thkruz/rftk@^0.3.0"
   }
 }

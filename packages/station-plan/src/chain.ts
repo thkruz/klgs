@@ -47,7 +47,7 @@ function chainEnds(graph: Graph) {
     transmitters: modems.map((u) => linked(u.nodes, 'out')).filter((l) => l.length),
     receivers: modems.flatMap((u) => linked(u.nodes, 'in')),
     /** Linked inputs of the other units that do something with a signal. */
-    inputs: graph.units.filter((u) => !isKind(u.model.kind, 'modem') && !isKind(u.model.kind, 'passive')).flatMap((u) => linked(u.nodes, 'in')),
+    inputs: graph.units.filter((u) => !isKind(u.model.kind, 'modem') && !isKind(u.model.kind, 'passive') && !isKind(u.model.kind, 'analyzer')).flatMap((u) => linked(u.nodes, 'in')),
     feeds: graph.units.filter((u) => isKind(u.model.kind, 'feed')).flatMap((u) => u.nodes),
   };
 }
@@ -111,7 +111,8 @@ export function checkPaths(graph: Graph, declaredOpen: Set<string>, report: Repo
     // A name that the check does not know can hide what the unit is, for example an amplifier.
     else if (!isKnownKind(u.model.kind)) report.add('value-unknown', 'warning', [], [], { missing: 'kind', kind: u.model.kind }, [u.unit.id]);
   }
-  if (signalUnits.length && !modems.length) report.add('value-unknown', 'info', [], [], { missing: 'modem' });
+  // A transceiver takes the place of a modem.
+  if (signalUnits.length && !modems.length && !signalUnits.some((u) => isKind(u.model.kind, 'transceiver'))) report.add('value-unknown', 'info', [], [], { missing: 'modem' });
 }
 
 /**

@@ -1,7 +1,8 @@
 import { linearPowerToDb } from '@klgs/equipment/db';
-import { isFiber, isSignal, type Graph, type PortNode, type Report } from './graph';
+import { flowDirection, isFiber, isReturnPath, isSignal, type Graph, type PortNode, type Report } from './graph';
 import { isKind } from './kinds';
 import { isRfIntoIf } from './mating';
+import { powerInto, powerOutOf } from './reach';
 import { outputLimit, union, unlessStated, type AssumedValue, type Cause, type Protection, type Signal, type Signals } from './signals';
 import type { FindingCode } from './codes';
 import type { Basis, Json, Severity } from './types';
@@ -30,10 +31,12 @@ export function checkSignals(graph: Graph, signals: Signals, report: Report): vo
     }
   }
 
+  checkSentIntoOutputs(graph, report);
+
   for (const { nodes, model, unit } of graph.units) {
     const passive = isKind(model.kind, 'passive');
     const overloads: Overload[] = [];
-    if (isKind(model.kind, 'amplifier') && typeof unit.settings.tripDbm === 'number' && outputLimit(unit) === null) checkTrip(signals, nodes, unit.settings.tripDbm, report);
+    if (isKind(model.kind, 'amplifier') && typeof unit.settings.tripDbm === 'number' && outputLimit(unit) === null) checkTrip(graph, signals, nodes, unit.settings.tripDbm, report);
     for (const n of nodes) {
       // The levels of a fiber port are those of the light.
       if (isFiber(n)) continue;
@@ -41,7 +44,11 @@ export function checkSignals(graph: Graph, signals: Signals, report: Report): vo
       const arriving = signals.into(n);
       if (arriving) {
         overloads.push(...checkHighest(n, arriving, passive, true, passed, report));
-        if (!passive) checkLowest(n, arriving, passed, report);
+        // What an antenna receives says nothing about the output of an amplifier that faces it.
+        if (!passive && !(arriving.received && isAmplifierOutput(graph, n))) checkLowest(n, arriving, passed, report);
+        if (model.kind === 'swr-meter') checkReading(n, arriving, report);
+        if (isKind(model.kind, 'analyzer')) checkAnalyzer(graph, n, report);
+        checkDeadEnd(graph, n, report);
       }
       // An output is checked against its own rating. Without one, the rating of the input holds for the part.
       const leaving = n.links.length && n.port.powerRating && graph.pathsTo(n).length ? signals.outOf(n) : undefined;
@@ -52,9 +59,55 @@ export function checkSignals(graph: Graph, signals: Signals, report: Report): vo
   }
 }
 
+/**
+ * A transceiver does not say that it sends into a port as an output does. Where its power meets an output, the trace
+ * ends there, so the link is reported.
+ */
+function checkSentIntoOutputs(graph: Graph, report: Report): void {
+  if (!graph.units.some((u) => isKind(u.model.kind, 'transceiver'))) return;
+  for (const { link, from, to } of graph.joints) {
+    for (const [n, other] of [[from, to], [to, from]] as const) {
+      if (flowDirection(other) === 'out' && powerOutOf(graph, n).senders.length) report.add('output-to-output', 'error', [from, to], [link]);
+    }
+  }
+}
+
+/** The analyzer is not made for any transmit power, so this needs no level. */
+function checkAnalyzer(graph: Graph, n: PortNode, report: Report): void {
+  const { senders, amplifiers } = powerInto(graph, n);
+  const from = union([senders, amplifiers]);
+  if (from.length) report.add('power-into-analyzer', 'error', [n], graph.flowsInto(n).map((f) => f.link), { from }, from);
+}
+
+/**
+ * Transmit power at a port of a passive part from which no path leads on. A load and a feed are ends.
+ */
+function checkDeadEnd(graph: Graph, n: PortNode, report: Report): void {
+  const { kind, paths } = n.model;
+  if (!isKind(kind, 'passive') || isKind(kind, 'feed') || kind === 'load') return;
+  if (paths.some((p) => !p.carries && p.from === n.port.id)) return;
+  const { senders } = powerInto(graph, n);
+  if (senders.length) report.add('no-path', 'warning', [n], graph.flowsInto(n).map((f) => f.link), { from: senders }, senders);
+}
+
+/** Below its range an SWR meter shows nothing useful, and nothing is harmed. What an antenna receives is not measured. */
+function checkReading(n: PortNode, s: Signal, report: Report): void {
+  const need = n.port.levelDbm?.min ?? null;
+  if (need === null || s.received) return;
+  if (s.min === null) return needs(s.minCauses, n, report);
+  if (s.min < need - SAME) {
+    report.add('level-below-need', 'warning', [n], n.links, { needDbm: need, needBasis: n.port.levelDbm!.basis, lowestDbm: s.min, highestDbm: s.reach, ...assumedIn(s.assumedLow) }, s.via);
+  }
+}
+
+const isBackOnly = (graph: Graph, n: PortNode) => {
+  const paths = graph.pathsTo(n);
+  return paths.length > 0 && paths.every(({ path }) => isReturnPath(n.model, path));
+};
+
 /** A trip below the lowest output always acts. With an output limit, the limit is what counts. */
-function checkTrip(signals: Signals, nodes: PortNode[], tripDbm: number, report: Report): void {
-  const outputs = nodes.filter((n) => n.links.length && n.port.direction !== 'in' && isSignal(n)).flatMap((node) => { const s = signals.outOf(node); return s ? [{ node, s }] : []; });
+function checkTrip(graph: Graph, signals: Signals, nodes: PortNode[], tripDbm: number, report: Report): void {
+  const outputs = nodes.filter((n) => n.links.length && n.port.direction !== 'in' && isSignal(n) && !isBackOnly(graph, n)).flatMap((node) => { const s = signals.outOf(node); return s ? [{ node, s }] : []; });
   for (const { node, s } of outputs) if (s.min === null) needs(s.minCauses, node, report);
   const always = outputs.filter(({ s }) => s.min !== null && s.min > tripDbm + SAME).sort((a, b) => b.s.min! - a.s.min!)[0];
   if (always) report.add('trip-below-limit', 'warning', [], [], { tripDbm, lowestDbm: always.s.min, at: always.node.key, ...assumedIn(always.s.assumedLow) }, [always.node.unit.id]);
@@ -116,17 +169,28 @@ function checkHighest(n: PortNode, s: Signal, passive: boolean, input: boolean, 
     });
   });
 
+  const limited = powerRating?.kind === 'time-limited' && powerRating.seconds != null;
+  if (rated && limited && !s.received && s.reach !== null && s.reach <= rated.dbm + SAME) {
+    report.add('rating-time-limited', 'warning', [n], [], { seconds: powerRating.seconds!, ratingW: watts, worstDbm: s.reach, limitDbm: rated.dbm });
+  }
+
   // A level that the port survives can still be too much for it to work.
   if (input && !passive && !isKind(n.model.kind, 'feed') && limits.length && levelDbm?.max == null) report.unknown(n, 'levelDbm.max');
   const missing = !powerRating ? limits.length ? null : passive ? 'powerRating' : 'damageDbm'
     : watts === null || powerRating.kind === 'peak' ? 'powerRating.watts'
-    : powerRating.kind === 'not-stated' ? 'powerRating.kind' : powerRating.basis === 'not-stated' ? 'powerRating.basis' : null;
+    : powerRating.kind === 'not-stated' ? 'powerRating.kind' : powerRating.kind === 'time-limited' && !limited ? 'powerRating.seconds' : powerRating.basis === 'not-stated' ? 'powerRating.basis' : null;
   const tooLow = out.some((o) => o.severity === 'error' && (o.code !== 'level-over-limit' || o.values.limit === 'powerRating'));
   if (missing && !tooLow) report.add('rating-unknown', 'info', [n], [], { missing, ...(powerRating?.kind === 'peak' && { ratingKind: 'peak', peakW: watts }) });
   return out;
 }
 
 const assumedIn = (...lists: AssumedValue[][]): Record<string, Json> => lists.some((l) => l.length) ? { assumed: union(lists) } : {};
+
+/** Where an amplifier puts out what it amplifies. */
+function isAmplifierOutput(graph: Graph, n: PortNode): boolean {
+  const forward = n.model.paths.filter((p) => !p.carries && !isReturnPath(n.model, p));
+  return isKind(n.model.kind, 'amplifier') && graph.pathsTo(n).some(({ path }) => forward.includes(path)) && !forward.some((p) => p.from === n.port.id);
+}
 
 function checkLowest(n: PortNode, s: Signal, passed: AssumedValue[], report: Report): void {
   const need = n.port.levelDbm?.min ?? null;
