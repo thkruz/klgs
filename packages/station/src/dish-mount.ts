@@ -22,8 +22,8 @@ const PASS_BEYOND_TRAVEL = 'pedestal.pass-beyond-travel';
 /** What is planned for the time up to `losMs`: the next pass, or the rest of the one under way. */
 interface PassPlan {
   madeMs: number;
-  /** The prediction for `madeMs`, to see that the plan is for the prediction of today. */
-  madeFor: Direction;
+  /** The prediction at two times, now and in the middle of the pass, to see that the plan is for the prediction of today. */
+  madeFor: { utcMs: number; azDeg: number; elDeg: number }[];
   aosMs: number;
   losMs: number;
   /** Null: nothing to plan, the track is as without a plan. */
@@ -145,9 +145,11 @@ export class DishMount {
   /** A plan made for another prediction is dropped. */
   private checkPlan(predict: Predict): void {
     if (!this.plan) return;
-    const { azDeg, elDeg } = predict(this.plan.madeMs);
-    if (azDeg === this.plan.madeFor.azDeg && elDeg === this.plan.madeFor.elDeg) return;
-    this.plan = null;
+    const isSame = this.plan.madeFor.every(({ utcMs, azDeg, elDeg }) => {
+      const now = predict(utcMs);
+      return now.azDeg === azDeg && now.elDeg === elDeg;
+    });
+    if (!isSame) this.plan = null;
   }
 
   /**
@@ -158,7 +160,7 @@ export class DishMount {
     const direction = predict(utcMs);
     const travel = this.pedestal.azTravelDeg;
     if (!travel) return direction;
-    if (!this.plan || utcMs < this.plan.madeMs || utcMs >= this.plan.losMs) this.plan = this.planFrom(predict, utcMs, direction, travel);
+    if (!this.plan || utcMs < this.plan.madeMs || utcMs >= this.plan.losMs) this.plan = this.madeFrom(predict, utcMs, this.planFrom(predict, utcMs, direction, travel));
     const { plan } = this;
     const leadMs = ((travel[1] - travel[0]) / this.pedestal.maxRateDegS) * 1000 + TURN_MARGIN_MS;
     if (utcMs < plan.aosMs - leadMs) return direction;
@@ -183,8 +185,13 @@ export class DishMount {
     return { ...direction, nearAzDeg };
   }
 
-  private planFrom(predict: Predict, utcMs: number, direction: Direction, travel: [number, number]): PassPlan {
-    const made = { madeMs: utcMs, madeFor: { azDeg: direction.azDeg, elDeg: direction.elDeg }, path: null, isRefused: false, turnDeg: null };
+  private madeFrom(predict: Predict, utcMs: number, plan: Omit<PassPlan, 'madeFor'>): PassPlan {
+    const probes = [utcMs, (plan.aosMs + plan.losMs) / 2];
+    return { ...plan, madeFor: probes.map((at) => ({ utcMs: at, azDeg: predict(at).azDeg, elDeg: predict(at).elDeg })) };
+  }
+
+  private planFrom(predict: Predict, utcMs: number, direction: Direction, travel: [number, number]): Omit<PassPlan, 'madeFor'> {
+    const made = { madeMs: utcMs, path: null, isRefused: false, turnDeg: null };
     if (direction.elDeg <= 0) {
       const aosMs = findRise(predict, utcMs);
       if (aosMs === null) return { ...made, aosMs: noRiseUntil(utcMs), losMs: noRiseUntil(utcMs) };

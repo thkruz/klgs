@@ -226,6 +226,16 @@ describe('a pass planned ahead', () => {
     }
   });
 
+  it('plans again when only the coming pass changes', () => {
+    const s = start(pass(330, 390), undefined, narrow);
+    s.to(T0 + 60_000);
+    expect(s.dish().conditions).toContain(CODE);
+    // The same direction before the rise, and then a shorter turn.
+    s.input.predict = pass(330, 350);
+    s.to(T0 + 70_000);
+    expect(s.dish().conditions).not.toContain(CODE);
+  });
+
   it('drops the refusal with the prediction', () => {
     const s = start(pass(330, 390), undefined, narrow);
     expect(s.dish().conditions).toContain(CODE);
@@ -278,7 +288,7 @@ describe('a pass planned ahead', () => {
     s.to(T0 + 10_000, 500);
     calls = 0;
     s.to(T0 + 20_000, 500);
-    // For each of the 20 updates: one to check the plan, one for the step of the servo, two by this test. A plan takes hundreds.
-    expect(calls).toBeLessThan(100);
+    // For each of the 20 updates: two to check the plan, one for the step of the servo, two by this test. A plan takes hundreds.
+    expect(calls).toBeLessThanOrEqual(100);
   });
 });
