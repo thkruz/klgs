@@ -1,6 +1,8 @@
 /**
  * RTL-SDR Blog V3 (RTL2832U with R820T/R820T2) front-end profile. EXPERIMENTAL.
  *
+ * What the maker and the driver state (ranges, steps, rates, connections) is in `rtlsdr-blog-v3.json`. This file has how it behaves.
+ *
  * Provenance: one RTL-SDR Blog V3 unit, about +/-2 dB absolute. Gain steps, level anchor, frequency response 30 to
  * 340 MHz (it includes the generator's own flatness) and the single-tone clip level: signal generator through a 30 dB
  * attenuator, 2026-12-18. Own-noise floor and internal spurs: terminated input (50 ohm), 2026-12-17. Passband, DC offset
@@ -12,15 +14,20 @@
  * "RTL-SDR Blog V3 Datasheet": sections "Basic Information", "TCXO", "HF direct sampling circuit").
  */
 import { type DirectSpurs, type FixedSpur, type OwnNoiseTable, ownNoiseTotalDbfsHz, type ReceiverProfile } from 'rftk/rx-frontend';
+import product from './rtlsdr-blog-v3.json';
+
+const { radio } = product;
+const rates = radio.sampleRatesHz.value;
+const rangeBy = (way: string): [number, number] => {
+  const { minHz, maxHz } = radio.tuning.find((t) => t.by === way)!;
+  return [minHz, maxHz];
+};
 
 /**
  * Tuner gain steps (dB): the driver's NOMINAL table of 29 values, as the measured unit reported it. These are the steps
  * the device accepts, not measured step sizes: those are in `RTLSDR_V3_MEASURED_GAIN_DB`.
  */
-export const RTLSDR_V3_GAIN_STEPS_DB: readonly number[] = [
-  0.0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4, 28.0, 29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1,
-  43.4, 43.9, 44.5, 48.0, 49.6,
-];
+export const RTLSDR_V3_GAIN_STEPS_DB: readonly number[] = radio.gainStages.value[0]!.stepsDb;
 
 /**
  * Bench measurement, 2026-12-18, one RTL-SDR Blog V3 unit, signal generator through a 30 dB attenuator, about +/-2 dB
@@ -148,19 +155,19 @@ export const RTLSDR_V3_FIXED_SPURS: readonly FixedSpur[] = [
 export const RTLSDR_V3_DIRECT_SPURS: DirectSpurs = { offsetFractionOfSampleRate: [-0.125, 0.125], powerDbfs: -74.3 };
 
 export const RTLSDR_BLOG_V3: ReceiverProfile = {
-  id: 'rtlsdr-blog-v3',
+  id: product.id,
   description: 'RTL-SDR Blog V3 (RTL2832U, R820T/R820T2), one unit, bench-measured 2026-12-18 (about +/-2 dB absolute). EXPERIMENTAL.',
   provisional: true,
   // Cited: tuner tunes down to about 24 MHz; 500 kHz to 1766 MHz overall; direct sampling 500 kHz to about 24 MHz.
-  tunerRangeHz: [24e6, 1766e6],
-  directRangeHz: [0.5e6, 24e6],
+  tunerRangeHz: rangeBy('tuner'),
+  directRangeHz: rangeBy('direct-sampling'),
   // Cited: the RTL2832U samples at 28.8 MHz in direct sampling; images mirror about 14.4 MHz.
   adcClockHz: 28.8e6,
   // Measured: no lost samples in 60 s at 1.024, 2.048, 2.4, 2.56 and 3.2 MS/s. Lower limit: the driver refuses
   // rates at or below 225 kHz; the passband is only measured from 1.024 MS/s (held constant below) and up to 2.4 MS/s
   // (ASSUMED: the 2.4 MS/s roll-off is held above, so 2.56 and 3.2 MS/s use it unchanged).
-  maxSampleRateHz: 3.2e6,
-  minSampleRateHz: 225001,
+  maxSampleRateHz: Math.max(...rates.map((r) => r.max)),
+  minSampleRateHz: Math.min(...rates.map((r) => r.min)),
   gainStepsDb: RTLSDR_V3_GAIN_STEPS_DB,
   measuredGainDb: RTLSDR_V3_MEASURED_GAIN_DB,
   frequencyResponse: RTLSDR_V3_FREQUENCY_RESPONSE,

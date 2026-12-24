@@ -1,4 +1,4 @@
-import { connectorsMate, nameGivesGender, usualCableGender } from './connectors';
+import { connectorsMate, isGenderless, nameGivesGender, usualCableGender } from './connectors';
 import type { Flow, Graph, PortNode, Report } from './graph';
 import type { Port, RequiredLink, SignalClass } from './types';
 
@@ -62,7 +62,7 @@ function checkConnectors({ link, from, to }: Flow, report: Report): void {
     if (mate === false) report.add('connector-mismatch', 'error', [from, to], [link], { connectors: [a.connector, b.connector] });
     // Two names that are not standard ones may still be a pair.
     if (mate === null) report.unknown(from, 'connectorsMate', link, to);
-    if (mate === false || nameGivesGender(a.connector) || [from, to].some((n) => isGuide(n) || WITHOUT_GENDER.includes(n.port.signalClass ?? ''))) return;
+    if (mate === false || nameGivesGender(a.connector) || [a.connector, b.connector].some(isGenderless) || [from, to].some((n) => isGuide(n) || WITHOUT_GENDER.includes(n.port.signalClass ?? ''))) return;
     for (const n of [from, to]) if (n.port.gender === null) report.unknown(n, 'gender');
     if (a.gender !== null && a.gender === b.gender) report.add('gender-mismatch', 'error', [from, to], [link], { genders: [a.gender, b.gender] });
     return;
@@ -79,7 +79,7 @@ function checkConnectors({ link, from, to }: Flow, report: Report): void {
     const mate = connectorsMate(n.port.connector, cable);
     if (mate === false) { report.add('connector-mismatch', 'error', [from, to], [link], { at: n.key, connectors: [n.port.connector, cable] }); continue; }
     if (mate === null) { report.unknown(n, 'connectorsMate', link); continue; }
-    if (isGuide(n) || nameGivesGender(cable) || WITHOUT_GENDER.includes(n.port.signalClass ?? '')) continue;
+    if (isGuide(n) || nameGivesGender(cable) || isGenderless(cable) || WITHOUT_GENDER.includes(n.port.signalClass ?? '')) continue;
     const gender = link.genders[end] ?? usualCableGender(cable);
     if (n.port.gender === null) report.unknown(n, 'gender');
     if (gender === null) report.unknown(n, 'cableGender', link);

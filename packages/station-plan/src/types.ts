@@ -3,7 +3,7 @@ export const FORMAT = 'klgs-station-plan/1';
 /** Where a number comes from. A null number is always unknown, whatever its basis. */
 export type Basis = 'stated' | 'assumed' | 'not-stated';
 /** Every signal class. The reader refuses any other, because the checks would pass over it. */
-export const SIGNAL_CLASSES = ['IF', 'RF', 'waveguide', '10MHz', 'power', 'ground', 'serial', 'network', 'usb', 'video', 'fiber', 'control', 'air'] as const;
+export const SIGNAL_CLASSES = ['IF', 'RF', 'waveguide', '10MHz', 'power', 'ground', 'serial', 'network', 'usb', 'video', 'fiber', 'control', 'air', 'audio'] as const;
 export type SignalClass = typeof SIGNAL_CLASSES[number];
 export type Direction = 'in' | 'out' | 'bidirectional';
 export type Gender = 'male' | 'female';
@@ -13,8 +13,9 @@ export type Range = readonly [number, number];
 export interface PowerRating {
   /** Average power of all carriers together, W. */
   watts: number | null;
-  /** `cw` is continuous. A `peak` rating says nothing about continuous power. */
-  kind: 'cw' | 'peak' | 'not-stated';
+  /** `cw` is continuous. A `peak` rating says nothing about continuous power. A `time-limited` one holds for `seconds`. */
+  kind: 'cw' | 'peak' | 'time-limited' | 'not-stated';
+  seconds?: number | null;
   basis: Basis;
 }
 
@@ -27,6 +28,8 @@ export interface DcRole {
   volts: number | null;
   minV: number | null;
   maxV: number | null;
+  /** On a supply, the most current it gives. On a port that needs DC, the most it takes. */
+  amps?: number | null;
 }
 
 export interface Port {
@@ -41,6 +44,8 @@ export interface Port {
   /** What the port can carry. On an output without an internal path, what it puts out. */
   frequencyMHz: Range | null;
   levelDbm: LevelRange | null;
+  /** Only on a transceiver: what the port puts out while sending. `levelDbm` is then what it takes. */
+  transmitDbm?: LevelRange | null;
   /** The highest input the port survives, dBm. */
   damageDbm: number | null;
   damageBasis: Basis;
@@ -67,6 +72,8 @@ export interface InternalPath {
   carries: SupplyKind[] | null;
   /** What a signal path does with DC, in both directions. Null is not known. */
   dc: 'passes' | 'blocks' | null;
+  /** The current of a fuse in a path that carries DC. */
+  fuseA?: number | null;
   /** The four output powers stay separate. Only saturation is the most a stage can give. */
   ratedOutputDbm: number | null;
   p1dbDbm: number | null;
@@ -76,7 +83,18 @@ export interface InternalPath {
   notes?: unknown;
 }
 
+/** The real product that a model follows. Information only: no check reads it. */
+export interface ModeledOn {
+  maker: string;
+  product: string;
+  /** Title of the data sheet or manual, with the page or table where known. */
+  document?: string | null;
+  /** What is ours or assumed and not the product's. */
+  differs?: string | null;
+}
+
 export interface Model {
+  modeledOn?: ModeledOn | null;
   /** See `KINDS` for the kinds the check knows. */
   kind: string | null;
   ports: Port[];

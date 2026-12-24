@@ -124,3 +124,20 @@ it('refuses a patch that names nothing or does nothing it knows', () => {
   expect(fieldOf(() => patched(removeLink('T1'), { op: 'paint' }))).toBe('patch[1].op');
   expect(fieldOf(() => patched(setPort('modem', 'TX', { gender: 'both' })))).toBe('models.modem.ports[0].gender');
 });
+
+it('reads the product that a model follows, and refuses a wrong one', () => {
+  const product = { maker: 'Maker', product: 'Product', document: 'Data sheet, page 1', differs: 'The gain is assumed.' };
+  const d = description() as Loose;
+  d.models.modem.modeledOn = product;
+  expect(readStationPlan(d).models.modem.modeledOn).toEqual(product);
+  d.models.modem.modeledOn = { maker: 'Maker', product: 'Product' };
+  expect(readStationPlan(d).models.modem.modeledOn).toEqual({ maker: 'Maker', product: 'Product', document: null, differs: null });
+  const at = 'models.modem.modeledOn';
+  const refused = (modeledOn: unknown) => wrongField((w) => { w.models.modem.modeledOn = modeledOn; });
+  expect(refused('Product')).toBe(at);
+  expect(refused({ product: 'Product' })).toBe(`${at}.maker`);
+  expect(refused({ maker: 'Maker', product: '' })).toBe(`${at}.product`);
+  expect(refused({ ...product, document: 4 })).toBe(`${at}.document`);
+  expect(refused({ ...product, differs: [] })).toBe(`${at}.differs`);
+  expect(refused({ ...product, url: 'x' })).toBe(`${at}.url`);
+});

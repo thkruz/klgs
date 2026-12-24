@@ -29,7 +29,24 @@ const fits = (f: StationFinding, e: Expected) => placesOf(e).some((p) => isAt(f,
 const isFound = (found: StationFinding[], e: Expected) => placesOf(e).every((p) => found.some((f) => isAt(f, e, p)));
 const name = (f: Expected | StationFinding) => `${f.severity} ${f.code} ${[...f.ports, ...f.units, ...f.links].join(' ')} ${JSON.stringify(f.values)}`;
 
+/** Models of the station that follow no product. */
+const NO_PRODUCT = [
+  'cell', 'cell-antennas', 'data', 'exhaust-duct-a', 'exhaust-duct-b', 'exhaust-section-a', 'exhaust-section-b',
+  'fiber', 'generator', 'gps-antenna', 'horn', 'ops-room', 'pressure-window', 'room', 'utility', 'waveguide-run',
+  'wg-section-a', 'wg-section-b', 'yard-hood',
+];
+
 describe('the reference station', () => {
+  it('names the product of every model that follows one', () => {
+    const without = Object.entries(station.models).filter(([, m]) => !m.modeledOn).map(([id]) => id);
+    expect(without.sort()).toEqual(NO_PRODUCT);
+  });
+
+  it('gives the same findings without the product names', () => {
+    const models = Object.fromEntries(Object.entries(station.models).map(([id, { modeledOn, ...m }]) => [id, m]));
+    expect(checkStation({ ...station, models })).toEqual(healthy);
+  });
+
   it('has no error and only its known warnings', () => {
     const expected: Expected[] = read('expected.json').expect;
     const found = healthy.filter((f) => f.severity !== 'info');

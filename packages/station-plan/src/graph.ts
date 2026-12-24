@@ -1,7 +1,7 @@
 import type { FindingCode } from './codes';
 import { CODES } from './codes';
 import { isKind } from './kinds';
-import type { Finding, InternalPath, Json, Link, Model, Port, Severity, StationPlan, SupplyKind, Unit } from './types';
+import type { Direction, Finding, InternalPath, Json, Link, Model, Port, Severity, StationPlan, SupplyKind, Unit } from './types';
 
 /** One port of one unit. */
 export interface PortNode { key: string; unit: Unit; model: Model; port: Port; links: Link[] }
@@ -16,6 +16,37 @@ const classOf = (f: Flow) => f.from.port.signalClass ?? f.link.signalClass ?? f.
 export const isFiber = (n: PortNode) => n.port.signalClass === 'fiber';
 export const isReference = (n: PortNode) => n.port.signalClass === '10MHz';
 export const isSignal = (n: PortNode) => SIGNAL.includes(n.port.signalClass ?? '');
+
+/** A further port of a transceiver that is stated as an input. It only receives, because another port sends. */
+const isReceiveOnly = ({ model, port }: PortNode) => port.direction === 'in' && port.transmitDbm == null
+  && model.ports.some((p) => p !== port && (p.transmitDbm != null || (p.signalClass === 'RF' && p.direction !== 'in')));
+/** The port of a transceiver that goes to the antenna. It can always send. */
+export const isAntennaPort = (n: PortNode): boolean =>
+  isKind(n.model.kind, 'transceiver') && (isSignal(n) || n.port.transmitDbm != null) && !isReceiveOnly(n);
+/** An antenna port that transmits. It sends its own power, whatever paths lead to or from it. */
+export const isTransmitter = (n: PortNode): boolean => isAntennaPort(n) && (n.port.transmitDbm != null || n.port.signalClass === 'RF');
+
+/** The output power that a path states itself, and the field that holds it. */
+export function ownPower(p: InternalPath): { dbm: number; field: 'saturationDbm' | 'ratedOutputDbm' | 'p1dbDbm' } | null {
+  for (const field of ['saturationDbm', 'ratedOutputDbm', 'p1dbDbm'] as const) if (p[field] !== null) return { dbm: p[field], field };
+  return null;
+}
+/** A path of an amplifier with a path the other way between the same two ports. It is judged by its own values only. */
+export const isTwoWay = (model: Model, p: InternalPath): boolean =>
+  isKind(model.kind, 'amplifier') && model.paths.some((q) => !q.carries && q.from === p.to && q.to === p.from);
+/** Whether a path of an amplifier can give power. One of two ways does not when it states a gain of zero or less and no output power. */
+export const amplifies = (model: Model, p: InternalPath): boolean =>
+  isKind(model.kind, 'amplifier') && (!isTwoWay(model, p) || p.gainDb === null || p.gainDb.max > 0 || ownPower(p) !== null);
+/**
+ * The direction that signals take at a port. A transceiver sends and receives whatever its port says. What an analyzer
+ * puts out is too weak to harm, and power must be followed into it, so it counts as an input.
+ */
+export function flowDirection(n: PortNode): Direction | null {
+  if (isAntennaPort(n)) return 'bidirectional';
+  return isKind(n.model.kind, 'analyzer') && isSignal(n) ? 'in' : n.port.direction;
+}
+/** The field that holds what a port sends. */
+export const sentField = (n: PortNode) => isAntennaPort(n) ? 'transmitDbm' : 'levelDbm';
 
 /** The plan with its references resolved. Links with an unknown end are left out. */
 export class Graph {
@@ -36,16 +67,20 @@ export class Graph {
       for (const n of nodes) this.nodes.set(n.key, n);
       this.units.push({ unit, model, nodes });
     }
+    const sends = this.units.some((u) => isKind(u.model.kind, 'transceiver'));
     for (const link of plan.links) {
       const from = this.nodes.get(`${link.from.unit}:${link.from.port}`), to = this.nodes.get(`${link.to.unit}:${link.to.port}`);
       from?.links.push(link);
       if (to && to !== from) to.links.push(link);
       if (!from || !to) continue;
       this.joints.push({ link, from, to });
-      const [a, b] = [from.port.direction, to.port.direction];
+      const [a, b] = [flowDirection(from), flowDirection(to)];
       const ahead = a !== 'in' && b !== 'out', back = a !== 'out' && b !== 'in';
       // An antenna feed both radiates and receives, unless one of the two ports has only one direction.
-      const both = [from, to].some((n) => isKind(n.model.kind, 'feed')) || link.bidirectional || (a === 'bidirectional' && b === 'bidirectional');
+      const both = [from, to].some((n) => isKind(n.model.kind, 'feed')) || link.bidirectional
+
+        // With a transceiver, power can arrive at a port without a direction, whichever end of the link is written first.
+        || (sends && (a === null || b === null)) || (a === 'bidirectional' && b === 'bidirectional');
       if (ahead) this.addFlow({ link, from, to });
       if (back && (both || !ahead)) this.addFlow({ link, from: to, to: from });
     }
@@ -76,6 +111,14 @@ export class Graph {
 
   node(unit: string, port: string): PortNode | undefined { return this.nodes.get(`${unit}:${port}`); }
   flowsInto(n: PortNode): Flow[] { return this.into.get(n.key) ?? []; }
+  /** The flows of signals into a port, in an order that does not depend on the plan. */
+  carriersInto(n: PortNode): Flow[] {
+    return this.flowsInto(n).filter((f) => this.isCarrier(f)).sort((a, b) => compare(a.from.key, b.from.key) || compare(a.link.id, b.link.id));
+  }
+  /** The signal paths into a port, in an order that does not depend on the model. */
+  signalPathsTo(n: PortNode): { path: InternalPath; from: PortNode }[] {
+    return this.pathsTo(n).sort((a, b) => compare(a.path.from, b.path.from) || compare(a.path.position ?? '', b.path.position ?? ''));
+  }
   /** The ports at the other end of the links of a port. */
   partners(n: PortNode): PortNode[] {
     return this.joints.flatMap((j) => j.from === n ? [j.to] : j.to === n ? [j.from] : []);
@@ -85,7 +128,7 @@ export class Graph {
    * takes a signal into the unit does not, so that nothing is sent back to where it came from.
    */
   isSource(n: PortNode): boolean {
-    return isKind(n.model.kind, 'feed') || !n.model.paths.some((p) => p.carries === null && (p.to === n.port.id || p.from === n.port.id));
+    return isKind(n.model.kind, 'feed') || isTransmitter(n) || !n.model.paths.some((p) => p.carries === null && (p.to === n.port.id || p.from === n.port.id));
   }
   /** Internal paths into a port, for a signal or for one kind of supply. */
   pathsTo(n: PortNode, carries?: SupplyKind): { path: InternalPath; from: PortNode }[] {
@@ -102,7 +145,7 @@ function tidy(v: Json): Json {
   return v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidy(x)])) : v;
 }
 
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const SEVERITIES: Severity[] = ['error', 'warning', 'info'];
 const ORDER = Object.keys(CODES);
 
