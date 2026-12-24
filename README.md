@@ -65,6 +65,7 @@ Set `KLSAT_NETWORK=1` to send commands through a simulated ground network: signe
 
 - The host gives it a clock, seeded random streams and a configuration. `S_BAND_LEO_STATION` is the one the server uses.
 - The host calls `update` once per step with the predicted direction and the true state of the spacecraft. The dish follows the prediction, so a wrong prediction costs signal.
+- Where the azimuth travel is not continuous, the dish plans each pass ahead and takes the turn on which all of it fits, so it does not go back a turn in the middle. A pass that fits on no turn is not started, and the dish shows `pedestal.pass-beyond-travel` before it.
 - `update` returns the received signal and the uplink power at the spacecraft. The uplink comes from the modem, the frequency converter, the power amplifier, the feed and the dish.
 - `snapshot` and the constructor's `saved` argument carry a station over a restart, with its dish position, warm-up and faults. The server saves it in the run file.
 - `@klgs/station/types` holds only types and constants, so a browser can import it.
