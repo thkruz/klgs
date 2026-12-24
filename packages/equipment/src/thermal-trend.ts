@@ -50,14 +50,20 @@ export class ThermalTrendLog {
   /**
    * Replace the log with the `windowS` that led to `celsius` at `nowMs`: a
    * first-order approach to `targetC` with time constant `tauS`, run backwards
-   * (T(t) = target + (T_now - target) e^(-t/tau) for t < 0).
+   * (T(t) = target + (T_now - target) e^(-t/tau) for t < 0). A unit that heats up was never colder than `ambientC`:
+   * before that it was off. For a unit that cools down nothing says how hot it was, so its past is flat: the load
+   * has just become less.
    */
-  backfill(nowMs: number, celsius: number, targetC: number, tauS: number): void {
+  backfill(nowMs: number, celsius: number, targetC: number, tauS: number, ambientC: number): void {
+    const coldestC = Math.min(ambientC, celsius);
+    const pastC = (secondsAgo: number): number =>
+      celsius < targetC ? Math.max(coldestC, targetC + (celsius - targetC) * Math.exp(secondsAgo / tauS)) : celsius;
+
     this.samples_.length = 0;
     const steps = Math.floor(this.windowS / this.sampleIntervalS);
     for (let i = steps; i >= 0; i--) {
-      const tS = -i * this.sampleIntervalS;
-      this.samples_.push({ tMs: nowMs + tS * 1000, celsius: targetC + (celsius - targetC) * Math.exp(-tS / tauS) });
+      const secondsAgo = i * this.sampleIntervalS;
+      this.samples_.push({ tMs: nowMs - secondsAgo * 1000, celsius: pastC(secondsAgo) });
     }
   }
 

@@ -372,10 +372,14 @@ export class Buc {
     return idle + ampAtSat * Math.sqrt(Math.min(1, outMw / psatMw)) + (state.isMuted ? 0 : this.memory.excessCurrentA);
   }
 
+  private get ambientC(): number {
+    return this.state.ambientTemperatureC ?? 25;
+  }
+
   /** Where the case temperature is heading, degrees C. */
   equilibriumTemperatureC(): number {
     const { state } = this;
-    const ambient = state.ambientTemperatureC ?? 25;
+    const ambient = this.ambientC;
     if (!state.isPowered) return ambient;
     const dcW = (state.supplyVoltageV ?? 24) * this.equilibriumCurrentA();
     const rfOutW = this.hasRfOutput() ? dbToLinearPower(state.outputPower - 30) : 0;
@@ -493,7 +497,7 @@ export class Buc {
     const now = this.ctx.clock.runMs();
     if (this.memory.isLogBackfillDue) {
       this.memory.isLogBackfillDue = false;
-      this.temperatureLog.backfill(now, this.state.temperature, this.equilibriumTemperatureC(), THERMAL_TAU_S);
+      this.temperatureLog.backfill(now, this.state.temperature, this.equilibriumTemperatureC(), THERMAL_TAU_S, this.ambientC);
       return;
     }
     this.temperatureLog.record(now, this.state.temperature);
