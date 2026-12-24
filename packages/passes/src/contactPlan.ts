@@ -20,7 +20,7 @@ export interface ContactPlanInputs {
   rateMbps: number;
   /** Data each spacecraft needs in the planned time, in decimal MB. A spacecraft without an entry has no limit. */
   needMb: Map<string, number>;
-  /** Contacts shorter than this are not scheduled, in seconds. */
+  /** Contacts shorter than this are not scheduled, in seconds. One second is the least: a smaller value counts as 1. */
   minContactS: number;
 }
 
