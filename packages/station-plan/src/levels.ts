@@ -3,7 +3,7 @@ import { amplifies, compare, flowDirection, isFiber, isSignal, type Graph, type 
 import { isKind } from './kinds';
 import { isRfIntoIf } from './mating';
 import { powerInto, powerOutOf } from './reach';
-import { outputLimit, union, unlessStated, type AssumedValue, type Cause, type Protection, type Signal, type Signals } from './signals';
+import { isAmplifiedTooEarly, outputLimit, union, unlessStated, type AssumedValue, type Cause, type Protection, type Signal, type Signals } from './signals';
 import type { FindingCode } from './codes';
 import type { Basis, Json, Severity } from './types';
 
@@ -16,7 +16,7 @@ interface Overload { node: PortNode; code: FindingCode; severity: Severity; over
 export function checkSignals(graph: Graph, signals: Signals, report: Report): void {
   for (const f of graph.flows.filter((f) => graph.isCarrier(f))) {
     const amplifiers = signals.outOf(f.from)?.amplifiers ?? [];
-    const early = amplifiers.length > 0 && isKind(f.to.model.kind, 'upconverter');
+    const early = isAmplifiedTooEarly(f, amplifiers);
     const values: Record<string, Json> = {
       outMHz: f.from.port.frequencyMHz && [...f.from.port.frequencyMHz], inMHz: f.to.port.frequencyMHz && [...f.to.port.frequencyMHz],
       ...(early && { expected: ['upconverter', 'high-power-amplifier'] }),

@@ -1,5 +1,5 @@
 import { dbToLinearPower, linearPowerToDb } from '@klgs/equipment/db';
-import { flowDirection, isFiber, isReference, isTransmitter, isTwoWay, sentField, type Flow, type Graph, type PortNode, type Report } from './graph';
+import { amplifies, flowDirection, isFiber, isReference, isTransmitter, isTwoWay, sentField, type Flow, type Graph, type PortNode, type Report } from './graph';
 import { isKind } from './kinds';
 import { classConflict, isRfIntoIf } from './mating';
 import type { FindingCode } from './codes';
@@ -156,6 +156,13 @@ export const sendsOwn = (graph: Graph, n: PortNode): boolean =>
 /** The output limit of an amplifier as far as it acts. */
 export const outputLimit = (unit: Unit): number | null => unit.settings.levelControl === false ? null : unit.settings.outputLimitDbm ?? null;
 
+/**
+ * Whether a signal passes an amplifier before the upconverter. What comes back to the radio frequency port of an
+ * upconverter with a receive path is on its way down.
+ */
+export const isAmplifiedTooEarly = ({ to }: Flow, amplifiers: readonly string[]): boolean =>
+  amplifiers.length > 0 && isKind(to.model.kind, 'upconverter') && !(to.port.signalClass === 'RF' && to.port.direction === 'bidirectional');
+
 /** Follows every signal through the station. Each port has a signal that arrives by its links and one that leaves by them. */
 export class Signals {
   private readonly arriving = new Map<string, Signal | undefined>();
@@ -185,7 +192,7 @@ export class Signals {
         // What a two-way amplifier gives, and in which direction, is not judged. That is said wherever a level depends on it.
         const twoWay = isTwoWay(n.model, path);
         // A one-way amplifier can give its full power whatever the plan says about its input.
-        const s = twoWay ? { ...this.unknown(n, 'levelThroughTwoWayAmplifier'), bands: this.bandsThrough(n, path, from) } : this.into(from) ?? (amplifier ? this.nothingKnown(n) : undefined);
+        const s = twoWay ? this.throughTwoWay(n, path, from) : this.into(from) ?? (amplifier ? this.nothingKnown(n) : undefined);
         const signal = s && inPosition(twoWay ? s : this.throughPath(n, path, s), n.unit.id, path.position);
         return signal ? [{ position: path.position, signal }] : [];
       });
@@ -208,11 +215,15 @@ export class Signals {
     return s;
   }
 
-  /** The frequencies after a two-way amplifier. In a ring that leads back into it, they are not known. */
-  private bandsThrough(n: PortNode, path: InternalPath, from: PortNode): Band[] {
-    if (!this.dependsOn(from, n)) return this.passed(n, path, this.into(from)?.bands ?? []);
-    this.report.unknown(n, 'frequencyThroughTwoWayAmplifier');
-    return [];
+  /** What a two-way amplifier gives: no level, but its frequencies and that it needs the amplifier. In a ring that leads back into it, the frequencies are not known. */
+  private throughTwoWay(n: PortNode, path: InternalPath, from: PortNode): Signal {
+    const s = this.unknown(n, 'levelThroughTwoWayAmplifier'), own = amplifies(n.model, path) ? [n.unit.id] : null;
+    if (this.dependsOn(from, n)) {
+      this.report.unknown(n, 'frequencyThroughTwoWayAmplifier');
+      return { ...s, amplifiers: own ?? [] };
+    }
+    const arriving = this.into(from);
+    return { ...s, bands: this.passed(n, path, arriving?.bands ?? []), amplifiers: own ?? arriving?.amplifiers ?? [] };
   }
 
   /** Whether what arrives at a port can have left another port, whatever the positions of the switches. */
@@ -271,7 +282,7 @@ export class Signals {
     const loss = f.link.lossDb;
     const assumed = loss === null ? [] : unlessStated({ link: f.link.id }, 'lossDb', f.link.lossBasis);
     const less = (v: number | null) => v === null ? null : v - (loss ?? 0);
-    const out = classConflict(f) || isRfIntoIf(f.from.port, f.to.port) || (s.amplifiers.length && isKind(f.to.model.kind, 'upconverter'));
+    const out = classConflict(f) || isRfIntoIf(f.from.port, f.to.port) || isAmplifiedTooEarly(f, s.amplifiers);
     return {
       ...s, bands: out ? [] : s.bands,
       free: less(s.free), limited: less(s.limited), tripped: less(s.tripped), reach: less(s.reach), certain: loss === null ? -Infinity : s.certain - loss,

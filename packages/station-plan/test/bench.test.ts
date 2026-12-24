@@ -894,6 +894,26 @@ describe('ways of a signal through switches and a two-way amplifier', () => {
     expect(missing(run(p))).toContain('frequencyThroughTwoWayAmplifier booster:OUT');
   });
 
+  it('reports a test loop that needs a two-way amplifier although it must work without', () => {
+    const loop = { kind: 'translator', offsetMHz: 10, inverting: false, ports: [rf('P', 'in', 'N', { powerRating: watt(500) })] };
+    const at = (mustWorkWithAmplifierOff: boolean, back: Fields = {}, ends: Ends = [['radio:ANT', 'booster:IN'], ['booster:OUT', 'end:P']]) =>
+      results(plan({ radio: radio(37), booster: booster({}, back), end: loop }, ends, [{ id: 'radio', model: 'radio' }, { id: 'booster', model: 'booster' }, { id: 'end', model: 'end', mustWorkWithAmplifierOff }])).filter((x) => x.includes('chain-order'));
+    expect(at(true)).toEqual(['error chain-order booster:OUT,end:P']);
+    expect(at(true, { gainDb: { min: 0, max: 0 } })).toEqual(['error chain-order booster:OUT,end:P']);
+    expect(at(false)).toEqual(['warning chain-order booster:OUT,end:P']);
+    // The way back without gain works with the amplifier off.
+    expect(at(true, { gainDb: { min: 0, max: 0 } }, [['radio:ANT', 'booster:OUT'], ['booster:IN', 'end:P']])).toEqual([]);
+  });
+
+  it('accepts a transverter before a booster with a receive amplifier', () => {
+    const transverter = {
+      kind: 'block-upconverter', loMHz: 116, inverting: false, paths: both('IF', 'RF', undefined, 10),
+      ports: [rf('IF', 'bidirectional', 'N', { signalClass: 'IF' }), rf('RF', 'bidirectional', 'N', { levelDbm: level(-120, 37) })],
+    };
+    const p = plan({ transverter, booster: booster(), end: load(500) }, [['transverter:RF', 'booster:IN'], ['booster:OUT', 'end:P']]);
+    expect(run(p).filter((f) => f.code === 'chain-order')).toEqual([]);
+  });
+
   const round = (part: string): Ends => [['radio:ANT', 'sw:A'], ['sw:B', `${part}:${part === 'filter' ? 'A' : 'IN'}`], [`${part}:${part === 'filter' ? 'B' : 'OUT'}`, 'sw:C'], ['sw:D', 'end:P']];
   it('a booster in line or bypassed by one switch is right in any order', () => {
     const p = plan({ radio: radio(37), sw: cross, booster: booster(), end: whip() }, round('booster'));
