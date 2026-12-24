@@ -67,6 +67,8 @@ export interface Direction {
 export interface PredictedDirection extends Direction {
   /** Linear polarization skew of the target's downlink at this station, degrees. */
   polarizationSkewDeg?: number;
+  /** The turn a track takes: the azimuth nearest to this, for a turn planned ahead. Default: nearest to the dish. */
+  nearAzDeg?: number;
 }
 
 export interface TravelFault {
@@ -795,6 +797,15 @@ export class Pedestal {
     return { az: this.stepTrack.state.azOffsetDeg, el: this.stepTrack.state.elOffsetDeg };
   }
 
+  /** Azimuth travel [min, max], degrees. Null when it is continuous. */
+  get azTravelDeg(): [number, number] | null {
+    return this.config.azContinuous ? null : this.azRangeDeg;
+  }
+
+  get maxRateDegS(): number {
+    return this.config.maxRateDegS ?? DEFAULT_MAX_RATE_DEG_S;
+  }
+
   private get azRangeDeg(): [number, number] {
     return this.config.azContinuous ? [-Infinity, Infinity] : (this.config.azRangeDeg ?? DEFAULT_AZ_RANGE_DEG);
   }
@@ -808,11 +819,11 @@ export class Pedestal {
    * back. Without a turn in range it is the end of the travel, with a fault. A target below or above the elevation
    * travel is normal for a track, which waits for it at the end: no fault.
    */
-  private withinTravel(to: Direction): Direction & { fault: TravelFault | null } {
+  private withinTravel(to: PredictedDirection): Direction & { fault: TravelFault | null } {
     const [min, max] = this.azRangeDeg;
     const [minEl, maxEl] = this.elRangeDeg;
     const elDeg = Math.max(minEl, Math.min(maxEl, to.elDeg));
-    const near = shortestPathAzimuth(this.state.azimuthDeg, to.azDeg);
+    const near = shortestPathAzimuth(to.nearAzDeg ?? this.state.azimuthDeg, to.azDeg);
     let azDeg = near;
     if (near > max) azDeg = near - 360 * Math.ceil((near - max) / 360);
     else if (near < min) azDeg = near + 360 * Math.ceil((min - near) / 360);
@@ -825,7 +836,7 @@ export class Pedestal {
   }
 
   /** Commands the servo to a tracked direction, as far as the travel goes. */
-  private commandTrack(to: Direction): void {
+  private commandTrack(to: PredictedDirection): void {
     const s = this.state;
     const { azDeg, elDeg, fault } = this.withinTravel(to);
     s.targetAzimuthDeg = azDeg;
@@ -836,7 +847,7 @@ export class Pedestal {
   private followPrediction(prediction: PredictedDirection): void {
     const s = this.state;
     const offsets = this.targetOffsets();
-    this.commandTrack({ azDeg: prediction.azDeg + offsets.az, elDeg: prediction.elDeg + offsets.el });
+    this.commandTrack({ azDeg: prediction.azDeg + offsets.az, elDeg: prediction.elDeg + offsets.el, nearAzDeg: prediction.nearAzDeg });
     const skew = prediction.polarizationSkewDeg;
     if ((this.config.polType ?? 'linear') === 'linear' && skew !== undefined && Number.isFinite(skew)) {
       s.targetPolarizationDeg = clampPolarization(skew);
