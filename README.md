@@ -190,7 +190,11 @@ There is one contact scheduler with two ways to choose:
 - `selectContacts` in `@klgs/passes/contactSelection` takes whole contacts by priority and quality, with limits, channels per site and handovers. `ContactScheduler` is the same function for ootk stations and satellites: it finds the access windows first.
 - `buildContactPlan` in `@klgs/passes/contactPlan` divides the contact time by the data that each spacecraft needs, and can use a part of a contact.
 
-Both take the same contacts and share the conflict check and the coverage times. The files `conflicts`, `contactTimes`, `contactSelection` and `contactPlan` load no orbit library.
+Both take the same contacts and share the conflict check and the coverage times.
+
+`placeFixedContacts` in `@klgs/passes/fixedContacts` is separate. It places one contact of a fixed length in each pass over one site, as close as possible to the maximum elevation. When all channels of the site are busy, it moves the contact inside its pass. The result has the channel and the shift of each contact, and says why a pass was skipped: too short, or conflict.
+
+The files `conflicts`, `contactTimes`, `contactSelection`, `contactPlan` and `fixedContacts` load no orbit library.
 
 | Export of ootk 8.5.0 | Replacement |
 |---|---|
