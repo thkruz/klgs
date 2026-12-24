@@ -1208,7 +1208,7 @@ export class Ground implements ReplayHost {
     const contact = s.tm.contact();
     // The craft's own rules (PROTOCOL.md): in ENGINEERING link mode packets flow out of contact too, and its contact flag still
     // follows the schedule. One that `listensAlways` hears the ground whenever it is heard itself.
-    return contact.fresh && (contact.yes || s.tm.linkMode() === 'ENGINEERING' || s.hello.capabilities.link.listensAlways === true);
+    return contact.fresh && (contact.yes || this.linkModeOf(s) === 'ENGINEERING' || s.hello.capabilities.link.listensAlways === true);
   }
   private acceptFilePdu(id: TargetId, bytes: Uint8Array, fromFrame: boolean) {
     // A recording has no transactions.
@@ -1438,10 +1438,12 @@ export class Ground implements ReplayHost {
     const { hold } = this.commanding[id], { space, framed } = this.t[id];
     return hold && space && framed ? { ...hold, withCop1: space.link.pending } : hold;
   }
+  /** The last report of the craft can be older than the change from the cable to the radio path. */
+  private linkModeOf(s: TargetState) { return s.radio?.isOnRadio ? 'MISSION' : s.tm.linkMode(); }
   private commandLink(id: TargetId): CommandLink {
     const s = this.t[id];
     const disabled = id === 'bench' || id === 'hackrf' ? 'SignalBench is receive-only' : id === 'replay' ? 'replay: commands are disabled, the console shows a recording' : null;
-    return { disabled, connected: !!s.link && !!s.hello, linkMode: s.tm.linkMode(), inContact: s.tm.contact().yes || this.canCallUp(s) };
+    return { disabled, connected: !!s.link && !!s.hello, linkMode: this.linkModeOf(s), inContact: s.tm.contact().yes || this.canCallUp(s) };
   }
   /**
    * A craft that says `listensAlways` takes authenticated frames at any time and then answers for a while, whatever its contact
@@ -1450,9 +1452,11 @@ export class Ground implements ReplayHost {
   private canCallUp(s: TargetState): boolean {
     return s.framed && s.hello.capabilities.link.listensAlways === true && !!s.radio?.isInView;
   }
+  /** From this age on telemetry counts as old. On a slow downlink a packet waits for the frames before it. */
+  private staleAfterMs(id: TargetId): number { return this.frameStaleMs + (this.t[id]?.radio?.answerDelayMs ?? 0); }
   private telemetryFor(id: TargetId): TargetState['tm'] {
     return new TargetTelemetry(KLSAT_TELEMETRY, {
-      now: () => this.now(), staleAfterMs: () => this.frameStaleMs, configuredLinkMode: () => this.linkModeConfigured,
+      now: () => this.now(), staleAfterMs: () => this.staleAfterMs(id), configuredLinkMode: () => this.linkModeConfigured,
       event: (kind, detail) => this.event(kind, id, detail), everyKindIsFrame: id === 'bench' || id === 'hackrf',
     });
   }
@@ -2102,7 +2106,7 @@ export class Ground implements ReplayHost {
   private gpsView(s: TargetState, sched: Schedule, now: number): GpsView {
     const g = s.tm.last('gps');
     const ageMs = s.tm.ageMs('gps', now);
-    const fresh = g !== null && ageMs !== null && ageMs <= 3 * 5000 + this.frameStaleMs;
+    const fresh = g !== null && ageMs !== null && ageMs <= 3 * 5000 + this.staleAfterMs(s.id);
     const num = (v: number | null) => v;
     const track: [number, number][] = [];
     const tr = sched.track;
@@ -2147,7 +2151,7 @@ export class Ground implements ReplayHost {
   /** Evaluate every numeric Systems row, log limit crossings and stale/recovered, and build View.sys. */
   private sysView(s: TargetState, channels: ChannelView[], frameStale: boolean, frameAgeMs: number | null, powerSave: View['powerSave'], clockS: number | null, sched: Schedule, now: number, instructor: boolean): View['sys'] {
     const id = s.id;
-    const silent = powerSave.asleep || (s.tm.linkMode() === 'MISSION' && clockS !== null && !!s.scheduleSent && !this.scheduledContact(sched, clockS));
+    const silent = powerSave.asleep || (this.linkModeOf(s) === 'MISSION' && clockS !== null && !!s.scheduleSent && !this.scheduledContact(sched, clockS));
     const samples: Record<string, RowSample> = {};
     for (const d of this.sysDefs[id]) {
       const src = d.src;
@@ -2210,7 +2214,7 @@ export class Ground implements ReplayHost {
     const autonomy = autonomyOf(craftStatus?.control, craftStatus?.pointing); const thermal = thermalOf(craftStatus?.thermal); const sources = sensorSources(s.tm.last('sensors')?.fieldSources);
     const statusAge = s.tm.age('craftStatus', now);
     const attAge = s.tm.ageMs('attitude', now) ?? 0;
-    const attStale = !att || attAge > this.frameStaleMs || att.quality !== 0;
+    const attStale = !att || attAge > this.staleAfterMs(s.id) || att.quality !== 0;
     const pv = (cid: string) => {
       const c = channels.find((x) => x.id === cid)!;
       return c.value === null ? 'n/a' : `${c.value.toFixed(2)} ${c.unit}${c.stale ? ' STALE' : ''}`;

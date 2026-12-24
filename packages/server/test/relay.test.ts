@@ -51,6 +51,7 @@ function rig(relays: Relay[] | undefined = [relay(60)], hello = 'hello-sim-klsat
   const { current, currentMeta } = (g.snapshot('instructor', 0, 'FLIGHT').instructor!.schedule as any);
   const rig = {
     g, sent, order, startMs: current.startUtcMs as number, passes: currentMeta.passes as { aosS: number; losS: number }[],
+    now: () => t,
     get radio(): RadioLink { return (g as any).t.sim.radio; },
     fly(utcMs: number, o: object = {}) {
       const e = model.sat.eci(new Date(utcMs))!, rKm: [number, number, number] = [e.position.x, e.position.y, e.position.z], vKmS: [number, number, number] = [e.velocity.x, e.velocity.y, e.velocity.z];
@@ -182,6 +183,26 @@ describe('a relay spacecraft in a ground session', () => {
     expect(extra(0)).toBeCloseTo(12 * frameMs, -2); expect(extra(5000)).toBeCloseTo(32 * frameMs, -2); expect(extra(4e6)).toBe(300_000);
     r.fly(at, { transmitting: false }); expect(r.radio.relayViews('RELAY')[0]!.expected!.bitRateBps).toBe(8000);
     r.fly(at, { downlinkBitRateBps: 125_000 }); expect(extra(5000)).toBe(0);
+  });
+
+  it('refuses a command on the radio path when the last report of the craft still came over the cable', () => {
+    const r = rig(); r.fly(r.startMs); r.g.handleMessage('operator', use('east'), 'COMMS'); r.find(() => only(r).isInView); r.g.handleMessage('operator', use(null), 'COMMS');
+    vi.spyOn((r.g as any).t.sim.tm, 'linkMode').mockReturnValue('ENGINEERING');
+    expect(r.refusal()).toMatch(/no contact/);
+    r.g.handleMessage('operator', use('east'), 'COMMS'); expect(r.refusal()).toBeNull();
+  });
+
+  it('calls telemetry old only after the time that the slow frames take', () => {
+    const r = rig(undefined, 'hello-sim-klsat-2-relay-rate'); r.fly(r.startMs); r.g.handleMessage('operator', use('east'), 'COMMS');
+    const at = r.find(() => only(r).isInView), { tm } = (r.g as any).t.sim, limitMs = 3000 + r.radio.answerDelayMs;
+    expect(limitMs).toBeGreaterThan(5500); expect(limitMs).toBeLessThan(6000);
+    const isStaleAfter = (ms: number, downlinkBitRateBps: number) => {
+      tm.receive({ kind: 'attitude', seq: 1, utcMs: at, playback: false, q: [0, 0, 0, 1], source: 2, quality: 0, sampleAgeMs: 0 }, r.now());
+      for (let t = 0; t < ms; t += 200) r.fly(at, { downlinkBitRateBps });
+      return { age: tm.age('attitude').stale, view: r.view().attitude!.stale };
+    };
+    expect(isStaleAfter(4800, 8000)).toEqual({ age: false, view: false }); expect(isStaleAfter(6200, 8000)).toEqual({ age: true, view: true });
+    expect(isStaleAfter(4800, 1_000_000)).toEqual({ age: true, view: true });
   });
 
   it('leaves the frames that a site can read, and only those, to the record of the site', async () => {
