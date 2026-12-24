@@ -1,4 +1,4 @@
-import { LOAD_OFF } from '../types';
+import { LOAD_OFF, STOW_INHIBIT } from '../types';
 import type { ResourceStat, ResourceType, ResourceView, StationObservation } from './types';
 
 /** An operator shed the load that feeds the function's devices: it is off on purpose, whatever else is wrong. */
@@ -21,7 +21,7 @@ function transmit({ equipment: { transmit: { converter, amplifier, conditions } 
   if (units.some((u) => !u.switchedOn)) return 'halted';
   // The trip takes the output off, so without this it would read as ready.
   if (conditions.includes('hpa.high-power-trip')) return 'interrupted';
-  if (converter.muted || !converter.referenceLocked || !amplifier.outputEnabled) return 'configured';
+  if (converter.muted || !converter.referenceLocked || !amplifier.outputEnabled || conditions.includes(STOW_INHIBIT)) return 'configured';
   return amplifier.outputDbm === null ? 'interrupted' : 'operational';
 }
 

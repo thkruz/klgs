@@ -10,7 +10,7 @@ import { downlinkReading, linkCarrier } from './link';
 import type { Channel, DownlinkReading } from './link';
 import { SitePower } from './site-power';
 import type { SiteDevice, SitePowerConfig, SitePowerSnapshot } from './site-power';
-import { LOAD_OFF, STATION_FAULTS } from './types';
+import { LOAD_OFF, STATION_FAULTS, STOW_INHIBIT } from './types';
 import type { ReceiveChainView, StationEquipmentView, StationFault, StationSwitch, StationTruthView } from './types';
 import { Weather } from './weather';
 import type { WeatherConfig, WeatherSnapshot } from './weather';
@@ -44,7 +44,7 @@ export interface StationTarget {
 }
 
 export interface GroundStationInput {
-  /** Where the station's own ephemeris puts the spacecraft. The dish follows it. Null: the dish stays. */
+  /** Where the station's own ephemeris puts the spacecraft. The dish follows it. Null: a track holds; stow still moves. */
   predict: ((utcMs: number) => Direction) | null;
   /** Null while no spacecraft is modeled. */
   target: StationTarget | null;
@@ -108,7 +108,7 @@ export class GroundStation {
     this.antenna = new Antenna(ctx, config.dish);
     this.environment = new PathEnvironment(ctx, config.path);
     this.mount = new DishMount(ctx, config.pedestal);
-    this.front = new StationFrontEnd(ctx, config.receive, config.transmit, (device) => this.power.shedLoadOf(device) === null);
+    this.front = new StationFrontEnd(ctx, config.receive, config.transmit, (device) => this.power.shedLoadOf(device) === null, () => this.mount.isAwayForStow);
     this.weather = new Weather(ctx, config.weather);
     this.power = new SitePower(ctx, config.sitePower);
     if (saved) this.restore(saved);
@@ -137,7 +137,7 @@ export class GroundStation {
     const { power } = this;
     const transmit = this.front.transmitView(), dish = this.mount.view();
     return {
-      transmit: { ...transmit, conditions: [...transmit.conditions, ...this.loadOff('buc', 'hpa')] },
+      transmit: { ...transmit, conditions: [...transmit.conditions, ...this.loadOff('buc', 'hpa'), ...(this.mount.isAwayForStow ? [STOW_INHIBIT] : [])] },
       power: {
         source: power.source, mainsAvailable: !power.hasFault('mains'), generator: power.generator,
         batteryPercent: Math.round(power.batteryCharge * 100), equipmentPowered: power.isPlantPowered,
@@ -185,9 +185,7 @@ export class GroundStation {
     const hasSitePower = this.power.update();
     const isPlantPowered = hasSitePower && (input.isPlantPowered ?? true);
     this.front.start({ uplinkHz: input.uplinkHz, isPlantPowered });
-    if (input.predict) {
-      this.mount.update(input.predict, { hasSupply: isPlantPowered && this.power.shedLoadOf('pedestal') === null, beamwidthDeg: beamwidthDeg(dish, dishReferenceHz(dish)), patternLossDb: (off) => this.antenna.pointingLossDb(off) });
-    }
+    this.mount.update(input.predict, { hasSupply: isPlantPowered && this.power.shedLoadOf('pedestal') === null, beamwidthDeg: beamwidthDeg(dish, dishReferenceHz(dish)), patternLossDb: (off) => this.antenna.pointingLossDb(off) });
     const pointingErrorDeg = target && this.mount.pedestal.separationDeg(target.direction);
     this.propagate({ ...input, isPlantPowered }, pointingErrorDeg ?? 0);
     const downlink = target && this.downlink(target);

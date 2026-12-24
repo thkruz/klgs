@@ -71,6 +71,8 @@ export type StationSwitch = (typeof STATION_SWITCHES)[number];
 
 /** Condition of a function whose site load an operator has shed. */
 export const LOAD_OFF = 'site.load-off';
+/** Condition of the transmit chain while the dish is stowed or on its way there or back: nothing is radiated. */
+export const STOW_INHIBIT = 'transmit.dish-stow';
 
 /** What the panels of the station show, apart from the receive chain. A dead device shows no reason. */
 export interface StationEquipmentView {

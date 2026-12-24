@@ -69,8 +69,9 @@ export class StationFrontEnd {
   private switches: Switches = {};
   private readonly faults = new Set<FrontEndDevice>();
 
-  /** `isFed` says whether the site's loads give a device power. */
-  constructor(private readonly ctx: EquipmentContext, receive: ReceiveSettings, private readonly transmit: TransmitSettings, private readonly isFed: (device: SiteDevice) => boolean = () => true) {
+  /** `isFed` says whether the site's loads give a device power, `isInhibited` whether the output is held back. */
+  constructor(private readonly ctx: EquipmentContext, receive: ReceiveSettings, private readonly transmit: TransmitSettings, private readonly isFed: (device: SiteDevice) => boolean = () => true,
+    private readonly isInhibited: () => boolean = () => false) {
     this.equipment = new RfFrontEnd({ clock: { runMs: () => this.clock.runMs(), nowMs: () => ctx.clock.nowMs() }, random: ctx.random });
     this.setUpTransmit();
     const { lnb, omt } = this.equipment;
@@ -200,10 +201,10 @@ export class StationFrontEnd {
     return isPowered && isExtRefLocked && !isMuted;
   }
 
-  /** The uplink behind the OMT as of the last step. Empty while the transmit chain gives no power. */
+  /** The uplink behind the OMT as of the last step. Empty while the transmit chain gives no power or is inhibited. */
   get transmitted(): readonly RfCarrier[] {
     const { hpa, omt } = this.equipment;
-    return this.isFed('buc') && this.isFed('hpa') && this.canSend && hpa.state.isPowered && hpa.state.isHpaEnabled ? omt.outputs.tx : [];
+    return !this.isInhibited() && this.isFed('buc') && this.isFed('hpa') && this.canSend && hpa.state.isPowered && hpa.state.isHpaEnabled ? omt.outputs.tx : [];
   }
 
   private skip(steps: number): void {

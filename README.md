@@ -105,7 +105,7 @@ The station also reads as five functions, following the CCSDS Functional Resourc
 | Function | `halted` | `interrupted` | `configured` | `operational` |
 | --- | --- | --- | --- | --- |
 | `Antenna` | the `Dish drive` load is off, stowed, manual or another mode than track | no plant power, or the control unit reports a fault or its azimuth limit | the control unit starts up | on the track |
-| `Ccsds401SpaceLinkCarrierXmit` | the `Transmitter` load is off, or converter or amplifier switched off | switched on without power, a high-power trip, or ready with no output | muted, without reference lock or with the output off | sends a carrier |
+| `Ccsds401SpaceLinkCarrierXmit` | the `Transmitter` load is off, or converter or amplifier switched off | switched on without power, a high-power trip, or ready with no output | muted, without reference lock, with the output off or the dish away for stow | sends a carrier |
 | `Ccsds401SpaceLinkCarrierRcpt` | the `Receiver` load is off | the LNB has no power | no carrier | carrier received |
 | `klgsFreqReference` | warming up | no plant power | not disciplined: holdover or acquiring | disciplined to GNSS |
 | `klgsSitePower` | not used | nothing feeds the equipment | not used | mains, generator or battery feeds it |
@@ -122,7 +122,7 @@ Where this departs from CCSDS:
 - A carrier at the detection limit can switch the receive function a few times at the start or end of a pass.
 - Only a change of status gives an event. A change that starts and ends between two readings is missed.
 
-The server reads the functions after each step of a modeled station. It writes each change to the session's `events.jsonl` as `resource_status`, with the target and `{ name: { type, instance }, event: 'statusChange', value, runMs, utcMs }` as its detail. `runMs` is the running time of the station's equipment. `utcMs` is UTC: the spacecraft's clock while the dish follows it, otherwise the server's. The event names no cause. The first reading after a start or a restore writes nothing, and a replay writes nothing. So the record has no starting status, and what changed while the server was down is missing. After a switch the server reads again only when the equipment has run with it. The console event log, the replay markers and the CSV downloads leave these events out. The view field `resources` has the last reading of each function, next to `stationEquipment`. It is missing in a replay, before the first reading, and while the link is a cable (`ENGINEERING` mode or a schedule without real passes): the dish does not move then.
+The server reads the functions after each step of a modeled station. It writes each change to the session's `events.jsonl` as `resource_status`, with the target and `{ name: { type, instance }, event: 'statusChange', value, runMs, utcMs }` as its detail. `runMs` is the running time of the station's equipment. `utcMs` is UTC: the spacecraft's clock while the dish follows it, otherwise the server's. The event names no cause. The first reading after a start or a restore writes nothing, and a replay writes nothing. So the record has no starting status, and what changed while the server was down is missing. After a switch the server reads again only when the equipment has run with it. The console event log, the replay markers and the CSV downloads leave these events out. The view field `resources` has the last reading of each function, next to `stationEquipment`. It is missing in a replay, before the first reading, and while the link is a cable (`ENGINEERING` mode or a schedule without real passes).
 
 ### Operating the station
 
@@ -138,7 +138,8 @@ FLIGHT, COMMS and the instructor can operate the station. The server checks ever
 
 - The amplifier does not start without a powered converter. When the converter loses its power alone, the amplifier switches off and stays off until somebody switches it on.
 - A broken device is dead. After the repair its switch is where it was. A pedestal with a broken control unit goes to its last commanded position, stays there and takes no command.
-- The dish moves only while the link runs in MISSION mode with a spacecraft. In ENGINEERING mode it takes the command and moves later.
+- The dish takes `stow` and `track` and moves also without a spacecraft and in ENGINEERING mode. A track follows the station's own prediction, which needs a schedule with real passes; without one it holds the dish where it is.
+- A stowed dish, or one on its way to or from stow, does not radiate. The output is held back and the switches stay as they are. The transmit chain has the condition `transmit.dish-stow` and the transmit function reads `configured`. A return from stow ends when the dish is within 1 degree of the track (assumed). Normal tracking inhibits nothing.
 - The view field `stationEquipment` shows the transmit chain, the site power, the dish and the rain gauge. It shows a dead device but not the reason. The faults and the real rain rate are in `instructor.stationTruth` only.
 
 ## Contact record

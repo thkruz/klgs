@@ -346,6 +346,25 @@ describe('the ground station under control', () => {
     expect(r.snap('operator').view!.stationEquipment!.power.loads!.filter((l) => !l.on).map((l) => l.name)).toEqual(['Transmitter', 'Dish drive']);
   });
 
+  it('drives the dish in ENGINEERING mode and before the first state of the craft', () => {
+    const tick = (r: ReturnType<typeof make>, seconds: number) => { for (let i = 0; i < seconds; i++) { r.step(1000); r.g.radioTick(); } };
+    const dish = (r: ReturnType<typeof make>) => r.snap('operator').view!.stationEquipment!.dish;
+    const command = (r: ReturnType<typeof make>, mode: 'stow' | 'track') => expect(r.g.handleMessage('operator', { type: 'station_dish', mode }, 'COMMS')).toBeNull();
+    for (const linkMode of ['ENGINEERING', null]) {
+      const r = make(); r.step(r.pass().mid - r.now());
+      if (linkMode) r.state(r.now(), { linkMode });
+      tick(r, 60);
+      const tracked = dish(r);
+      expect(tracked.elDeg).toBeLessThan(85);
+      command(r, 'stow'); tick(r, 60);
+      expect(dish(r)).toMatchObject({ mode: 'stow', moving: false, elDeg: expect.closeTo(90, 0) });
+      expect(r.snap('operator').view!.stationEquipment!.transmit.conditions).toContain('transmit.dish-stow');
+      command(r, 'track'); tick(r, 60);
+      expect(dish(r).mode).toBe('track'); expect(dish(r).elDeg).toBeLessThan(85);
+      expect(r.snap('operator').view!.stationEquipment!.transmit.conditions).not.toContain('transmit.dish-stow');
+    }
+  });
+
   it('keeps a fault and a mute over a restart', () => {
     const first = tracking(); first.g.handleMessage('instructor', { type: 'schedule_send' });
     first.g.handleMessage('instructor', { type: 'station_fault', fault: 'mains', active: true });
