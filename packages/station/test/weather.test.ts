@@ -64,6 +64,19 @@ describe('the rain over a station', () => {
     expect(Math.max(...s.run(300_000))).toBe(0);
   });
 
+  it('has no rain pending after a shower is stopped at the moment it starts', () => {
+    const s = sky(); s.run(1_000);
+    s.weather.start(SHOWER); s.weather.stop();
+    expect(s.weather.isRainPending).toBe(false);
+    expect(Math.max(...s.run(10_000))).toBe(0);
+  });
+
+  it('has no rain pending after a shower is stopped before there is rain to see', () => {
+    const s = sky(); s.run(1_000);
+    s.weather.start(SHOWER); s.run(1_000); s.weather.stop();
+    expect(s.weather.isRainPending).toBe(false);
+  });
+
   it('refuses a shower that cannot be', () => {
     const { weather } = sky();
     expect(() => weather.start({ ...SHOWER, riseMs: 500_000 })).toThrow(RangeError);

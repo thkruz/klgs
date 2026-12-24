@@ -1,7 +1,7 @@
 import { randomStreams } from '@klgs/equipment';
 import { describe, expect, it } from 'vitest';
 import { SitePower } from '../src';
-import type { SitePowerSnapshot } from '../src';
+import type { SitePowerConfig, SitePowerSnapshot } from '../src';
 import { rig } from './rig';
 
 const CONFIG = { generatorStartMs: 10_000, batteryRunMs: 100_000, batteryChargeMs: 1_000_000 };
@@ -60,6 +60,64 @@ describe('the power of the site', () => {
     run(6_000); other.update();
     expect(other.source).toBe('generator');
     expect(other.batteryCharge).toBeCloseTo(power.batteryCharge, 9);
+  });
+});
+
+describe('the loads behind the UPS', () => {
+  const LOADS = [{ name: 'amplifier', draw: 3 }, { name: 'racks', draw: 1 }];
+
+  function loaded(config: SitePowerConfig = { ...CONFIG, loads: LOADS }) {
+    let t = 0;
+    const power = new SitePower({ clock: { runMs: () => t, nowMs: () => t }, random: randomStreams(1) }, config);
+    const pass = (ms: number) => { t += ms; power.update(); };
+    power.setFault('generator', true); power.setFault('mains', true);
+    return { power, pass, at: (ms: number) => { t += ms; } };
+  }
+
+  it('drain the battery as one with all on, and more slowly with each one shed', () => {
+    const { power, pass } = loaded();
+    pass(10_000); expect(power.batteryCharge).toBeCloseTo(0.9, 9);
+    expect(power.setLoad('amplifier', false)).toBe(true);
+    expect(power.loads).toEqual([{ name: 'amplifier', on: false }, { name: 'racks', on: true }]);
+    pass(40_000); expect(power.batteryCharge).toBeCloseTo(0.8, 9);
+    power.setLoad('racks', false); pass(100_000); expect(power.batteryCharge).toBeCloseTo(0.8, 9);
+    power.setLoad('amplifier', true); pass(20_000); expect(power.batteryCharge).toBeCloseTo(0.65, 9);
+  });
+
+  it('counts the time before a change on the loads of that time', () => {
+    const { power, at } = loaded();
+    at(10_000); power.setLoad('amplifier', false);
+    expect(power.batteryCharge).toBeCloseTo(0.9, 9);
+  });
+
+  it('keeps a shed load over a restart, and loads a file without any as all on', () => {
+    const { power } = loaded(); power.setLoad('racks', false);
+    const saved = JSON.parse(JSON.stringify(power.snapshot())) as SitePowerSnapshot;
+    const other = loaded().power; other.restore(saved);
+    expect(other.loads).toEqual(power.loads);
+    delete saved.shed; other.restore(saved);
+    expect(other.loads.every((l) => l.on)).toBe(true);
+  });
+
+  it('are none at a site with one combined load', () => {
+    const { power } = loaded(CONFIG);
+    expect(power.loads).toEqual([]);
+    expect(power.setLoad('racks', false)).toBe(false);
+    expect(power.snapshot()).not.toHaveProperty('shed');
+  });
+
+  it('need different names and a draw above 0', () => {
+    for (const loads of [[{ name: '', draw: 1 }], [{ name: 'a', draw: 0 }], [{ name: 'a', draw: 1 }, { name: 'a', draw: 2 }]]) {
+      expect(() => loaded({ ...CONFIG, loads })).toThrow(RangeError);
+    }
+  });
+
+  it('show in the view of the station only where the site has them', () => {
+    expect(rig().station.equipmentView().power).not.toHaveProperty('loads');
+    const base = rig().station.config;
+    const r = rig(undefined, { ...base, sitePower: { ...CONFIG, loads: LOADS } });
+    r.station.power.setLoad('racks', false);
+    expect(r.station.equipmentView().power.loads).toEqual([{ name: 'amplifier', on: true }, { name: 'racks', on: false }]);
   });
 });
 

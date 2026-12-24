@@ -37,7 +37,7 @@ Without an entry, the basis is `not-stated`.
 
 ### Connectors and signal classes
 
-`connectorsMate` knows the common coaxial names, among them `UHF` and `RP-SMA`, which does not go on an SMA. `SMA`, `3.5 mm` and `2.92 mm` mate with each other. `audio 2.5 mm`, `audio 3.5 mm` and `audio 6.35 mm` are jacks and never mate with those. A `banana` plug goes into a `banana` socket and into a `binding post`. `power pole` has no gender. `barrel 5.5x2.1` and `barrel 5.5x2.5` do not mate with each other, and a `barrel` without a size does not settle whether it fits one of them. Two names that are both `barrel`, without a size, are taken to mate. Two `binding post` sockets do not.
+`connectorsMate` knows the common coaxial names, among them `UHF` and `RP-SMA`, which does not go on an SMA. `SMA`, `3.5 mm` and `2.92 mm` mate with each other. `audio 2.5 mm`, `audio 3.5 mm` and `audio 6.35 mm` are jacks and never mate with those. A `banana` plug goes into a `banana` socket and into a `binding post`. `power pole` has no gender. `BS 1363 plug` and `BS 1363 socket` are the UK mains plug and socket. They go only with each other, and the name gives the gender. `barrel 5.5x2.1` and `barrel 5.5x2.5` do not mate with each other, and a `barrel` without a size does not settle whether it fits one of them. Two names that are both `barrel`, without a size, are taken to mate. Two `binding post` sockets do not.
 
 The signal class `audio` goes with no other class unless a port lists it in `acceptsAlso`.
 
@@ -101,11 +101,19 @@ A port with several links can lose one of them without a finding. `requiredLinks
 - `position` is the position that a switch is set to.
 - `mustWorkWithAmplifierOff: true` on a unit, beside its settings, says that it has to work while the amplifier gives no output. A test loop is an example.
 
+`mains` on a port says that it is an outlet (`role: "supplies"`) or the supply input of a unit (`role: "needs"`). An input states the voltage range that it takes with `minV` and `maxV`, an outlet the voltage that it gives with `volts`. An outlet without `volts`, for example on a power strip, passes on what the inputs of its unit get. A voltage outside the range is the error `mains-voltage-mismatch`, and a value that is not known is `value-unknown`.
+
+For a unit of kind `ups`, `watts` on the supply inputs behind it are added up, also through power strips. `powerRating` on the mains input of the UPS is the rating of the whole UPS, `powerRating` on an outlet the rating of that outlet. A `time-limited` rating gives `rating-time-limited` for a load within it. A load over the rating is the error `ups-over-load`, and a warning when it is over only with units that have a second source. A unit whose `watts` are not known is listed as `value-unknown` and is not in the sum. A unit with two supply inputs on the same UPS counts once, with the higher number. An input that is fed from elsewhere does not count.
+
 A setting that does nothing on a unit of its kind, for example an output limit on a waveguide, gives the warning `setting-without-effect`.
 
 An entry in `open` with `declared: true` says that a port is left open on purpose. A port that is in `open` and has a link gives a warning, whatever `declared` says.
 
 `findUnknownReferences` lists names that do not exist. `applyPatch` makes a changed copy of a plan, for example to try a wrong connection. A patch that removes a link also removes the link and its consumer from `feeds`, so a removed supply cable is found only when its port is `required`, states what it needs, or is in `requiredLinks`.
+
+### Cable assemblies
+
+[`src/assemblies.ts`](src/assemblies.ts) lists the cables that the check knows: the connector at each end and the signal classes it carries. A link with a cable that is not in the list gives the warning `cable-not-listed`. There is no finding when the connector at an end is not stated or has a name that the check does not know, one end takes bare wire or a lug (such as a terminal or a distribution panel), or the link is `direct`, waveguide, air or ground.
 
 ## How the check judges
 
@@ -132,7 +140,10 @@ An entry in `open` with `declared: true` says that a port is left open on purpos
 - A transceiver is not part of the `no-path`, `switch-cuts-off` and redundancy checks, which start at a modem.
 
 - Leakage from transmit into receive is not checked, for example through a diplexer into the LNB.
-- Noise, intermodulation, mains power load and cable length are not checked.
+- Mains is checked only at ports with `mains`: a supply input without it is not looked at. The frequency and the phases of the mains are not checked, and an input with a voltage selector states one range.
+- Mains power load is checked only behind a UPS: a breaker, an outlet or a strip elsewhere has no load check. A unit with outlets and no `watts` is taken to use nothing itself.
+- The cable list is short, so `cable-not-listed` says only that the list has no such cable. It does not judge plug or socket, the cable type, its length or its current rating, and `link.cable` is not read. Its entries are common cables, written down without a catalog.
+- Noise, intermodulation and cable length are not checked.
 - A strong neighbor carrier is not compared with the wanted one. Only the total level at a port is checked.
 - The level of a 10 MHz reference is checked only between ports of its own, not when it shares a cable with a signal.
 - The size of a waveguide says nothing about its frequencies. State `frequencyMHz` on its ports.

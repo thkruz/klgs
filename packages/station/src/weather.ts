@@ -47,19 +47,32 @@ export interface RainGaugeReading {
   totalMm: number;
 }
 
-/** The shower an instructor starts without values: heavy enough to see at S-band's low rain loss, gone in 20 minutes. */
+/**
+ * The shower an instructor starts without values: heavy enough to see at S-band's low rain loss, gone in 20 minutes.
+ * 50 mm/h is where a shower goes from heavy to violent (Met Office fact sheet 3):
+ * https://ugc.futurelearn.com/uploads/files/74/7f/747f9bee-dd16-4fc3-8347-fc33b9c4e1a9/fact_sheet_no._3_Water_in_the_atmosphere.pdf
+ * The duration, rise and fall are assumed: a short shower that fits in a training session.
+ */
 export const DEFAULT_SHOWER: Readonly<Omit<RainCell, 'startMs'>> = Object.freeze({ durationMs: 1_200_000, peakMmH: 50, riseMs: 180_000, fallMs: 300_000 });
 
-/** Heaviest rate accepted, mm/h. More is not rain that a station sees. */
+/** Heaviest rate accepted, mm/h. Assumed: a limit on input, four times the start of a violent shower. */
 export const MAX_RAIN_MM_H = 200;
-/** Rain in a real shower comes in waves. Their depth and periods are assumed. */
+/**
+ * The intensity of a real shower changes fast (fact sheet above). The depth of 15 percent and the periods of 97 and 41 s
+ * are assumed: enough to see on a display, with periods that do not repeat together for over an hour.
+ */
 const WAVE_DEPTH = 0.15;
 const WAVE_PERIODS_MS = [97_000, 41_000] as const;
-/** One tip of a common tipping bucket gauge, mm. */
+/**
+ * One tip of a common tipping bucket gauge, mm. The WMO guide asks for at most 0.2 mm (part I, chapter 6):
+ * https://old.wmo.int/extranet/pages/prog/www/IMOP/publications/CIMO-Guide/Prelim_2018_ed/8_I_6_en_MR_clean.pdf
+ */
 const TIP_MM = 0.2;
-/** Without a tip for this long the gauge reports no rain, ms. */
+/** Without a tip for this long the gauge reports no rain, ms. Assumed: 15 minutes is under 1 mm/h with this bucket. */
 const GAUGE_DRY_MS = 900_000;
 const MS_PER_HOUR = 3_600_000;
+/** A shower that is stopped before it reaches this rate leaves nothing to see, mm/h. Assumed: the gauge then needs over an hour for one tip. */
+const NO_RAIN_MM_H = 0.13;
 
 const smooth = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : (1 - Math.cos(Math.PI * x)) / 2);
 const ramp = (elapsedMs: number, lengthMs: number) => (lengthMs > 0 ? smooth(elapsedMs / lengthMs) : elapsedMs >= 0 ? 1 : 0);
@@ -106,10 +119,10 @@ export class Weather {
     this.add({ ...DEFAULT_SHOWER, ...shower, startMs: this.ctx.clock.runMs() });
   }
 
-  /** The rain over the station begins to fall off now, over its own fall time. A shower that has not begun does not come. */
+  /** The rain over the station begins to fall off now, over its own fall time. A shower that has hardly begun ends at once. */
   stop(): void {
     const now = this.ctx.clock.runMs();
-    this.cells = this.cells.filter((c) => c.startMs <= now);
+    this.cells = this.cells.filter((c) => now >= c.fallStartMs || rateOf(c, now) >= NO_RAIN_MM_H);
     for (const cell of this.cells) cell.fallStartMs = Math.min(cell.fallStartMs, now);
   }
 
