@@ -1,6 +1,11 @@
 export * from './types';
 export * from './ground-station';
+export { STEPS_PER_SECOND } from './front-end';
 export * from './contact-recorder';
 export * from './s-band-leo';
 export * from './site-power';
 export * from './weather';
+export * from './resources/types';
+export * from './resources/observe';
+export * from './resources/read';
+export * from './resources/events';

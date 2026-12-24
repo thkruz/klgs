@@ -181,6 +181,7 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
         out.push({ t: e.t, kind: 'CMD', tag: d.outcome, level: 'caution', text: `${nm ?? `command ${d.commandId}`} ${d.outcome === 'unknown' ? '' : 'not sent: '}${d.reason}` }); break;
       }
       case 'playback_start': out.push({ t: e.t, kind: 'LINK', level: 'info', text: 'Playback of recorded frames started' }); break;
+      // Left out on purpose: `resource_status`. The station views show the present status.
       default: break;
     }
   }

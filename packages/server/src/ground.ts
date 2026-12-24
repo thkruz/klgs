@@ -883,8 +883,11 @@ export class Ground implements ReplayHost {
   private newRadio(s: TargetState, craft: CraftRadio): RadioLink {
     const make = (saved?: RadioSaved) => new RadioLink(craft, `${this.missionId} ${s.id}`, () => this.scheduleMeta, () => this.now(), saved, s.contacts);
     const saved = s.radioSaved; s.radioSaved = undefined;
-    try { return make(saved); }
-    catch (e) { this.event('station_not_restored', s.id, { reason: (e as Error).message }); return make(); }
+    let radio: RadioLink;
+    try { radio = make(saved); }
+    catch (e) { this.event('station_not_restored', s.id, { reason: (e as Error).message }); radio = make(); }
+    radio.onResource = (change) => this.event('resource_status', s.id, change);
+    return radio;
   }
   flightText(id: TargetId, text: string) {
     const s = this.t[id];
@@ -2057,6 +2060,7 @@ export class Ground implements ReplayHost {
     const images = [...chunked.filter((c) => !byFile.some((f) => f.imageId === c.imageId)), ...byFile].sort((a, b) => a.imageId - b.imageId);
     const pb = s.tm.recorded;
     const refuseReason = this.commanding[s.id].refusal(OPCODE.PING, 'operator');
+    const functions = s.radio?.resources();
     return {
       target: id, sourceLabel: id === 'bench' ? 'SIM RX' : id === 'hackrf' ? 'HACKRF' : id === 'sim' ? 'SIM' : id === 'replay' ? 'REPLAY' : 'PHONE', connected: this.connected(s), build: s.hello?.build ?? null,
       mode: hk ? name('mode', hk.mode) : null, linkMode: hk ? name('linkMode', hk.linkMode) : null,
@@ -2066,7 +2070,7 @@ export class Ground implements ReplayHost {
       frameAgeMs, stale: frameStale, channels, subsystems: sub, parts,
       sensorSources: sources, autonomy, equipment: equipmentOf(craftStatus?.equipment), thermal,
       readingAges: { sensorSources: sources && s.tm.age('sensors', now), autonomy: autonomy && statusAge, thermal: thermal && statusAge },
-      radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio ? { stationEquipment: s.radio.equipment() } : {}), ...(s.radio || s.radioSaved ? { contacts: s.contacts.records(CONTACTS_SHOWN) } : {}),
+      radio: s.radio?.view() ?? null, receiveChain: s.radio?.receiveChain() ?? null, ...(s.radio ? { stationEquipment: s.radio.equipment(), ...(functions ? { resources: functions } : {}) } : {}), ...(s.radio || s.radioSaved ? { contacts: s.contacts.records(CONTACTS_SHOWN) } : {}),
       attitude: att ? { q: att.q, stale: attStale, ageMs: attAge + att.sampleAgeMs } : null,
       commands: this.commanding[id].records.filter((c) => c.channel === 'operator').slice(-60).reverse(),
       timeline: buildTimeline(this.commanding[id].records.filter((c) => (viewer.role === 'instructor' ? c.opcode !== OPCODE.SET_FAULT : c.channel !== 'instructor')), now),

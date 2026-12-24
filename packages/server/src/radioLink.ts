@@ -5,8 +5,8 @@ import type { ScheduleMeta } from '@klgs/passes';
 import { bpskSymbolErrorRate } from '@klgs/link-coding';
 import { DEFAULT_GROUND_RADIO, advance, directionBudget, frameChance, geometry, linkState, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
-import { ContactRecorder, GroundStation, S_BAND_LEO_STATION } from '@klgs/station';
-import type { GroundStationConfig, GroundStationOutput, GroundStationSnapshot } from '@klgs/station';
+import { ContactRecorder, GroundStation, S_BAND_LEO_STATION, STEPS_PER_SECOND, observeStation, readResources, resourceEvents } from '@klgs/station';
+import type { GroundStationConfig, GroundStationOutput, GroundStationSnapshot, ResourceEvent, ResourceView } from '@klgs/station';
 import type { LinkTruthView, RadioView } from '@klgs/mission/api';
 import type { PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
 import { wattsToDbw } from 'rftk';
@@ -54,8 +54,14 @@ export class RadioLink {
   get missionTimeMs() { return this.missionMs; }
   /** Extra noise from outside the station model, in dB of lost Eb/N0. */
   private noiseDb = { down: 0, up: 0 };
+  /** The statuses after the last step. Not saved, so the first step after a start or a restore gives no event. */
+  private reading: ResourceView[] | null = null;
+  /** Gets each change of status of a station function. */
+  onResource?: (event: ResourceEvent) => void;
   /** The craft uses coded frames, so symbols get lost and not whole packets. */
   framed = false;
+  /** The step in which something last changed from outside. The station has met the change only after a later one. */
+  private changedStep = 0;
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
   /** `saved` puts the station back as it was. Time without a server does not count as running time of the equipment. */
@@ -66,16 +72,22 @@ export class RadioLink {
     this.station = new GroundStation({ clock: { runMs: this.runMs, nowMs: () => this.missionMs }, random: this.stationRandom }, config, saved?.station);
     // After the devices: some draw a number when they are made.
     if (saved) this.stationRandom.restore(saved.random);
+    this.changedStep = this.step();
   }
+
+  /** The step of the station's equipment that is due now. */
+  private step(): number { return Math.floor((this.runMs() * STEPS_PER_SECOND) / 1000); }
 
   snapshot(): RadioSaved { return { station: this.station.snapshot(), random: this.stationRandom.snapshot() }; }
 
   /** A new connection: the craft sends its state again right after the hello. */
-  connected(craft: CraftRadio) { this.craft = craft; this.truth = null; this.cached = null; }
+  connected(craft: CraftRadio) { this.craft = craft; this.truth = null; this.cached = null; this.changedStep = this.step(); }
 
   stateMessage(m: unknown): boolean {
     const state = parseCraftState(m);
     if (!state) return false;
+    // The receiver meets a craft that was unknown until now in the next step.
+    if (!this.truth) this.changedStep = this.step();
     this.truth = { state, at: this.now() }; this.cached = null;
     return true;
   }
@@ -95,6 +107,8 @@ export class RadioLink {
     const tuned = { uplinkHz: uplink.frequencyHz, downlinkHz: downlink.frequencyHz };
     if (!this.truth || this.truth.state.linkMode !== 'MISSION' || meta.generator !== 'ootk-live') {
       this.station.update({ ...tuned, predict: null, target: null });
+      // On a cable the antenna and the receiver do nothing for the link. Before the first state it is not known which link it is.
+      if (this.truth) this.reading = null;
       return null;
     }
     const key = JSON.stringify(meta.station);
@@ -120,7 +134,26 @@ export class RadioLink {
     this.contacts.update({
       nowMs: craft.utcMs, runMs: this.runMs(), signal: station.hasSignal ? reading : null, dishElevationDeg: station.dish.elDeg, passes: predictedPasses(meta),
     });
+    this.compare(craft.utcMs);
     return { craft, geometry: g, link, station: { ...station, downlink: reading }, up };
+  }
+
+  /**
+   * `runMs` is the running time of the station's equipment, which goes on over a restart. `utcMs` is the craft's clock.
+   * A switch shows its new position before the equipment has run with it. Such a mix reads like a failure, so it is not read.
+   */
+  private compare(utcMs: number) {
+    if (this.step() <= this.changedStep) return;
+    const now = readResources(observeStation(this.station));
+    const events = resourceEvents(this.reading, now, { runMs: this.runMs(), utcMs });
+    this.reading = now;
+    for (const event of events) this.onResource?.(event);
+  }
+
+  /** The station's functions as the operator's views show them. Null on a cable and before the first reading. */
+  resources(): ResourceView[] | null {
+    this.current();
+    return this.reading;
   }
 
   /** Brings the station up to now. */
@@ -145,7 +178,7 @@ export class RadioLink {
   operate<T>(change: (station: GroundStation) => T): T {
     this.current();
     const result = change(this.station);
-    this.cached = null;
+    this.cached = null; this.changedStep = this.step();
     return result;
   }
 
