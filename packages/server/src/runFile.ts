@@ -20,6 +20,8 @@ export interface SentRecord {
   contactsBefore?: number;
   /** The same for each further ground site, by its id. */
   siteContactsBefore?: Record<string, number>;
+  /** What the ground knows of this schedule beyond what the craft got. Older files have one for all craft, `scheduleMeta`. */
+  meta?: ScheduleMeta;
   /** Mission time at which this timeline began, when this schedule only carries an earlier one on. */
   runningSinceUtcMs?: number;
 }
@@ -53,6 +55,8 @@ export interface RunFile {
   incidents?: import('@klgs/mission/incidents').IncidentsSnapshot;
   /** the ground station of each modeled radio link; absent in older run files */
   stations?: Partial<Record<SentTarget, import('./radioLink').RadioSaved>>;
+  /** the spacecraft that each ground site follows, by the id of the site; absent in older run files */
+  assignments?: Record<string, string>;
   /** the contacts of each modeled radio link; absent in older run files */
   contacts?: Partial<Record<SentTarget, import('@klgs/station').ContactRecorderSnapshot>>;
   /** set when the run was rebuilt from an events.jsonl instead of a run file */

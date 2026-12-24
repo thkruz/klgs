@@ -148,6 +148,7 @@ FLIGHT, COMMS and the instructor can operate the station. The server checks ever
 | `station_dish` | FLIGHT, COMMS, instructor | Sends the dish to its stow position at the zenith, or back to the track |
 | `station_load` | FLIGHT, COMMS, instructor | Sheds (`on` false) or restores a load behind the UPS, by its name |
 | `station_fault` | instructor | Breaks or repairs `mains`, `generator`, `buc`, `hpa`, `lnb` or `pedestal` |
+| `station_assign` | FLIGHT, COMMS, instructor | The dish of a site follows this spacecraft from now on |
 | `station_rain` | instructor | Starts a shower with an optional `peakMmH` and `durationS`, or stops it |
 
 - The amplifier does not start without a powered converter. When the converter loses its power alone, the amplifier switches off and stays off until somebody switches it on.
@@ -156,9 +157,20 @@ FLIGHT, COMMS and the instructor can operate the station. The server checks ever
 - A stowed dish, or one on its way to or from stow, does not radiate. The output is held back and the switches stay as they are. The transmit chain has the condition `transmit.dish-stow` and the transmit function reads `configured`. A return from stow ends when the dish is within 1 degree of the track (assumed), or at once when there is no prediction to come back to. Normal tracking inhibits nothing.
 - The view field `stationEquipment` shows the transmit chain, the site power, the dish and the rain gauge. It shows a dead device but not the reason. The faults and the real rain rate are in `instructor.stationTruth` only.
 
+## Two spacecraft and one dish
+
+The sites belong to the ground, not to a spacecraft. Each dish follows one spacecraft at a time. This matters when both the `sim` and the `phone` connection carry a craft that declares a radio; a craft without one never uses a dish.
+
+- The first craft gets every dish. A later one waits: it hears nothing from a site that does not follow it, and its telemetry from there does not arrive. `station_assign` with a `site` and a `target` gives the dish to that craft.
+- While the assigned craft has no modeled radio, the site serves the other one. The assignment stays and is saved with the session.
+- Switches, faults, weather and power of a site are the same for both craft.
+- Both craft run on one mission time. A schedule for a later craft starts at the time of the one that runs, and setting the time moves both.
+- The view field `sites[].follows` names the craft of each dish. `dishPlan.conflicts` lists the next times at which both craft are above the mask of one site, from the schedules. The time that the dish needs to turn from one craft to the other is not part of it. `isSameTime` is false, and the list empty, while the mission times differ.
+- The host option `orbits` gives the ground another orbit for a craft, by the id in its hello. It must be the one that the craft flies.
+
 ## Several sites
 
-One control center can use several sites for one spacecraft. All of them follow it and receive. Only the selected one transmits, and the station views and commands are about it.
+One control center can use several sites for one spacecraft. All of them follow it and receive, unless a dish is assigned to another spacecraft (next section). Only the selected one transmits, and the station views and commands are about it.
 
 - The schedule builders of `packages/passes` take `furtherStations`. The AOS and LOS events are then the contacts of all sites together; overlapping or touching contacts become one. `station` and `passes` of the schedule description stay those of the first site, and `sites` lists every site with its passes. `WHITE_SANDS_STATION` is an example of a second site.
 - `RadioLink` in `packages/server` takes the further sites with their equipment configuration. Positions and passes come from the schedule by id. Each site has its own equipment, random numbers and contact record, and the saved state keeps them and the selection.

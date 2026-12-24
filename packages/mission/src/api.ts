@@ -411,11 +411,27 @@ export interface SiteView {
   id: string; name: string;
   /** The selected site: it transmits, and the station views and commands are about it. */
   radiates: boolean;
+  /** The spacecraft that the dish follows. Another one gets nothing from this site. Absent while only one spacecraft has a modeled radio. */
+  follows?: 'sim' | 'phone';
   state: RadioView['state'];
   marginDb: number | null;
   dish: RadioView['dish'];
   /** The pass in progress or the next one, from the site's own prediction. Times are mission time in UTC. */
   pass: { aosMs: number; losMs: number; maxElevationDeg: number } | null;
+}
+
+/** The next passes for which two spacecraft need one dish. */
+export interface DishPlanView {
+  /** False while the spacecraft are at different mission times. Their passes cannot be compared then, and `conflicts` is empty. */
+  isSameTime: boolean;
+  /** Earliest first. Times are mission time in UTC. */
+  conflicts: {
+    site: string; siteName: string;
+    /** Both spacecraft are above the mask. */
+    fromMs: number; toMs: number;
+    /** The one that rises first is first. */
+    passes: { target: 'sim' | 'phone'; name: string; aosMs: number; losMs: number; maxElevationDeg: number }[];
+  }[];
 }
 
 /** A pass with recorded tracking data, as `/api/tracking` lists it. Times are mission time in UTC. */
@@ -434,7 +450,9 @@ export interface LinkTruthView {
   counts: { down: { arrived: number; lost: number }; up: { arrived: number; lost: number } };
   /** Null while the link is a cable. Margins are null while no signal can pass. */
   now: {
-    transmitting: boolean; azDeg: number; elDeg: number; rangeKm: number; pointingErrorDeg: number;
+    transmitting: boolean; azDeg: number; elDeg: number; rangeKm: number;
+    /** Null while the dish follows another spacecraft. */
+    pointingErrorDeg: number | null;
     antenna: { index: number; offAxisDeg: number; gainDbi: number };
     downMarginDb: number | null; upMarginDb: number | null;
   } | null;
@@ -452,8 +470,10 @@ export interface View {
   stationEquipment?: StationEquipmentView;
   /** The station's functions and their status, read from what the equipment views show. Absent while no radio is modeled, on a cable, and before the first reading. */
   resources?: ResourceView[];
-  /** Every ground site that follows the spacecraft. Absent with one site. */
+  /** Every ground site. Absent with one site and one spacecraft. */
   sites?: SiteView[];
+  /** Absent while only one spacecraft has a modeled radio. */
+  dishPlan?: DishPlanView;
   /** The last 50 contacts, newest first. Absent while no radio is modeled. */
   contacts?: ContactRecord[];
   /** Null while the craft sends no thermal block (KLSAT-1 never does). */
@@ -755,6 +775,8 @@ export type ClientMessage =
   | { type: 'station_load'; load: string; on: boolean; target?: 'sim' | 'phone' }
   /** Hand over to another ground site: it transmits from now on, and the station views and commands are about it (FLIGHT, COMMS or the instructor). */
   | { type: 'station_select'; site: string; target?: 'sim' | 'phone' }
+  /** The dish of a site follows this spacecraft from now on; another one that it followed waits (FLIGHT, COMMS or the instructor). */
+  | { type: 'station_assign'; site: string; target?: 'sim' | 'phone' }
   /** Break or repair a part of the ground station, and start or stop a shower over it (instructor). */
   | { type: 'station_fault'; fault: StationFault; active: boolean; target?: 'sim' | 'phone' }
   | { type: 'station_rain'; action: 'start' | 'stop'; peakMmH?: number; durationS?: number; target?: 'sim' | 'phone' }

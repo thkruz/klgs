@@ -3,10 +3,12 @@ import { FIRST_SITE_ID } from '@klgs/passes';
 import type { ScheduleMeta } from '@klgs/passes';
 import { advance, frameChance, parseCraftState, seededRandom } from '@klgs/space-link';
 import type { CraftRadio, CraftState, Direction, LinkGeometry, LinkState } from '@klgs/space-link';
-import { CONTACTS_KEPT, ContactRecorder, S_BAND_LEO_STATION, StationSite } from '@klgs/station';
+import { CONTACTS_KEPT, ContactRecorder, S_BAND_LEO_STATION } from '@klgs/station';
 import type { ContactRecorderSnapshot, GroundStation, GroundStationConfig, GroundStationOutput, LinkPrediction, ResourceEvent, ResourceView, SiteSaved } from '@klgs/station';
 import type { LinkTruthView, RadioView, SiteView } from '@klgs/mission/api';
 import type { ContactRecord, PredictedPass, ReceiveChainView, StationEquipmentView, StationTruthView } from '@klgs/station/types';
+import { GroundSites } from './groundSites';
+import type { GroundSiteState } from './groundSites';
 import { CODED_UPLINK_EBN0_DB, SitePath } from './sitePath';
 
 export type LinkDirection = 'down' | 'up';
@@ -34,7 +36,18 @@ const predictedPasses = ({ startIso }: ScheduleMeta, passes: ScheduleMeta['passe
   return passes.map((p) => ({ aosMs: startMs + p.aosS * 1000, losMs: startMs + p.losS * 1000, maxElevationDeg: p.maxElDeg }));
 };
 
-interface Now { craft: CraftState; geometry: LinkGeometry; link: LinkState; station: GroundStationOutput; up: Direction | null }
+/** `dish` is null while the station has not made a step. */
+type StationNow = Omit<GroundStationOutput, 'dish'> & { dish: GroundStationOutput['dish'] | null };
+interface Now { craft: CraftState; geometry: LinkGeometry; link: LinkState; station: StationNow; up: Direction | null }
+
+/** The sites that this craft shares with others, and what the ground knows of it that they do not. */
+export interface SharedSites {
+  sites: GroundSites;
+  /** Name of this craft in the assignments. */
+  craft: string;
+  /** The orbit in which the ground expects it. */
+  tle?: () => [string, string];
+}
 
 /** The contacts of each site have their own range of numbers, so a number names one contact of one site. */
 const CONTACT_RANGE = 1_000_000;
@@ -46,12 +59,13 @@ export function joinContacts(sites: readonly { id: string; contacts: ContactReco
   return sites.flatMap((u) => u.contacts.records(max).map((c) => ({ ...c, site: u.id }))).sort((a, b) => startMs(b) - startMs(a)).slice(0, max);
 }
 
-/** One site with what is its own: equipment, path to the craft, contact record and the noise at its receiver. */
-interface Unit { id: string; site: StationSite; path: SitePath; contacts: ContactRecorder; noiseDownDb: number }
+/** One site as this craft uses it: the shared equipment, the path to the craft, its contact record and the noise at the receiver. */
+interface Unit { id: string; shared: GroundSiteState; path: SitePath; contacts: ContactRecorder; noiseDownDb: number }
 
 /**
  * The modeled radio link of one simulated craft: it joins the ground sites and the paths to the craft, and decides per
- * frame whether it arrives. Every site follows the craft and receives; only the selected one transmits. The craft's true
+ * frame whether it arrives. Every site whose dish follows the craft receives; only the selected one transmits, and only if
+ * its dish follows the craft too. The craft's true
  * state comes from the simulator; the dish tracks where the ground's own prediction puts the craft, so a wrong prediction
  * costs signal.
  */
@@ -60,15 +74,20 @@ export class RadioLink {
   private readonly units: Unit[];
   private selection = 0;
   private truth: { state: CraftState; at: number } | null = null;
-  private cached: { at: number; now: (Now | null)[] } | null = null;
+  private cached: { at: number; version: number; now: (Now | null)[] } | null = null;
   private random: () => number;
   private readonly firstId: string;
   /** The selected site, or the first one while the schedule has no position for the selected one. */
   private get index(): number { return this.selection && !this.place(this.selection) ? 0 : this.selection; }
   private get unit(): Unit { return this.units[this.index]!; }
-  get station(): GroundStation { return this.unit.site.station; }
-  /** The station's own clock: mission time by which it points the dish. */
-  get missionTimeMs() { return this.unit.site.missionTimeMs; }
+  get station(): GroundStation { return this.unit.shared.site.station; }
+  private readonly sites: GroundSites;
+  private readonly name: string;
+  /** Mission time of this craft: the clock by which the station points the dish while it follows the craft. */
+  get missionTimeMs() { return this.timeAt(this.index); }
+  private timeAt(i: number): number { return this.holds(i) || !this.truth ? this.units[i]!.shared.site.missionTimeMs : this.utcOfCraft(this.now()); }
+  /** The dish of this site follows this craft. */
+  private holds(i: number): boolean { return this.sites.follows(i) === this.name; }
   /** The contacts of all sites, newest first. With several sites each says which one it is. */
   contacts(max = CONTACTS_KEPT): ContactRecord[] {
     return joinContacts(this.units, max);
@@ -87,24 +106,41 @@ export class RadioLink {
   private counts = { down: { arrived: 0, lost: 0 }, up: { arrived: 0, lost: 0 } };
 
   /** `saved` puts the stations back as they were. Time without a server does not count as running time of the equipment. */
-  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved, contacts = new ContactRecorder(), config: Readonly<GroundStationConfig> = S_BAND_LEO_STATION, further: readonly FurtherSite[] = []) {
+  constructor(public craft: CraftRadio, seed: string, private meta: () => ScheduleMeta, private now: () => number, saved?: RadioSaved, contacts = new ContactRecorder(), config: Readonly<GroundStationConfig> = S_BAND_LEO_STATION, further: readonly FurtherSite[] = [], shared?: SharedSites) {
     this.random = seededRandom(seed);
     this.firstId = meta().sites?.[0]?.id ?? FIRST_SITE_ID;
-    this.units = [{ id: this.firstId, site: new StationSite(seed, now, config, saved), path: new SitePath(), contacts, noiseDownDb: 0 }];
-    for (const { id, config: own } of further) {
-      if (this.units.some((u) => u.id === id)) throw new RangeError(`two sites have the id ${id}`);
-      const kept = saved?.sites?.[id];
-      this.units.push({ id, site: new StationSite(`${seed} ${id}`, now, own, kept), path: new SitePath(), contacts: new ContactRecorder(kept?.contacts ?? { nextId: this.units.length * CONTACT_RANGE + 1, entries: [] }), noiseDownDb: 0 });
-    }
+    this.sites = shared?.sites ?? new GroundSites(seed, now, [{ id: this.firstId, config }, ...further], saved);
+    this.name = shared?.craft ?? 'craft';
+    this.units = this.sites.all.map((site, i) => ({
+      id: site.id, shared: site, path: new SitePath(shared?.tle), noiseDownDb: 0,
+      contacts: i ? new ContactRecorder(saved?.sites?.[site.id]?.contacts ?? { nextId: i * CONTACT_RANGE + 1, entries: [] }) : contacts,
+    }));
     this.selection = Math.max(0, this.units.findIndex((u) => u.id === saved?.selected));
+    this.sites.join(this.name);
   }
+
+  /** The craft has no modeled link any more. Its dishes go to one that waits. */
+  close() { this.sites.leave(this.name); }
 
   /** With one site the saved state has the form it always had. */
   snapshot(): RadioSaved {
-    const [first, ...others] = this.units;
-    const saved = first!.site.snapshot();
-    if (!others.length) return saved;
-    return { ...saved, selected: this.units[this.selection]!.id, sites: Object.fromEntries(others.map((u) => [u.id, { ...u.site.snapshot(), contacts: u.contacts.snapshot() }])) };
+    const { sites, ...first } = this.sites.snapshot();
+    if (!sites) return first;
+    return { ...first, selected: this.units[this.selection]!.id, sites: Object.fromEntries(this.units.slice(1).map((u) => [u.id, { ...sites[u.id]!, contacts: u.contacts.snapshot() }])) };
+  }
+
+  /** The dish of a site follows this craft from now on. Another one that it followed waits. */
+  assignSite(id: string) {
+    this.bringUpToDate(this.units.findIndex((u) => u.id === id));
+    this.sites.assign(id, this.name);
+  }
+
+  /** Set by the host: brings the link of another craft up to now, which steps the sites that follow that one. */
+  updateOther?: (craft: string) => void;
+  private bringUpToDate(i: number) {
+    const craft = i < 0 ? null : this.sites.follows(i);
+    if (craft === this.name) this.current();
+    else if (craft) this.updateOther?.(craft);
   }
 
   /** Where a site is and when it sees the craft. Null when the schedule does not name it. */
@@ -123,16 +159,17 @@ export class RadioLink {
   }
 
   /** A new connection: the craft sends its state again right after the hello. */
-  connected(craft: CraftRadio) { this.craft = craft; this.truth = null; this.cached = null; for (const { site } of this.units) site.changed(); }
+  connected(craft: CraftRadio) { this.craft = craft; this.truth = null; this.cached = null; this.units.forEach(({ shared }, i) => { if (this.holds(i)) shared.site.changed(); }); }
 
   stateMessage(m: unknown): boolean {
     const state = parseCraftState(m);
     if (!state) return false;
     // The receiver meets a craft that was unknown until now in the next step.
-    for (const { site } of this.units) {
+    this.units.forEach(({ shared: { site } }, i) => {
+      if (!this.holds(i)) return;
       if (!this.truth) site.changed();
       site.clockJoined();
-    }
+    });
     this.truth = { state, at: this.now() }; this.cached = null;
     return true;
   }
@@ -140,9 +177,10 @@ export class RadioLink {
   /** Every site as it is now. Null for one while its link is a cable: ENGINEERING mode, no state yet, or a schedule whose contacts are not real passes. */
   private all(): (Now | null)[] {
     const at = this.now();
-    if (this.cached && at - this.cached.at < REUSE_MS && at >= this.cached.at) return this.cached.now;
+    const { version } = this.sites;
+    if (this.cached && this.cached.version === version && at - this.cached.at < REUSE_MS && at >= this.cached.at) return this.cached.now;
     const now = this.units.map((_, i) => this.join(i, at));
-    this.cached = { at, now };
+    this.cached = { at, version, now };
     return now;
   }
 
@@ -168,13 +206,14 @@ export class RadioLink {
 
   /** Joins the craft, the predicted orbit and one station for one moment. */
   private join(i: number, at: number): Now | null {
-    const unit = this.units[i]!; const { site } = unit;
+    const unit = this.units[i]!; const { shared } = unit, { site } = shared; const isMine = this.holds(i);
     const meta = this.meta(); const place = this.place(i); const { downlink, uplink } = this.craft;
     const tuned = { uplinkHz: uplink.frequencyHz, downlinkHz: downlink.frequencyHz };
     if (!place || !this.truth || this.truth.state.linkMode !== 'MISSION' || meta.generator !== 'ootk-live') {
+      if (!isMine) return null;
       // The dish takes commands also here. It follows the ground's prediction, which needs no craft, where there is one.
       const orbit = place && meta.generator === 'ootk-live' ? unit.path.orbit(place.station) : null;
-      site.update(at, this.truth ? this.utcOfCraft(at) : null, { ...tuned, predict: orbit && ((utcMs) => orbit.look(utcMs)), target: null });
+      shared.last = site.update(at, this.truth ? this.utcOfCraft(at) : null, { ...tuned, predict: orbit && ((utcMs) => orbit.look(utcMs)), target: null });
       // On a cable the antenna and the receiver do nothing for the link. Before the first state it is not known which link it is.
       if (this.truth) site.forgetResources();
       return null;
@@ -182,7 +221,15 @@ export class RadioLink {
     const orbit = unit.path.orbit(place.station);
     const craft = advance(this.truth.state, ((at - this.truth.at) / 1000) * this.truth.state.rate);
     const path = unit.path.at(this.craft, craft, place.station);
-    const station = site.update(at, craft.utcMs, { ...tuned, predict: (utcMs) => orbit.look(utcMs), target: path.target });
+    if (!isMine) {
+      const { geometry, link } = path;
+      // No pass begins here in the record of a site that does not follow the craft, but one that is open comes to its end.
+      if (unit.contacts.records(1)[0]?.open) {
+        unit.contacts.update({ nowMs: craft.utcMs, runMs: site.runningMs, signal: null, dishElevationDeg: shared.last?.dish.elDeg ?? 0, passes: predictedPasses(meta, place.passes) });
+      }
+      return { craft, geometry, link, station: { dish: shared.last?.dish ?? null, pointingErrorDeg: null, downlink: null, hasSignal: false, uplink: null }, up: null };
+    }
+    const station = shared.last = site.update(at, craft.utcMs, { ...tuned, predict: (utcMs) => orbit.look(utcMs), target: path.target });
     const { down, up } = path.budgets(station, { down: unit.noiseDownDb, up: this.upNoiseDb });
     unit.contacts.update({
       nowMs: craft.utcMs, runMs: site.runningMs, signal: station.hasSignal ? down : null, dishElevationDeg: station.dish.elDeg, passes: predictedPasses(meta, place.passes),
@@ -193,33 +240,43 @@ export class RadioLink {
 
   /** The station's functions as the operator's views show them. Null on a cable and before the first reading. */
   resources(): ResourceView[] | null {
-    this.current();
-    return this.unit.site.resources;
+    this.bringUpToDate(this.index);
+    return this.unit.shared.site.resources;
   }
 
-  /** Brings every station up to now. */
+  /** Brings every station that follows this craft up to now. */
   tick() { this.all(); }
 
+  /** Where the passes of this craft over every site are, from the schedule. Null while they are not real ones or the link is a cable. */
+  sitePasses(): { site: string; name: string; passes: PredictedPass[] }[] | null {
+    const meta = this.meta();
+    if (this.truth?.state.linkMode !== 'MISSION' || meta.generator !== 'ootk-live') return null;
+    return this.units.flatMap(({ id }, i) => { const place = this.place(i); return place ? [{ site: id, name: place.station.name, passes: predictedPasses(meta, place.passes) }] : []; });
+  }
+
+  /** Mission seconds in one second. Null before the first state. */
+  get rate(): number | null { return this.truth?.state.rate ?? null; }
+
   receiveChain(): ReceiveChainView {
-    this.current();
+    this.bringUpToDate(this.index);
     return this.station.receiveView();
   }
 
   equipment(): StationEquipmentView {
-    this.current();
+    this.bringUpToDate(this.index);
     return this.station.equipmentView();
   }
 
   stationTruth(): StationTruthView {
-    this.current();
+    this.bringUpToDate(this.index);
     return this.station.truthView();
   }
 
   /** Changes something at the station now, so the next frame meets the station as it is after the change. */
   operate<T>(change: (station: GroundStation) => T): T {
-    this.current();
+    this.bringUpToDate(this.index);
     const result = change(this.station);
-    this.cached = null; this.unit.site.changed();
+    this.sites.version++; this.unit.shared.site.changed();
     return result;
   }
 
@@ -301,9 +358,9 @@ export class RadioLink {
       // A site that the schedule does not name has no place, so there is nothing to say about it.
       if (!place && i) return [];
       const { state, marginDb, dish } = this.radioView(all[i]!);
-      const pass = place && predictedPasses(meta, place.passes).find((p) => p.losMs > unit.site.missionTimeMs);
+      const pass = place && predictedPasses(meta, place.passes).find((p) => p.losMs > this.timeAt(i));
       return [{
-        id: unit.id, name: place!.station.name, radiates: i === selected, state, marginDb, dish,
+        id: unit.id, name: place!.station.name, radiates: i === selected, ...(this.sites.isShared ? { follows: this.sites.follows(i)! as SiteView['follows'] } : {}), state, marginDb, dish,
         pass: pass ? { aosMs: pass.aosMs, losMs: pass.losMs, maxElevationDeg: pass.maxElevationDeg } : null,
       }];
     });
@@ -311,9 +368,10 @@ export class RadioLink {
 
   /**
    * Whether the ground can expect an answer from the craft: the selected site has a signal or a cable, or another site has a
-   * signal while the craft is in a pass of the selected one and its amplifier gives power.
+   * signal while the craft is in a pass of the selected one, whose dish follows it and whose amplifier gives power.
    */
   get isTwoWay(): boolean {
+    if (this.current() && !this.holds(this.index)) return false;
     const isUp = (state: RadioView['state']) => state === 'locked' || state === 'cable';
     if (isUp(this.view().state)) return true;
     const views = this.siteViews(); const { pass } = views.find((v) => v.radiates) ?? {};
@@ -339,7 +397,7 @@ export class RadioLink {
       counts: structuredClone(this.counts),
       now: now && {
         transmitting: now.craft.transmitting, azDeg: now.geometry.azDeg, elDeg: now.geometry.elDeg, rangeKm: now.geometry.rangeKm,
-        pointingErrorDeg: now.station.pointingErrorDeg!, antenna: now.link.antenna,
+        pointingErrorDeg: now.station.pointingErrorDeg, antenna: now.link.antenna,
         downMarginDb: now.station.downlink?.marginDb ?? null, upMarginDb: now.up && (this.framed ? now.up.ebN0Db - CODED_UPLINK_EBN0_DB : now.up.marginDb),
       },
     };

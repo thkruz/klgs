@@ -42,7 +42,7 @@ export function flyPass(make: (now: () => number) => PassLink): PassRow[] {
     if (!link.stateMessage(craftStateAt(t))) throw new Error('state refused');
     const { now } = link.truthView();
     rows.push({
-      downMarginDb: now!.downMarginDb, upMarginDb: now!.upMarginDb, carrierDbm: link.view().carrierDbm, pointingErrorDeg: now!.pointingErrorDeg,
+      downMarginDb: now!.downMarginDb, upMarginDb: now!.upMarginDb, carrierDbm: link.view().carrierDbm, pointingErrorDeg: now!.pointingErrorDeg!,
       systemTemperatureK: link.receiveChain().systemTemperatureK,
     });
   }

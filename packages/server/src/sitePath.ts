@@ -37,13 +37,15 @@ export interface PathNow {
  * position and configuration come with each question.
  */
 export class SitePath {
+  /** `tle`: the orbit in which the ground expects the spacecraft. */
+  constructor(private readonly tle: () => [string, string] = () => KLSAT_TLE) {}
   private model: { key: string; orbit: OrbitModel } | null = null;
   private predictionMade: { key: string; config: Readonly<GroundStationConfig>; prediction: LinkPrediction } | null = null;
 
   /** The ground's own prediction for this station. */
   orbit(station: Position): OrbitModel {
-    const key = JSON.stringify(station);
-    if (this.model?.key !== key) this.model = { key, orbit: new OrbitModel(KLSAT_TLE, station) };
+    const tle = this.tle(), key = JSON.stringify([station, tle]);
+    if (this.model?.key !== key) this.model = { key, orbit: new OrbitModel(tle, station) };
     return this.model.orbit;
   }
 
@@ -73,7 +75,7 @@ export class SitePath {
    * good order. `framed`: the craft uses coded frames.
    */
   prediction(config: Readonly<GroundStationConfig>, radio: CraftRadio, station: Position, pass: PredictedPass, framed: boolean): LinkPrediction {
-    const key = JSON.stringify([station, pass, radio, framed]);
+    const key = JSON.stringify([station, pass, radio, framed, this.tle()]);
     if (this.predictionMade?.key !== key || this.predictionMade.config !== config) {
       const { sat } = this.orbit(station);
       const at = linkPredictor(config, radio, (utcMs) => {
