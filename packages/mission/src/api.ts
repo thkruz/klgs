@@ -142,6 +142,12 @@ export interface CommandAttempt {
 /** The planned command that a sent one was, or why the plan does not have it. */
 export type AttemptPlan = { passId: string; revision: number } & ({ id: number } | { reason: string });
 
+/**
+ * What became of the last try of a planned command. sent: no answer yet, so nobody knows. failed: the ground knows that it did not go out.
+ * A rejected or failed command does not count as sent and may go out again.
+ */
+export interface PlanCommandResult { id: number; commandId: number; result: 'sent' | 'accepted' | 'completed' | 'rejected' | 'failed' }
+
 /** The passes of a target and what is planned for them. The plan itself comes from /api/plan: read it again when `changes` moved on. */
 export interface CommandPlansView {
   /** Mission time, which passes and plans use. */
@@ -155,8 +161,12 @@ export interface CommandPlansView {
       changes: number; draftNumber: number;
       /** Number of the revision in force, or null. */
       inForce: number | null;
-      /** Ids of the planned commands that went out. */
+      /** Ids of the planned commands that went out. Those that the spacecraft rejected or that the ground knows did not go out are not here. */
       sent: number[];
+      /** One for each planned command that was tried. */
+      results?: PlanCommandResult[];
+      /** The spacecraft completed every command of the revision in force that is not cancelled. */
+      complete?: boolean;
       /** The prediction of the pass changed since the revision in force was approved. */
       moved: boolean;
     } | null;

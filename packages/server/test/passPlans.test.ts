@@ -138,6 +138,32 @@ describe('command plans in a ground session', () => {
     const again = session(r.dir); expect(again.view().commandPlans!.enforced).toBe(true);
     r.g.setPlanEnforced('sim', false); expect(r.say(PING)).toBeNull();
   });
+  it('does not count a command that the spacecraft rejects as sent, and shows what became of each', () => {
+    const r = session(); r.upload(); r.g.setPlanEnforced('sim', true);
+    const plan = r.view().commandPlans!, pass = plan.passes.find((p) => p.startMs <= plan.nowMs && plan.nowMs <= p.endMs)!;
+    for (const command of [PING, PICTURE]) r.say({ type: 'command_plan', action: 'create', passId: pass.id, command, startMs: plan.nowMs, endMs: pass.endMs });
+    r.say({ type: 'command_plan', action: 'approve', passId: pass.id, draftNumber: 2 });
+    const state = () => r.view().commandPlans!.passes.find((p) => p.id === pass.id)!.plan!;
+    const last = () => r.view().commandAudit[0].commandId;
+    let seq = 0;
+    const answer = (commandId: number, stage: number, reason = 0) => r.g.flightBinary('sim', encode({ utcMs: START, playback: false, kind: 'verification', seq: seq++, commandId, stage, reason, payload: { type: 'none' } }));
+    expect(r.say(PING)).toBeNull(); const ping = last();
+    expect(state()).toMatchObject({ sent: [1], results: [{ id: 1, commandId: ping, result: 'sent' }], complete: false });
+    answer(ping, 1); expect(state().results).toEqual([{ id: 1, commandId: ping, result: 'accepted' }]);
+    answer(ping, 2); expect(state().results![0].result).toBe('completed');
+    expect(r.say(PICTURE)).toBeNull(); const rejected = last();
+    answer(rejected, 3, 3);
+    expect(state()).toMatchObject({ sent: [1], results: [{ id: 1, result: 'completed' }, { id: 2, commandId: rejected, result: 'rejected' }], complete: false });
+    expect(session(r.dir).g.commandPlan('sim', pass.id)).toMatchObject({ sent: [1], complete: false });
+    // It did not count, so the planned command may go again.
+    expect(r.say(PICTURE)).toBeNull(); const again = last();
+    expect(state()).toMatchObject({ sent: [1, 2], results: [{ id: 1 }, { id: 2, commandId: again, result: 'sent' }] });
+    answer(again, 1); answer(again, 2);
+    expect(state().complete).toBe(true);
+    // A second copy that the spacecraft turns away takes nothing back.
+    answer(again, 3, 5);
+    expect(state()).toMatchObject({ sent: [1, 2], complete: true });
+  });
   it('does not take the mission clock of the old schedule after an upload', () => {
     const r = session(); r.upload(); r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack', missionId: r.g.missionId }));
     const zero = r.view().commandPlans!.nowMs, now = () => r.view().commandPlans!.nowMs - zero;

@@ -1229,6 +1229,8 @@ export class Ground implements ReplayHost {
   private onVerification(s: TargetState, v: Verification) {
     if (s.id !== 'replay' && !this.commanding[s.id].find(v.commandId)) this.security({ kind: 'unknown_command', level: 'caution', target: s.id, source: 'spacecraft link', text: `The spacecraft answered command ${v.commandId}, which is not in the log of this ground` });
     const rec = this.commanding[s.id].verify(verificationReport(v));
+    // At once: the record can leave the command log before a console looks at the plan again.
+    if ((s.id === 'sim' || s.id === 'phone') && this.plans[s.id].refresh()) this.saveRun();
     // A second copy that the spacecraft turns away is not a rejection of the command.
     s.contacts.commandAnswered(v.commandId, rec.stage === 'rejected' && rec.reason !== 'DUPLICATE');
     if (rec.opcode === OPCODE.SET_FAULT && rec.stage === 'completed' && !rec.duplicate) { if (rec.args.active) s.faults.add(rec.args.fault); else s.faults.delete(rec.args.fault); }
@@ -1288,7 +1290,7 @@ export class Ground implements ReplayHost {
       planned: (rec) => {
         // Nobody plans what the ground asks for by itself or what the instructor does to the simulator.
         if ((id !== 'sim' && id !== 'phone') || rec.auto || rec.channel === 'instructor') return null;
-        return this.plans[id].sent(plannedPart(rec));
+        return this.plans[id].sent(plannedPart(rec), rec.commandId);
       },
       // saved at once: after a crash a sent command could not be resent or matched to its verification, and a hold must stay in force
       event: (kind, detail) => {
@@ -1365,6 +1367,7 @@ export class Ground implements ReplayHost {
       // Before the first upload the mission stands at its start.
       now: () => schedule().startUtcMs + (this.t[id].scheduleSent ? this.estClockS(this.t[id]).s ?? 0 : 0) * 1000,
       windows: () => scheduleWindows(schedule()),
+      record: (commandId) => this.commanding[id].find(commandId),
     }, saved);
   }
   private handlePlan(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'command_plan' }>, target?: TargetId): string | null {
