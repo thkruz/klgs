@@ -1,0 +1,227 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "cpi-t22ci",
+  "name": "T22CI C-band TWT amplifier",
+  "maker": "CPI",
+  "category": "amplifier",
+  "sources": {},
+  "document": "T22CI data sheet; TL22CI technical description TD-140 for the connectors",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "RF output sample (J10)",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": "RF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          5850,
+          6650
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Service port (J4)",
+        "connector": "D-sub-9",
+        "gender": "female",
+        "signalClass": null,
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "RF output (J8)",
+        "connector": "CPR-137G",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "out",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          5850,
+          6650
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "RF input (J7)",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": "RF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          5850,
+          6650
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Input sample (J11)",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": null,
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Discrete control (J1)",
+        "connector": "D-sub-25",
+        "gender": "female",
+        "signalClass": "control",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true,
+        "multipleLinks": true
+      },
+      {
+        "id": "Computer interface (J2)",
+        "connector": "D-sub-9",
+        "gender": "female",
+        "signalClass": null,
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Switch control (J6)",
+        "connector": "D-sub-50",
+        "gender": "female",
+        "signalClass": null,
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Ethernet",
+        "connector": "RJ-45",
+        "gender": "female",
+        "signalClass": "network",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Ground stud",
+        "connector": "Ground stud",
+        "gender": null,
+        "signalClass": "ground",
+        "direction": "out",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Hot air outlet",
+        "connector": "Exhaust collar, 127 mm",
+        "gender": null,
+        "signalClass": "air",
+        "direction": "out",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "AC line input",
+        "connector": "Terminal box, three phases and ground",
+        "gender": null,
+        "signalClass": "power",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      }
+    ],
+    "paths": [
+      {
+        "from": "RF input (J7)",
+        "to": "RF output (J8)",
+        "gainDb": null,
+        "ratedOutputDbm": 63.01,
+        "basis": {
+          "ratedOutputDbm": "stated"
+        }
+      }
+    ],
+    "kind": "high-power-amplifier",
+    "notes": "The connectors are those of the sister model TL22CI and are not confirmed for the T22CI."
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "samsung-galaxy-xcover6-pro",
+  "name": "Galaxy XCover6 Pro",
+  "maker": "Samsung",
+  "category": "telephone",
+  "sources": {},
+  "document": "Specification sheet, page 3",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Headset jack",
+        "connector": "3.5 mm audio",
+        "gender": "female",
+        "signalClass": null,
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "USB-C",
+        "connector": "USB type C",
+        "gender": "female",
+        "signalClass": "usb",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "connection",
+        "connector": null,
+        "gender": null,
+        "signalClass": "RF",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      }
+    ],
+    "paths": []
+  }
+}

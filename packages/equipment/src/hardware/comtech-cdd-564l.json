@@ -1,0 +1,197 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "comtech-cdd-564l",
+  "name": "CDD-564L quad L-band demodulator",
+  "maker": "Comtech EF Data",
+  "category": "modem",
+  "sources": {},
+  "document": "Manual MN/CDD564L Rev 2, pages 31-37 and 47",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Receiver A input",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          950,
+          1950
+        ],
+        "levelDbm": {
+          "min": null,
+          "max": -10,
+          "nominal": null,
+          "basis": "stated"
+        },
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true,
+        "notes": "Can supply 13, 18 or 24 V DC (500 mA) and 10 MHz."
+      },
+      {
+        "id": "Receiver B input",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          950,
+          1950
+        ],
+        "levelDbm": {
+          "min": null,
+          "max": -10,
+          "nominal": null,
+          "basis": "stated"
+        },
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true,
+        "notes": "Can supply 13, 18 or 24 V DC (500 mA) and 10 MHz."
+      },
+      {
+        "id": "Receiver C input",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          950,
+          1950
+        ],
+        "levelDbm": {
+          "min": null,
+          "max": -10,
+          "nominal": null,
+          "basis": "stated"
+        },
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false,
+        "notes": "Can supply 13, 18 or 24 V DC (500 mA) and 10 MHz."
+      },
+      {
+        "id": "Receiver D input",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          950,
+          1950
+        ],
+        "levelDbm": {
+          "min": null,
+          "max": -10,
+          "nominal": null,
+          "basis": "stated"
+        },
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false,
+        "notes": "Can supply 13, 18 or 24 V DC (500 mA) and 10 MHz."
+      },
+      {
+        "id": "10/100 Ethernet",
+        "connector": "RJ-45",
+        "gender": "female",
+        "signalClass": "network",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Remote control",
+        "connector": "D-sub-9",
+        "gender": "male",
+        "signalClass": null,
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Console",
+        "connector": "RJ-11",
+        "gender": "female",
+        "signalClass": null,
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Ground stud",
+        "connector": "Ground stud",
+        "gender": null,
+        "signalClass": "ground",
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "AC power inlet",
+        "connector": "IEC C14 mains inlet",
+        "gender": "male",
+        "signalClass": "power",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      }
+    ],
+    "kind": "modem",
+    "paths": []
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "lorch-5tf-1000-2000-5",
+  "name": "5TF-1000/2000-5 five-section tunable bandpass filter",
+  "maker": "Lorch Microwave (now Smiths Interconnect)",
+  "category": "filter",
+  "sources": {},
+  "document": "Smiths Interconnect tunable bandpass filter specifications",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Port 1",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          1000,
+          2000
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 50,
+          "kind": "not-stated",
+          "basis": "stated"
+        },
+        "required": true,
+        "notes": "Tunes 1000 to 2000 MHz and passes 5 % around the set center, not the whole range at once. The set center is not described here."
+      },
+      {
+        "id": "Port 2",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          1000,
+          2000
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 50,
+          "kind": "not-stated",
+          "basis": "stated"
+        },
+        "required": true,
+        "notes": "Tunes 1000 to 2000 MHz and passes 5 % around the set center, not the whole range at once. The set center is not described here."
+      }
+    ],
+    "paths": [
+      {
+        "from": "Port 1",
+        "to": "Port 2",
+        "gainDb": {
+          "min": -1,
+          "max": -1
+        },
+        "basis": {
+          "gainDb": "stated"
+        }
+      },
+      {
+        "from": "Port 2",
+        "to": "Port 1",
+        "gainDb": {
+          "min": -1,
+          "max": -1
+        },
+        "basis": {
+          "gainDb": "stated"
+        }
+      }
+    ],
+    "kind": "filter"
+  }
+}

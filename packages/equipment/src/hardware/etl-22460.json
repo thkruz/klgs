@@ -1,0 +1,438 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "etl-22460",
+  "name": "22460 4-way L-band splitter and combiner, 850-2450 MHz",
+  "maker": "ETL Systems",
+  "category": "splitter",
+  "sources": {},
+  "document": "Model 22460 data sheet",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Splitter monitor",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Combiner monitor",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Ground stud",
+        "connector": "Ground stud",
+        "gender": null,
+        "signalClass": "ground",
+        "direction": "out",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Splitter input",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": 16,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true,
+        "damageBasis": "stated"
+      },
+      {
+        "id": "Splitter output 1",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Splitter output 2",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Splitter output 3",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Splitter output 4",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "Combiner input 4",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": 16,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false,
+        "damageBasis": "stated"
+      },
+      {
+        "id": "Combiner input 3",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": 16,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false,
+        "damageBasis": "stated"
+      },
+      {
+        "id": "Combiner input 2",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": 16,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false,
+        "damageBasis": "stated"
+      },
+      {
+        "id": "Combiner input 1",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": 16,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false,
+        "damageBasis": "stated"
+      },
+      {
+        "id": "Combiner output",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          850,
+          2450
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Ethernet",
+        "connector": "RJ-45",
+        "gender": "female",
+        "signalClass": "network",
+        "direction": "bidirectional",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "Alarm contacts",
+        "connector": "D-sub-9",
+        "gender": "male",
+        "signalClass": null,
+        "direction": null,
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      },
+      {
+        "id": "AC in 1",
+        "connector": "IEC C14 mains inlet",
+        "gender": "male",
+        "signalClass": "power",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      },
+      {
+        "id": "AC in 2",
+        "connector": "IEC C14 mains inlet",
+        "gender": "male",
+        "signalClass": "power",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": true
+      }
+    ],
+    "paths": [
+      {
+        "from": "Combiner input 1",
+        "to": "Combiner output",
+        "gainDb": {
+          "min": -1,
+          "max": 1
+        },
+        "p1dbDbm": 10,
+        "basis": {
+          "gainDb": "stated",
+          "p1dbDbm": "stated"
+        }
+      },
+      {
+        "from": "Combiner input 2",
+        "to": "Combiner output",
+        "gainDb": {
+          "min": -1,
+          "max": 1
+        },
+        "p1dbDbm": 10,
+        "basis": {
+          "gainDb": "stated",
+          "p1dbDbm": "stated"
+        }
+      },
+      {
+        "from": "Combiner input 3",
+        "to": "Combiner output",
+        "gainDb": {
+          "min": -1,
+          "max": 1
+        },
+        "p1dbDbm": 10,
+        "basis": {
+          "gainDb": "stated",
+          "p1dbDbm": "stated"
+        }
+      },
+      {
+        "from": "Combiner input 4",
+        "to": "Combiner output",
+        "gainDb": {
+          "min": -1,
+          "max": 1
+        },
+        "p1dbDbm": 10,
+        "basis": {
+          "gainDb": "stated",
+          "p1dbDbm": "stated"
+        }
+      },
+      {
+        "from": "Splitter input",
+        "to": "Splitter output 1",
+        "gainDb": {
+          "min": -1,
+          "max": 1
+        },
+        "p1dbDbm": 0,
+        "basis": {
+          "gainDb": "stated",
+          "p1dbDbm": "stated"
+        }
+      },
+      {
+        "from": "Splitter input",
+        "to": "Splitter output 2",
+        "gainDb": {
+          "min": -1,
+          "max": 1
+        },
+        "p1dbDbm": 0,
+        "basis": {
+          "gainDb": "stated",
+          "p1dbDbm": "stated"
+        }
+      },
+      {
+        "from": "Splitter input",
+        "to": "Splitter output 3",
+        "gainDb": {
+          "min": -1,
+          "max": 1
+        },
+        "p1dbDbm": 0,
+        "basis": {
+          "gainDb": "stated",
+          "p1dbDbm": "stated"
+        }
+      },
+      {
+        "from": "Splitter input",
+        "to": "Splitter output 4",
+        "gainDb": {
+          "min": -1,
+          "max": 1
+        },
+        "p1dbDbm": 0,
+        "basis": {
+          "gainDb": "stated",
+          "p1dbDbm": "stated"
+        }
+      },
+      {
+        "from": "Splitter input",
+        "to": "Splitter monitor",
+        "gainDb": {
+          "min": -20,
+          "max": -20
+        },
+        "basis": {
+          "gainDb": "stated"
+        }
+      }
+    ],
+    "kind": "active-splitter"
+  }
+}

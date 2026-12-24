@@ -1,4 +1,4 @@
-import { FORMAT, type Fact, type Origin, type Product } from './product';
+import { CATEGORIES, FORMAT, type Fact, type Origin, type Product } from './product';
 
 /** A product that breaks the format. `field` is the place of the wrong value. */
 export class HardwareError extends Error {
@@ -70,12 +70,13 @@ export function readProduct(v: unknown): Product {
     id: matches(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'small letters, digits and hyphens'),
     name: text,
     maker: orNull(text),
-    category: oneOf('sdr'),
+    category: oneOf(...CATEGORIES),
     'generic?': flag,
     sources: (s, at) => {
       for (const [k, one] of Object.entries(record(s, at, Object.fromEntries(Object.keys(s as Obj ?? {}).map((x) => [x, () => {}])))))
         record(one, `${at}.${k}`, { title: text, url: matches(/^https:\/\//, 'a public https address'), 'revision?': text, read: matches(/^\d{4}-\d\d-\d\d$/, 'a date as 2026-12-23') });
     },
+    'document?': text,
     usb: orNull((u, at) => record(u, at, {
       ids: list((i, a) => record(i, a, { vendorId: hexId, productId: hexId })),
       source: known,
@@ -89,7 +90,9 @@ export function readProduct(v: unknown): Product {
     antennaPower: fact((a, at) => record(a, at, { volts: atLeast(0), maxMilliamps: atLeast(0) })),
     supplyMilliamps: fact(range),
     modelSources: (l, at) => (Array.isArray(l) ? l.forEach((s, i) => known(s, `${at}[${i}]`)) : fail(at, 'must be a list')),
-    model: (m, at) => record(m, at, { kind: text, ports: listOrNone, paths: listOrNone }),
+    model: (m, at) => record(m, at, {
+      'kind?': text, ports: listOrNone, paths: listOrNone, 'loMHz?': atLeast(0), 'inverting?': flag, 'offsetMHz?': atLeast(0), 'notes?': () => {},
+    }),
   }) as unknown as Product;
   return p;
 }

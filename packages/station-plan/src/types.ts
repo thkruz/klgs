@@ -99,8 +99,9 @@ export interface InternalPath {
 
 /** The real product that a model follows. Information only: no check reads it. */
 export interface ModeledOn {
-  maker: string;
-  product: string;
+  /** `maker` and `product` are null where the model follows a record without a maker. */
+  maker: string | null;
+  product: string | null;
   /** Title of the data sheet or manual, with the page or table where known. */
   document?: string | null;
   /** What is ours or assumed and not the product's. */
@@ -109,6 +110,8 @@ export interface ModeledOn {
 
 export interface Model {
   modeledOn?: ModeledOn | null;
+  /** Id of the product record that the model was filled from. */
+  product?: string;
   /** See `KINDS` for the kinds the check knows. */
   kind: string | null;
   ports: Port[];

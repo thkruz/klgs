@@ -1,0 +1,26 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "smw-c-bdc-5-25-c",
+  "name": "C-BDC 5.25 C C-band PLL block downconverter",
+  "maker": "Swedish Microwave (SMW)",
+  "category": "converter",
+  "sources": {},
+  "document": "Swedish Microwave catalog 2016 (local oscillator)",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [],
+    "loMHz": 5250,
+    "inverting": true,
+    "paths": []
+  }
+}

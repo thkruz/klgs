@@ -1,0 +1,40 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "dell-ms116",
+  "name": "MS116 optical mouse",
+  "maker": "Dell",
+  "category": "peripheral",
+  "sources": {},
+  "document": "MS116 data sheet",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Cable",
+        "connector": "USB cable",
+        "gender": null,
+        "signalClass": "usb",
+        "direction": "out",
+        "impedanceOhm": null,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      }
+    ],
+    "paths": []
+  }
+}

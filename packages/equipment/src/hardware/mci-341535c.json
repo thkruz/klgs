@@ -1,0 +1,49 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "mci-341535c",
+  "name": "341535C WR-137 waveguide load, 2700 W average",
+  "maker": "MCI",
+  "category": "load",
+  "sources": {},
+  "document": "Waveguide termination load table, WR-137 row",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Waveguide input",
+        "connector": "CPR-137",
+        "gender": null,
+        "signalClass": "waveguide",
+        "direction": "in",
+        "impedanceOhm": null,
+        "frequencyMHz": [
+          5850,
+          8200
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 2700,
+          "kind": "cw",
+          "basis": "stated"
+        },
+        "required": true,
+        "notes": "2700 W average. Basis: two earlier readings of the maker table; the maker page now refuses access."
+      }
+    ],
+    "kind": "load",
+    "paths": []
+  }
+}

@@ -1,0 +1,120 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "mini-circuits-zapd-2dc-s",
+  "name": "ZAPD-2DC-S+ two-way splitter, SMA version",
+  "maker": "Mini-Circuits",
+  "category": "splitter",
+  "sources": {},
+  "document": "ZAPD-2DC+ data sheet, case F1164",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "IF input",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          950,
+          2150
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 10,
+          "kind": "not-stated",
+          "basis": "stated"
+        },
+        "required": true,
+        "notes": "SMA jack option of the family (the base part has BNC). Loss 3.3 dB typical, 3.7 dB at most."
+      },
+      {
+        "id": "Output 1",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          950,
+          2150
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 10,
+          "kind": "not-stated",
+          "basis": "stated"
+        },
+        "required": false,
+        "notes": "SMA jack option of the family (the base part has BNC). Loss 3.3 dB typical, 3.7 dB at most."
+      },
+      {
+        "id": "Output 2",
+        "connector": "SMA",
+        "gender": "female",
+        "signalClass": "IF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": [
+          950,
+          2150
+        ],
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 10,
+          "kind": "not-stated",
+          "basis": "stated"
+        },
+        "required": false,
+        "notes": "SMA jack option of the family (the base part has BNC). Loss 3.3 dB typical, 3.7 dB at most."
+      }
+    ],
+    "paths": [
+      {
+        "from": "IF input",
+        "to": "Output 1",
+        "gainDb": {
+          "min": -3.3,
+          "max": -3.3
+        },
+        "dc": "passes",
+        "notes": "Data sheet: passes DC between the sum port and port 1, at most 25 V.",
+        "basis": {
+          "gainDb": "stated"
+        }
+      },
+      {
+        "from": "IF input",
+        "to": "Output 2",
+        "gainDb": {
+          "min": -3.3,
+          "max": -3.3
+        },
+        "basis": {
+          "gainDb": "stated"
+        }
+      }
+    ],
+    "kind": "splitter"
+  }
+}

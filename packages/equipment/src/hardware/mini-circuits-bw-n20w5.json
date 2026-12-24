@@ -1,0 +1,72 @@
+{
+  "format": "klgs-hardware/1",
+  "id": "mini-circuits-bw-n20w5",
+  "name": "BW-N20W5+ fixed attenuator",
+  "maker": "Mini-Circuits",
+  "category": "attenuator",
+  "sources": {},
+  "document": "BW-N20W5+ data sheet",
+  "usb": null,
+  "radio": null,
+  "antennaPower": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "supplyMilliamps": {
+    "value": null,
+    "basis": "not-stated"
+  },
+  "modelSources": [],
+  "model": {
+    "ports": [
+      {
+        "id": "Input",
+        "connector": "N",
+        "gender": "female",
+        "signalClass": "RF",
+        "direction": "in",
+        "impedanceOhm": 50,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": {
+          "watts": 5,
+          "kind": "cw",
+          "basis": "stated"
+        },
+        "required": true
+      },
+      {
+        "id": "Output",
+        "connector": "N",
+        "gender": "male",
+        "signalClass": "RF",
+        "direction": "out",
+        "impedanceOhm": 50,
+        "frequencyMHz": null,
+        "levelDbm": null,
+        "damageDbm": null,
+        "dc": null,
+        "ref10MHz": null,
+        "powerRating": null,
+        "required": false
+      }
+    ],
+    "paths": [
+      {
+        "from": "Input",
+        "to": "Output",
+        "gainDb": {
+          "min": -20,
+          "max": -20
+        },
+        "basis": {
+          "gainDb": "stated"
+        }
+      }
+    ],
+    "kind": "pad"
+  }
+}

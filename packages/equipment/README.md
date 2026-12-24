@@ -153,7 +153,7 @@ const product = identifyUsb({ vendorId: '0bda', productId: '2838', manufacturer:
 tuningRange(product, ['tuner', 'upconverter']); // { minHz: 500000, maxHz: 1766000000 }
 ```
 
-Every value in a record has a basis: `stated` names a public document in `sources`, `assumed` gives the reason in `note`, and `not-stated` is null.
+Every value in a record has a basis: `stated` means a public document that is named in `sources` or in `document`, `assumed` gives the reason in `note`, and `not-stated` is null.
 
 - **Public sources only.** Nothing from a document that is confidential, needs an agreement, or was leaked.
 - **Records are of products, not pieces.** What was measured on one unit belongs in a profile, marked as such. Serial numbers stay out.
@@ -163,6 +163,16 @@ Every value in a record has a basis: `stated` names a public document in `source
 - `receiverCapabilities` in `@klgs/rf-environment/product-source` makes a receiver of a record. `stationModel` in `@klgs/station-plan` gives its connections.
 
 To add a radio, write its `<id>.json`, add it to the list in `products.ts`, and run `npx vitest run packages/equipment packages/station-plan`.
+
+## Equipment
+
+`src/hardware` holds a record for each other product of a ground station, such as amplifiers, converters, modems, switches and power equipment, in the same format as the radios. `category` says what kind a product is. These records name their documents in `document`, without a public address, so their `sources` are empty.
+
+```ts
+import { findProduct, listProducts } from '@klgs/equipment/hardware/products'; // radios and equipment
+```
+
+A record holds only what is the product's. What a station assumes or changes stays in its station plan.
 
 ## Receiver profiles
 

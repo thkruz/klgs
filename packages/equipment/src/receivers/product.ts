@@ -13,7 +13,7 @@ export interface Source {
   read: string;
 }
 
-/** `stated` names a source. `assumed` says in the note why. `not-stated` has no value. */
+/** `stated` needs a public document in `sources` or `document`. `assumed` says in the note why. `not-stated` has no value. */
 export interface Origin {
   basis: Basis;
   /** Key in the product's `sources`. */
@@ -55,16 +55,25 @@ export interface RadioSpec {
   clockErrorPpm: Fact<number>;
 }
 
+export const CATEGORIES = [
+  'sdr', 'amplifier', 'analyzer', 'antenna', 'antenna-control', 'attenuator', 'computer', 'controller', 'converter', 'coupler', 'diplexer',
+  'display', 'encryptor', 'filter', 'furniture', 'gain-control', 'load', 'modem', 'network', 'peripheral', 'power', 'reference', 'splitter',
+  'switch', 'telephone',
+] as const;
+export type Category = typeof CATEGORIES[number];
+
 /** A product as anybody can buy it. What was measured on one piece of it does not belong here. */
 export interface Product {
   format: typeof FORMAT;
   id: string;
   name: string;
   maker: string | null;
-  category: 'sdr';
+  category: Category;
   /** Stands for every product with its USB IDs that does not name itself. */
   generic?: boolean;
   sources: Record<string, Source>;
+  /** Documents that are named without a public address, so they are not in `sources`. */
+  document?: string;
   usb: {
     ids: UsbId[];
     source: string;
@@ -77,5 +86,5 @@ export interface Product {
   /** Where the connections come from. Empty when no source describes them. */
   modelSources: string[];
   /** Its connections, in the format of a model in a station plan. `stationModel` of `@klgs/station-plan` reads it. */
-  model: { kind: string; ports: unknown[]; paths: unknown[] };
+  model: { kind?: string; ports: unknown[]; paths: unknown[]; loMHz?: number; inverting?: boolean; offsetMHz?: number; notes?: unknown };
 }
