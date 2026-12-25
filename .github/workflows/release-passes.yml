@@ -1,0 +1,41 @@
+name: Release passes
+
+# Publishes packages/passes on npm as @thkruz/klgs-passes. Started by hand only.
+# To release: raise "version" in packages/passes/package.json on main, then run this with dry_run off.
+# npm trusts this file by its name (trusted publishing), so there is no npm token. Do not rename it.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check only, publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write # npm trusted publishing and provenance
+
+concurrency:
+  group: release-passes
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+      - run: npm ci --ignore-scripts
+      - run: npx vitest run packages/passes
+      - run: node tools/build-passes-npm.mjs --check
+      - name: Publish
+        working-directory: dist/npm/passes
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "false" ]; then npm publish --provenance; else npm pack --dry-run; fi
