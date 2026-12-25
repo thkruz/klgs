@@ -259,8 +259,8 @@ export async function rebuildFromFile(file: string, maxPoints: number = HISTORY_
   return store;
 }
 
-/** Feed every received packet of a packets.jsonl into [store] (a resumed session refills its live store this way). Returns the packet count. */
-export async function ingestFile(store: HistoryStore, file: string): Promise<number> {
+/** Feed every received packet of a packets.jsonl into [store] (a resumed session refills its live store this way). [each] gets every packet too. Returns the packet count. */
+export async function ingestFile(store: HistoryStore, file: string, each?: (target: string, p: Packet, receivedAtMs: number) => void): Promise<number> {
   let n = 0;
   if (!existsSync(file)) return n;
   for await (const line of readLines(file)) {
@@ -268,7 +268,8 @@ export async function ingestFile(store: HistoryStore, file: string): Promise<num
     try {
       const r = JSON.parse(line);
       if (r.dir !== 'rx' || typeof r.hex !== 'string') continue;
-      store.ingest(r.target, decode(fromHex(r.hex)), r.t);
+      const p = decode(fromHex(r.hex));
+      store.ingest(r.target, p, r.t); each?.(r.target, p, r.t);
       n++;
     } catch { /* an invalid packet or a torn last line is not history */ }
   }

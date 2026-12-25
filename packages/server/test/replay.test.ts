@@ -205,7 +205,7 @@ describe('replay through the ground station', () => {
     expect(res.headers.get('content-type')).toMatch(/text\/csv/);
     expect(res.headers.get('content-disposition')).toContain(`${ID}-phone-data.csv`);
     const lines = (await res.text()).trim().split('\n');
-    expect(lines[0]).toMatch(/^utc,mission_time_s,BATT_SOC\.eff \[%\]$/);
+    expect(lines[0]).toMatch(/^utc,mission_time_s,mission_utc,BATT_SOC\.eff \[%\]$/);
     expect(lines).toHaveLength(1 + 3);
     expect((await fetch(`${base}/export.csv?session=${ID}&channels=NOPE`)).status).toBe(400);
     expect((await fetch(`${base}/label?session=${ID}&role=operator`, { method: 'POST', body: '{"label":"x"}' })).status).toBe(403);

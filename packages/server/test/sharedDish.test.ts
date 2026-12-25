@@ -203,3 +203,20 @@ describe('two spacecraft and one dish', () => {
     expect(n.view('phone').radio.state).toBe('locked');
   });
 });
+
+describe('the passes flown before', () => {
+  it('stay for both craft when the time is set, with their contacts, and go with an upload', () => {
+    const r = rig(); both(r); const first = r.g.passRecord('sim')!.passes[0];
+    r.timeTo(first.startMs + 60_000); r.run(30); const contact = r.g.passRecord('sim')!.contacts![0]; expect(contact.predicted!.losMs).toBeGreaterThan(first.startMs);
+    r.timeTo(first.endMs + 600_000); r.run(5);
+    // More contacts than the recorder keeps.
+    const { contacts } = (r.g as any).t.sim; let ms = first.endMs + 700_000;
+    for (let i = 0; i < 60; i++, ms += 1_000_000) for (const at of [0, 400_000]) contacts.update({ nowMs: ms + at, runMs: ms + at, dishElevationDeg: 20, passes: [], signal: at ? null : { carrierDbm: -100, marginDb: 5 } });
+    expect(contacts.records().some((c: any) => c.id === contact.id)).toBe(false);
+    for (const id of ['sim', 'phone'] as const) expect(r.g.passRecords(id)).toHaveLength(2);
+    const [flown] = r.g.passRecords('sim'); expect(flown.contacts).toHaveLength(1); expect(flown.contacts![0]).toMatchObject({ id: contact.id, open: false, predicted: contact.predicted });
+    expect(r.g.sendSchedule('phone')).toBe(true); expect(r.g.passRecords('phone')).toHaveLength(1); expect(r.g.passRecords('sim')).toHaveLength(2);
+    expect(r.say({ type: 'schedule_generate' }, 'FLIGHT', 'instructor')).toBeNull(); expect(r.say({ type: 'schedule_send' }, 'FLIGHT', 'instructor')).toBeNull();
+    for (const id of ['sim', 'phone'] as const) expect(r.g.passRecords(id)).toHaveLength(1);
+  });
+});

@@ -4,6 +4,8 @@ import { OPCODE_NAMES, decode, fromHex } from '@klgs/mission-klsat/codec';
 import { INSTRUCTOR_OPS } from '@klgs/mission-klsat/commands';
 import type { Packet } from '@klgs/mission-klsat/codec';
 import { HistoryStore, channelCatalog } from './history';
+import { MissionClock } from './missionClock';
+import type { ClockSchedule } from './missionClock';
 
 /** Session folders under ground/sessions: m-YYYYMMDD-NN. */
 export const SESSION_ID = /^m-[\w-]+$/;
@@ -60,6 +62,42 @@ export async function* readEvents(dir: string, id: string): AsyncGenerator<{ t: 
     try { const e = JSON.parse(line); if (typeof e.t === 'number' && typeof e.kind === 'string') yield e; } catch { /* torn line */ }
   }
 }
+
+// ---------- mission time ----------
+/** Without an answer to a schedule, packets have the mission clock of the old one for this long. */
+export const SCHEDULE_ACK_MS = 10_000;
+
+/** Finds the mission time of a recorded session: give it every packet in the order of the log. */
+export async function clockReader(dir: string, id: string) {
+  const sent = new Map<string, (ClockSchedule & { ackAtMs: number })[]>(), clocks = new Map<string, MissionClock>();
+  for await (const e of readEvents(dir, id)) {
+    if (!e.target) continue;
+    const list = sent.get(e.target) ?? [], last = list.at(-1);
+    if (e.kind === 'schedule_sent' && typeof e.detail?.startUtcMs === 'number') {
+      list.push({ sentAtMs: e.detail.sentAtMs ?? e.t, ackAtMs: e.t + SCHEDULE_ACK_MS, startUtcMs: e.detail.startUtcMs, rate: Number(e.detail.rate) || 1 }); sent.set(e.target, list);
+    } else if (e.kind === 'schedule_ack' && last) last.ackAtMs = Math.min(last.ackAtMs, e.t);
+  }
+  const of = (target: string) => { let c = clocks.get(target); if (!c) clocks.set(target, c = new MissionClock()); return c; };
+  return {
+    of,
+    packet: (target: string, p: Packet, receivedAtMs: number) => {
+      if (p.kind !== 'housekeeping' || p.playback) return;
+      // One from the millisecond of the upload was sent before it: the craft needs longer to answer.
+      const schedule = sent.get(target)?.findLast((s) => s.sentAtMs < receivedAtMs);
+      if (schedule && schedule.ackAtMs <= receivedAtMs) of(target).read(p.utcMs, p.missionElapsedS, schedule, receivedAtMs);
+    },
+  };
+}
+/** The clocks of a recorded session for its events, which have the time of the ground's computer and not that of the craft. */
+async function sessionClocks(dir: string, id: string) {
+  const clocks = await clockReader(dir, id);
+  for await (const r of readLog(join(dir, id, 'packets.jsonl'))) {
+    if (r.dir !== 'rx') continue;
+    try { clocks.packet(r.target, { ...decode(fromHex(r.hex)), utcMs: r.t }, r.t); } catch { /* an invalid packet */ }
+  }
+  return clocks;
+}
+const utcCell = (ms: number | null) => (ms === null ? '' : new Date(Math.round(ms)).toISOString());
 
 // ---------- session summaries (cached by file size and mtime) ----------
 type Scan = Omit<SessionSummary, 'label' | 'live' | 'missionId' | 'createdUtc'>;
@@ -149,7 +187,7 @@ export interface CsvOptions {
 
 const csvCell = (s: string) => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 const num = (v: number) => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(9))));
-export const csvHeader = (ids: string[]) => ['utc', 'mission_time_s', ...ids.map((id) => csvCell(`${id} [${INFO.get(id)?.unit || '-'}]`))].join(',');
+export const csvHeader = (ids: string[]) => ['utc', 'mission_time_s', 'mission_utc', ...ids.map((id) => csvCell(`${id} [${INFO.get(id)?.unit || '-'}]`))].join(',');
 
 interface Col { t: number[]; v: number[] }
 
@@ -162,10 +200,10 @@ export async function writeCsv(dir: string, id: string, o: CsvOptions, write: (c
   if (bad.length) throw new Error(`unknown channel ${bad.join(', ')}`);
   const want = new Set(o.channels);
   const cols = new Map<string, Col>(o.channels.map((c) => [c, { t: [], v: [] }]));
-  const anchors: { t: number; m: number }[] = [];
+  const anchors: { t: number; m: number }[] = [], clocks = await clockReader(dir, id), clock = clocks.of(o.target);
   const from = o.fromMs ?? -Infinity, to = o.toMs ?? Infinity;
   for await (const pp of pointsOf(join(dir, id, 'packets.jsonl'), o.target)) {
-    const p = pp.packet;
+    const p = pp.packet; clocks.packet(o.target, p, pp.receivedAt);
     if (p.kind === 'housekeeping' && !p.playback && p.missionElapsedS > 0) anchors.push({ t: p.utcMs, m: p.missionElapsedS });
     for (const pt of pp.points) {
       if (!want.has(pt.id) || pt.t < from || pt.t > to) continue;
@@ -186,7 +224,8 @@ export async function writeCsv(dir: string, id: string, o: CsvOptions, write: (c
     let lo = 0, hi = anchors.length;
     while (lo < hi) { const mid = (lo + hi) >>> 1; if (anchors[mid].t <= t) lo = mid + 1; else hi = mid; }
     const a = anchors[lo - 1];
-    return a && t - a.t <= 10_000 ? num(Math.round(a.m + (t - a.t) / 1000)) : '';
+    const part = clock.parts.findLast((p) => p.fromMs <= t), isNear = a && t - a.t <= 10_000 && !(part && a.t < part.fromMs);
+    return `${isNear ? num(Math.round(a.m + ((t - a.t) / 1000) * (part?.rate ?? 1))) : ''},${utcCell(clock.at(t))}`;
   };
   await write(csvHeader(o.channels) + '\n');
   if (o.resampleS && o.resampleS > 0) {
@@ -237,7 +276,8 @@ export async function writeCsv(dir: string, id: string, o: CsvOptions, write: (c
 
 /** Commands issued in a session, from the event log (sent and refused), as CSV. Instructor commands and their answers are left out: anyone may download this file. */
 export async function writeCommandsCsv(dir: string, id: string, write: (chunk: string) => Promise<void> | void): Promise<number> {
-  await write('utc,target,event,command,args,commandId,role,position,reason\n');
+  await write('utc,target,event,command,args,commandId,role,position,reason,mission_utc\n');
+  const clocks = await sessionClocks(dir, id), mission = (e: { t: number; target?: string }) => utcCell(e.target ? clocks.of(e.target).at(e.t) : null);
   let n = 0;
   const names = new Map<unknown, string>();
   const hidden = new Set<unknown>();
@@ -249,14 +289,14 @@ export async function writeCommandsCsv(dir: string, id: string, write: (chunk: s
     if (e.kind === 'verification') {
       // Craft's answer to a command (accepted, completed, rejected, failed): one row per stage.
       await write([new Date(e.t).toISOString(), e.target ?? '', String(d.stage ?? 'verification'), names.get(d.commandId) ?? '', '',
-        String(d.commandId ?? ''), '', '', csvCell(String(d.reason ?? ''))].join(',') + '\n');
+        String(d.commandId ?? ''), '', '', csvCell(String(d.reason ?? '')), mission(e)].join(',') + '\n');
       n++;
       continue;
     }
     if (e.kind !== 'command_sent' && e.kind !== 'command_refused') continue;
     if (d.commandId !== undefined) names.set(d.commandId, String(d.name ?? ''));
     await write([new Date(e.t).toISOString(), e.target ?? '', e.kind === 'command_sent' ? 'sent' : 'refused', d.name ?? '', csvCell(JSON.stringify(d.args ?? {})),
-      d.commandId ?? '', d.role ?? '', d.position ?? '', csvCell(d.holdOverride ? `through the command hold: ${d.holdOverride}` : String(d.reason ?? ''))].map((x) => (typeof x === 'string' ? x : String(x))).join(',') + '\n');
+      d.commandId ?? '', d.role ?? '', d.position ?? '', csvCell(d.holdOverride ? `through the command hold: ${d.holdOverride}` : String(d.reason ?? '')), mission(e)].map((x) => (typeof x === 'string' ? x : String(x))).join(',') + '\n');
     n++;
   }
   return n;
@@ -264,12 +304,13 @@ export async function writeCommandsCsv(dir: string, id: string, write: (chunk: s
 
 /** Limit crossings and stale / recovered events of a session (kind sys_event), as CSV. */
 export async function writeLimitsCsv(dir: string, id: string, write: (chunk: string) => Promise<void> | void): Promise<number> {
-  await write('utc,target,kind,level,tag,text\n');
+  await write('utc,target,kind,level,tag,text,mission_utc\n');
+  const clocks = await sessionClocks(dir, id);
   let n = 0;
   for await (const e of readEvents(dir, id)) {
     if (e.kind !== 'sys_event') continue;
     const d = e.detail ?? {};
-    await write([new Date(e.t).toISOString(), e.target ?? '', d.kind ?? '', d.level ?? '', d.tag ?? '', csvCell(String(d.text ?? ''))].join(',') + '\n');
+    await write([new Date(e.t).toISOString(), e.target ?? '', d.kind ?? '', d.level ?? '', d.tag ?? '', csvCell(String(d.text ?? '')), utcCell(e.target ? clocks.of(e.target).at(e.t) : null)].join(',') + '\n');
     n++;
   }
   return n;

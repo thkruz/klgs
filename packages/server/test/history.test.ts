@@ -169,6 +169,11 @@ describe('HistoryApi', () => {
     const all = channelCatalog().map((c) => c.id);
     expect((await api.handle(b, { type: 'history_subscribe', target: 'phone', channels: all }))?.type).toBe('history_subscribed');
     expect((await api.handle(b, { type: 'history_subscribe', target: 'phone', channels: [...all, 'SENS_LIGHT'] }))?.type).toBe('history_error');
+    const clock = [{ fromMs: 1, missionMs: 1000, rate: 1 }], timed = new HistoryApi({ missionId: 'm-x-01', sessionsDir: join(tmpdir(), 'klsat-none'), history: h, clock: () => clock });
+    expect((await timed.handle(a, { type: 'history_query', target: 'phone', channels: ['SENS_LIGHT'] }))?.clock).toEqual(clock);
+    await timed.handle(a, { type: 'history_subscribe', target: 'phone', channels: ['SENS_LIGHT'] });
+    const next = () => timed.appendsFor('phone', [{ id: 'SENS_LIGHT', t: 5, v: 6, pb: false }])[0].message.clock;
+    expect([next(), next()]).toEqual([clock, undefined]); clock.push({ fromMs: 4, missionMs: 9000, rate: 1 }); expect([next(), next()]).toEqual([clock, undefined]);
     api.forget(b);
     api.forget(a);
     expect(api.appendsFor('phone', [{ id: 'SENS_LIGHT', t: 5, v: 6, pb: false }])).toEqual([]);

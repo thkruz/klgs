@@ -117,12 +117,23 @@ function refine<T>(f: (ms: number) => T, a: number, b: number): number {
   return hi;
 }
 
-/** Contact passes found by scanning [fromMs, toMs]; transitions refined to 1 s. */
+/** The highest moment between two times with one highest point between them, as a whole second. */
+function peak(elDeg: (ms: number) => number, a: number, b: number): number {
+  while (b - a > 1000) {
+    const third = (b - a) / 3, x = Math.round(a + third), y = Math.round(b - third);
+    if (elDeg(x) < elDeg(y)) a = x; else b = y;
+  }
+  return Math.round((a + b) / 2000) * 1000;
+}
+
+/** Contact passes found by scanning [fromMs, toMs]; transitions refined to 1 s. A pass that begins and ends between two samples counts too. */
 export function findPasses(model: OrbitModel, fromMs: number, toMs: number, stepS = 20): Passes[] {
   const out: Passes[] = [];
   const contact = (ms: number) => model.look(ms).contact;
   let prev = contact(fromMs);
   let cur: Partial<Passes> | null = prev ? { aosMs: fromMs, maxElDeg: model.look(fromMs).elDeg } : null;
+  // The last two samples. The one before the start only says whether the craft was rising.
+  let before = { ms: fromMs - stepS * 1000, look: model.look(fromMs - stepS * 1000) }, last = { ms: fromMs, look: model.look(fromMs) };
   for (let ms = fromMs + stepS * 1000; ms <= toMs; ms += stepS * 1000) {
     const l = model.look(ms);
     if (cur) cur.maxElDeg = Math.max(cur.maxElDeg ?? -90, l.elDeg);
@@ -131,7 +142,11 @@ export function findPasses(model: OrbitModel, fromMs: number, toMs: number, step
       if (l.contact) cur = { aosMs: t, maxElDeg: l.elDeg };
       else if (cur) { out.push({ aosMs: cur.aosMs!, losMs: t, maxElDeg: cur.maxElDeg ?? 0 }); cur = null; }
       prev = l.contact;
+    } else if (!l.contact && last.look.elDeg >= before.look.elDeg && last.look.elDeg >= l.elDeg) {
+      const from = Math.max(fromMs, before.ms), top = peak((x) => model.look(x).elDeg, from, ms);
+      if (!before.look.contact && !last.look.contact && contact(top)) out.push({ aosMs: refine(contact, from, top), losMs: refine(contact, top, ms), maxElDeg: model.look(top).elDeg });
     }
+    before = last; last = { ms, look: l };
   }
   return out;
 }

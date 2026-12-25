@@ -100,6 +100,20 @@ describe('fixed UTC cases (fictional TLE, Wallops Island, 5 degree mask)', () =>
     expect(model.look(p[0].losMs).contact).toBe(false);
     expect(model.look(p[0].losMs - 1000).contact).toBe(true);
   });
+  it('finds a pass that begins and ends between two samples', () => {
+    const [high] = findPasses(model, T0, T0 + 6000_000, 1);
+    // A mask just under the highest point leaves a pass of a few seconds.
+    const low = new OrbitModel(KLSAT_TLE, { ...model.stationCfg, maskDeg: high.maxElDeg - 0.01 });
+    const [truth] = findPasses(low, high.aosMs, high.losMs, 1);
+    expect(truth.losMs - truth.aosMs).toBeLessThan(20_000);
+    for (let s = 0; s < 20; s++) {
+      const found = findPasses(low, high.aosMs + s * 1000, high.losMs);
+      expect(found).toHaveLength(1);
+      expect(Math.abs(found[0].aosMs - truth.aosMs)).toBeLessThanOrEqual(1000);
+      expect(Math.abs(found[0].losMs - truth.losMs)).toBeLessThanOrEqual(1000);
+      expect(found[0].maxElDeg).toBeCloseTo(truth.maxElDeg, 1);
+    }
+  });
   it('treats an unknown sun status as invalid, not sunlit', () => {
     const m = new OrbitModel(KLSAT_TLE);
     (m.sat as any).getSunStatus = () => SunStatus.UNKNOWN;

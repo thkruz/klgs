@@ -109,7 +109,7 @@ describe('history over the console WebSocket', () => {
     await inst.ask({ type: 'history_unsubscribe' });
     const evDir = srv.ground.exportEvidence();
     const csv = readFileSync(join(evDir, 'history.csv'), 'utf8').split('\n');
-    expect(csv[0]).toBe('target,channel,unit,utcMs,utcIso,value,playback');
+    expect(csv[0]).toBe('target,channel,unit,utcMs,utcIso,value,playback,missionUtc');
     expect(csv.filter((l) => l.startsWith('phone,SENS_LIGHT,lx,')).length).toBe(5);
     expect(csv.some((l) => l.startsWith('phone,BATT_SOC.eff,%,'))).toBe(true);
     for (const k of ['sim', 'eff']) expect(csv.some((l) => l.startsWith(`phone,SUN_ILLUM.${k},lx,`))).toBe(true);

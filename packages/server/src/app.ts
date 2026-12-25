@@ -123,7 +123,7 @@ async function start(opts: ServerOptions, linkKeys: LinkKeySets): Promise<Runnin
   });
 
   await ground.restoreHistory();
-  const historyApi = new HistoryApi({ missionId: ground.missionId, sessionsDir: ground.sessionsDir, history: ground.history });
+  const historyApi = new HistoryApi({ missionId: ground.missionId, sessionsDir: ground.sessionsDir, history: ground.history, clock: (t) => ground.clockParts(t) });
   ground.onHistoryAppend((target, points) => {
     for (const { client, message } of historyApi.appendsFor(target, points)) {
       const ws = client as WebSocket;

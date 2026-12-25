@@ -1,14 +1,19 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { channelCatalog, listSessions, rebuildFromFile } from './history';
-import type { Appended, HistoryStore } from './history';
+import { HistoryStore, channelCatalog, ingestFile, listSessions } from './history';
+import type { Appended } from './history';
+import type { ClockPart } from './missionClock';
+import { clockReader } from './sessionData';
 
 /** What the history API needs from the running ground station. */
 export interface HistorySource {
   missionId: string;
   sessionsDir: string;
   history: HistoryStore;
+  /** What ties the time stamps of a target to mission time. */
+  clock?(target: string): readonly ClockPart[];
 }
+interface Stored { history: HistoryStore; clock(target: string): readonly ClockPart[] }
 
 export const DEFAULT_MAX_POINTS = 1000;
 export const LIMIT_MAX_POINTS = 20000;
@@ -27,22 +32,30 @@ type Msg = Record<string, any>;
  * replies carry the request's `reqId` when it sent one. See protocol docs in sensors.md / ground/README.md.
  */
 export class HistoryApi {
-  private cache = new Map<string, Promise<HistoryStore>>();
+  private cache = new Map<string, Promise<Stored>>();
   private subs = new Map<object, Map<string, Set<string>>>(); // client -> target -> channel ids
+  /** The start of the last part of the clock that each client got, by target. */
+  private clocks = new WeakMap<object, Map<string, number>>();
   constructor(private src: HistorySource) {}
 
   /** Past sessions are loaded once from packets.jsonl and kept (the 3 most recent opened). The current session is the live store. */
-  private async store(session: string | undefined): Promise<HistoryStore | string> {
-    if (session === undefined || session === this.src.missionId) return this.src.history;
+  private async store(session: string | undefined): Promise<Stored | string> {
+    if (session === undefined || session === this.src.missionId) return { history: this.src.history, clock: (t) => this.src.clock?.(t) ?? [] };
     if (!SESSION.test(session) || !existsSync(join(this.src.sessionsDir, session))) return `unknown session ${session}`;
     let p = this.cache.get(session);
     if (p) { this.cache.delete(session); this.cache.set(session, p); }
     else {
-      p = rebuildFromFile(join(this.src.sessionsDir, session, 'packets.jsonl'));
+      p = this.load(session);
       this.cache.set(session, p);
       while (this.cache.size > MAX_CACHED_SESSIONS) this.cache.delete(this.cache.keys().next().value as string);
     }
     return p;
+  }
+
+  private async load(session: string): Promise<Stored> {
+    const history = new HistoryStore(), clocks = await clockReader(this.src.sessionsDir, session);
+    await ingestFile(history, join(this.src.sessionsDir, session, 'packets.jsonl'), clocks.packet);
+    return { history, clock: (t) => clocks.of(t).parts };
   }
 
   isHistoryMessage(m: Msg): boolean {
@@ -62,7 +75,7 @@ export class HistoryApi {
         const st = await this.store(m.session);
         if (typeof st === 'string') return err(st);
         const available: Record<string, unknown> = {};
-        for (const t of ['sim', 'phone', 'bench', 'hackrf', 'replay']) available[t] = st.channels(t);
+        for (const t of ['sim', 'phone', 'bench', 'hackrf', 'replay']) available[t] = st.history.channels(t);
         return { type: 'history_channels', reqId, session: m.session ?? this.src.missionId, channels: channelCatalog(), available };
       }
       case 'history_query': {
@@ -71,18 +84,18 @@ export class HistoryApi {
         if (m.channels.length > LIMIT_CHANNELS) return err(`at most ${LIMIT_CHANNELS} channels per query`);
         const st = await this.store(m.session);
         if (typeof st === 'string') return err(st);
-        const bad = st.unknown(m.channels);
+        const bad = st.history.unknown(m.channels);
         if (bad.length) return err(`unknown channel ${bad.join(', ')}`);
         const from = typeof m.from === 'number' ? m.from : -Infinity;
         const to = typeof m.to === 'number' ? m.to : Infinity;
         const maxPoints = Math.min(LIMIT_MAX_POINTS, Math.max(2, typeof m.maxPoints === 'number' ? Math.floor(m.maxPoints) : DEFAULT_MAX_POINTS));
         const channels: Record<string, unknown> = {};
-        for (const r of st.query(m.target, m.channels, from, to, maxPoints)) {
+        for (const r of st.history.query(m.target, m.channels, from, to, maxPoints)) {
           channels[r.id] = { unit: r.unit, count: r.count, downsampled: r.downsampled, t: r.t, v: r.v, pb: r.pb };
         }
         return {
           type: 'history_result', reqId, target: m.target, session: m.session ?? this.src.missionId,
-          from: typeof m.from === 'number' ? m.from : null, to: typeof m.to === 'number' ? m.to : null, maxPoints, channels,
+          from: typeof m.from === 'number' ? m.from : null, to: typeof m.to === 'number' ? m.to : null, maxPoints, channels, clock: st.clock(m.target),
         };
       }
       case 'history_subscribe': {
@@ -110,7 +123,11 @@ export class HistoryApi {
       if (!want) continue;
       const mine: Record<string, [number, number, number][]> = {};
       for (const p of points) if (want.has(p.id)) (mine[p.id] ??= []).push([p.t, p.v, p.pb ? 1 : 0]);
-      if (Object.keys(mine).length) out.push({ client, message: { type: 'history_append', target, points: mine } });
+      if (!Object.keys(mine).length) continue;
+      const clock = this.src.clock?.(target) ?? [], last = clock.at(-1)?.fromMs;
+      let sent = this.clocks.get(client); if (!sent) this.clocks.set(client, sent = new Map());
+      const isNew = last !== undefined && sent.get(target) !== last; if (isNew) sent.set(target, last);
+      out.push({ client, message: { type: 'history_append', target, points: mine, ...(isNew ? { clock } : {}) } });
     }
     return out;
   }
