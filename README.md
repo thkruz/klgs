@@ -13,7 +13,7 @@ It has no user interface. Products such as web consoles, desktop receivers and t
 | `packages/equipment` | Radios, amplifiers, receive and transmit chain, antenna. See its [README](packages/equipment/README.md) | In use |
 | `packages/station` | One ground station: dish, receive and transmit chain, contact record. Station and receiver state contracts | In use |
 | `packages/mission` | Command and telemetry views, limits, procedures, timeline | In use |
-| `packages/passes` | Orbit, contact and eclipse prediction, schedules, contact plans for several spacecraft | In use |
+| `packages/passes` | Orbit, contact and eclipse prediction, schedules, contact plans for several spacecraft. See its [README](packages/passes/README.md) | In use |
 | `packages/space-link` | Modeled radio path to a simulated craft: link budget and frame loss | In use |
 | `packages/file-delivery` | CCSDS File Delivery Protocol (CFDP), classes 1 and 2. See its [conformance table](packages/file-delivery/CONFORMANCE.md) | Experimental, used by the server when the craft sends pictures as files |
 | `packages/link-frames` | CCSDS space packets, time codes and transfer frames of the space link. See its [conformance table](packages/link-frames/CONFORMANCE.md) | Experimental, used by the server |
@@ -183,7 +183,7 @@ The sites belong to the ground, not to a spacecraft. Each dish follows one space
 
 ## Contact schedulers from ootk
 
-ootk 9 keeps the orbit and visibility math and drops its two schedulers. They are here now, with the same names, options and results as in ootk 8.5.0. No option was dropped. `@klgs/passes` is not on npm yet.
+ootk 9 keeps the orbit and visibility math and drops its two schedulers. They are here now, with the same names, options and results as in ootk 8.5.0. No option was dropped. The npm package will be `@thkruz/klgs-passes`, see the [README](packages/passes/README.md); it is not released yet. `node tools/build-passes-npm.mjs --check` builds it and tries it in an empty project.
 
 There is one contact scheduler with two ways to choose:
 
