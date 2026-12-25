@@ -137,6 +137,14 @@ describe('the instructor sets the time', () => {
       expect(r.g.clockParts('sim').slice(1)).toEqual([{ fromMs: movedAt, missionMs: NOW + 7_200_000, rate: 1 }]);
       r.g.close(); const again = r.reopen(); await again.restoreHistory(); expect(again.clockParts('sim')).toEqual(r.g.clockParts('sim'));
     });
+    it('nothing after the craft lost its schedule, and again when it has it', async () => {
+      const r = flying(); const from = r.go(NOW); r.at.ms += 500; r.send(r.at.ms, 0); expect(r.g.clockParts('sim')).toEqual([]);
+      r.at.ms = from + 5000; r.send(r.at.ms, 5); r.at.ms += 1000; const lostAt = r.at.ms; r.send(lostAt, 0); r.at.ms += 60_000; r.send(r.at.ms, 0);
+      expect(r.g.historyCsv().trimEnd()).toMatch(/,$/); expect((await r.rows())[0][2]).toBe('');
+      r.at.ms += 1000; r.send(r.at.ms, 67);
+      const parts = [{ fromMs: from, missionMs: NOW, rate: 1 }, { fromMs: lostAt, missionMs: null, rate: 1 }, { fromMs: r.at.ms, missionMs: NOW + 67_000, rate: 1 }];
+      expect(r.g.clockParts('sim')).toEqual(parts); r.g.close(); const again = r.reopen(); await again.restoreHistory(); expect(again.clockParts('sim')).toEqual(parts);
+    });
     it('a time between two packets, in seconds too', async () => {
       const r = flying(); r.go(NOW, 60); r.at.ms += 10_000; r.send(r.at.ms, 600); const at = r.at.ms + 500; r.send(at, 630, true);
       expect((await r.rows(at)).map((x) => [x[1], x[2]])).toEqual([['630', new Date(NOW + 630_000).toISOString()]]);
