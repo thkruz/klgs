@@ -144,8 +144,10 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * The newest [max] events a console shows, newest first, built from the server's session events (mode changes, commands and their
  * verification stages, AOS and LOS, link up and down) plus the limit and stale events the monitor logged as 'sys_event'.
  * Events about the commands that [aside] names are cut to [max] on their own, so that they never push another event out of the list.
+ * The same goes for the commands of the instructor, which carry `by`; [sentBy] gives the sender of a command that an answer belongs to.
  */
-export function buildEventLog(events: RawEvent[], target: string, cmdName: (commandId: number) => string | undefined | null, max = 12, aside: (name: string) => boolean = () => false): SysEvent[] {
+export function buildEventLog(events: RawEvent[], target: string, cmdName: (commandId: number) => string | undefined | null, max = 12, aside: (name: string) => boolean = () => false, sentBy: (commandId: number) => string | undefined = () => undefined): SysEvent[] {
+  const by = (role: unknown): Pick<SysEvent, 'by'> => (role === 'instructor' ? { by: 'instructor' } : {});
   const out: SysEvent[] = [];
   for (const e of events) {
     if (e.target && e.target !== target) continue;
@@ -154,16 +156,16 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
     if (d.name === 'SET_FAULT') continue;
     switch (e.kind) {
       case 'sys_event': out.push({ ...(d as SysEvent), t: e.t }); break;
-      case 'command_sent': if (d.auto) break; out.push({ t: e.t, kind: 'CMD', tag: 'sent', level: d.holdOverride ? 'caution' : 'info', text: `${d.name} sent${d.sends > 1 ? ` (send ${d.sends})` : ''}${d.holdOverride ? ` through the command hold by ${d.position}: ${d.holdOverride}` : ''}` }); break;
+      case 'command_sent': if (d.auto) break; out.push({ t: e.t, kind: 'CMD', tag: 'sent', level: d.holdOverride ? 'caution' : 'info', text: `${d.name} sent${d.sends > 1 ? ` (send ${d.sends})` : ''}${d.holdOverride ? ` through the command hold by ${d.position}: ${d.holdOverride}` : ''}`, ...by(d.role) }); break;
       case 'command_hold': out.push({ t: e.t, kind: 'CMD', tag: 'hold', level: d.action === 'place' ? 'caution' : 'info', text: `Command hold ${d.action === 'place' ? 'placed' : 'lifted'} by ${d.position}${d.reason ? `: ${d.reason}` : ''}` }); break;
       case 'command_queue': { const text = queueText(d); if (text) out.push({ t: e.t, kind: 'CMD', tag: 'queue', level: d.refused || d.action === 'expire' || (d.action === 'pause' && d.auto) ? 'caution' : 'info', text }); break; }
-      case 'command_refused': out.push({ t: e.t, kind: 'CMD', tag: 'refused', level: 'caution', text: `${d.name} refused: ${d.reason}` }); break;
+      case 'command_refused': out.push({ t: e.t, kind: 'CMD', tag: 'refused', level: 'caution', text: `${d.name} refused: ${d.reason}`, ...by(d.role) }); break;
       case 'verification': {
         const known = cmdName(d.commandId); if (known === null) break;
         const nm = known ?? `command ${d.commandId}`;
         const stage = String(d.stage);
         const why = d.reason && d.reason !== 'NONE' ? ` (${String(d.reason).toLowerCase().replace(/_/g, ' ')})` : '';
-        out.push({ t: e.t, kind: 'CMD', tag: stage, level: stage === 'rejected' ? 'caution' : stage === 'completed' ? 'ok' : 'info', text: `${nm} ${stage}${why}` });
+        out.push({ t: e.t, kind: 'CMD', tag: stage, level: stage === 'rejected' ? 'caution' : stage === 'completed' ? 'ok' : 'info', text: `${nm} ${stage}${why}`, ...by(sentBy(d.commandId)) });
         break;
       }
       case 'low_battery_safe': out.push({ t: e.t, kind: 'MODE', level: 'caution', text: 'Low battery: the craft went to SAFE by itself' }); break;
@@ -178,7 +180,7 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
       case 'cop1_directive': out.push({ t: e.t, kind: 'LINK', level: d.result === 'failed' ? 'caution' : 'info', text: `COP-1 ${d.directive}${d.value === undefined ? '' : ` ${d.value === true ? 'on' : d.value === false ? 'off' : d.value}`} ${d.result === 'failed' ? 'failed' : d.auto ? 'by the automatic start' : `by ${d.position}`}` }); break;
       case 'uplink_outcome': {
         const nm = cmdName(d.commandId); if (nm === null) break;
-        out.push({ t: e.t, kind: 'CMD', tag: d.outcome, level: 'caution', text: `${nm ?? `command ${d.commandId}`} ${d.outcome === 'unknown' ? '' : 'not sent: '}${d.reason}` }); break;
+        out.push({ t: e.t, kind: 'CMD', tag: d.outcome, level: 'caution', text: `${nm ?? `command ${d.commandId}`} ${d.outcome === 'unknown' ? '' : 'not sent: '}${d.reason}`, ...by(sentBy(d.commandId)) }); break;
       }
       case 'playback_start': out.push({ t: e.t, kind: 'LINK', level: 'info', text: 'Playback of recorded frames started' }); break;
       // Left out on purpose: `resource_status`. The station views show the present status.
@@ -187,7 +189,7 @@ export function buildEventLog(events: RawEvent[], target: string, cmdName: (comm
   }
   const left = [max, max];
   return out.map((e, i) => ({ e, i })).sort((a, b) => b.e.t - a.e.t || b.i - a.i)
-    .filter(({ e }) => left[e.kind === 'CMD' && aside(e.text.split(' ')[0]) ? 1 : 0]-- > 0).map(({ e }) => ({ ...e, text: cap(e.text) }));
+    .filter(({ e }) => left[e.by || (e.kind === 'CMD' && aside(e.text.split(' ')[0])) ? 1 : 0]-- > 0).map(({ e }) => ({ ...e, text: cap(e.text) }));
 }
 
 /** One line for a queue action, or null when another line already says it: a command that goes out and its answer have their own. */

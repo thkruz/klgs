@@ -2197,7 +2197,7 @@ export class Ground implements ReplayHost {
     const log = buildEventLog(events, id, (cid) => {
       const r = this.commanding[id].record(cid);
       return r ? (r.auto || r.opcode === OPCODE.SET_FAULT || (!instructor && r.channel === 'instructor') ? null : r.name) : undefined;
-    }, undefined, (name) => INSTRUCTOR_NAMES.has(name));
+    }, undefined, (name) => INSTRUCTOR_NAMES.has(name), (cid) => this.commanding[id].record(cid)?.sentBy);
     const v = this.sysMon[id].view(now, log);
     return { ...v, master: this.acks[id].apply(v.master.items) };
   }

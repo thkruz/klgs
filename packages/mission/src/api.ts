@@ -365,13 +365,13 @@ export type LimitState = 'nominal' | 'caution' | 'warning';
 export interface SysLimits { redLow?: number | null; yellowLow?: number | null; yellowHigh?: number | null; redHigh?: number | null; min?: number | null; max?: number | null }
 /** One numeric row of the Systems tab, as the ground evaluated it. state is null with no limits, or while the value is stale. */
 export interface SysRowView { v: number | null; state: LimitState | null; stale: boolean; lim: SysLimits | null; limFrom: 'craft' | 'device' | 'override' | null; min: number | null; max: number | null; trend: (number | null)[]; since: number | null }
-export interface SysEvent { t: number; kind: string; text: string; tag?: string; level?: 'caution' | 'warning' | 'clear' | 'ok' | 'stale' | 'info' }
+export interface SysEvent { t: number; kind: string; text: string; tag?: string; level?: 'caution' | 'warning' | 'clear' | 'ok' | 'stale' | 'info'; /** Set when it is about a command that the instructor sent or tried, so that a classroom can leave it out. */ by?: 'instructor' }
 export interface SysView {
   rows: Record<string, SysRowView>;
   /** Rows in caution or warning, worst first, then profile order. */
   master: { count: number; unacked: number; ackedBy: Role | null; ackedAt: ConsolePosition | null; ackedAtMs: number | null;
     items: { mnemonic: string; blockId: string; blockLabel: string; level: 'caution' | 'warning'; since: number; text: string; acked: boolean }[] };
-  /** About the last 12 events, newest first. Only the instructor gets those about instructor commands. */
+  /** About the last 12 events, newest first, and with them the last 12 about commands of the instructor. Only the instructor gets those about instructor-only commands. */
   events: SysEvent[];
 }
 
@@ -875,7 +875,7 @@ export type ClientMessage =
 
 export type ServerMessage = Snapshot | { type: 'notice'; level: 'info' | 'error'; text: string };
 
-export interface ReplayMarker { t: number; kind: 'limit' | 'mode' | 'command'; level: string; text: string }
+export interface ReplayMarker { t: number; kind: 'limit' | 'mode' | 'command'; level: string; text: string; /** Set for a command that the instructor sent. */ by?: 'instructor' }
 export interface ReplayStatus {
   session: string; label: string; source: 'phone' | 'sim' | 'bench' | 'hackrf';
   startMs: number; endMs: number; positionMs: number; speed: number; playing: boolean; finished: boolean;

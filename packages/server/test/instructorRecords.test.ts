@@ -115,6 +115,10 @@ describe('instructor commands', () => {
     expect(say('instructor', { type: 'command', name: 'SET_GPS', gpsReceiver: true, gpsReal: false } as never)).toBeNull();
     // A trainee's own try must not say what the instructor can do.
     expect(g.handleMessage('operator', { type: 'override', channel: 0, value: 12, durationS: 60 }, 'FLIGHT')).not.toBeNull();
+    // An ordinary command of the instructor stays in the lists, and says whose it is.
+    expect(say('instructor', { type: 'command', name: 'LIST_IMAGES' })).toBeNull();
+    const listed = g.snapshot('operator', 0, 'FLIGHT').view!.sys.events.filter((e) => e.by === 'instructor').map((e) => e.text);
+    expect(listed).toEqual(['LIST_IMAGES completed', 'LIST_IMAGES accepted', 'LIST_IMAGES sent']);
     const secret = /SET_OVERRIDE|CLEAR_OVERRIDE|SET_GPS|SET_FAULT/;
     const view = (role: 'operator' | 'instructor') => g.snapshot(role, 0, 'FLIGHT').view!;
     for (const part of [view('operator').timeline, view('operator').sys.events]) {
@@ -132,7 +136,7 @@ describe('instructor commands', () => {
 
     const replay = new Replay(g, dir, g.missionId);
     expect(await replay.openSession(g.missionId)).toBeNull();
-    expect(replay.current()!.markers.filter((m) => m.kind === 'command').map((m) => m.text)).toEqual(['PING sent']);
+    expect(replay.current()!.markers.filter((m) => m.kind === 'command').map((m) => [m.text, m.by])).toEqual([['PING sent', undefined], ['LIST_IMAGES sent', 'instructor']]);
     replay.close();
   });
 });
