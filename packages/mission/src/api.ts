@@ -100,6 +100,12 @@ export const MAX_INCIDENT_EVENTS = 50;
 export const MAX_INCIDENT_TITLE = 80;
 export const MAX_INCIDENT_NOTE = 500;
 export const MAX_INCIDENT_FINDING = 500;
+/** Changes of the owner of one incident, and the longest name of an owner. */
+export const MAX_INCIDENT_OWNERS = 50;
+export const MAX_INCIDENT_NAME = 40;
+/** Who can handle an incident: the seats that see the security log. */
+export const INCIDENT_OWNERS = ['CYBER', 'FLIGHT', 'INSTRUCTOR'] as const;
+export interface IncidentOwner { position: (typeof INCIDENT_OWNERS)[number]; /** The person at that seat, as typed. */ name: string | null }
 
 export interface IncidentNote { atMs: number; role: Role; position: ConsolePosition; text: string }
 /** A shared record of one security matter: what was seen, what the team noted and what it found. */
@@ -113,8 +119,36 @@ export interface Incident {
   /** Copies of the linked security events as they were when linked, because the log is bounded. */
   events: SecurityEvent[];
   notes: IncidentNote[];
+  /** Who handles it, oldest first: the last entry counts. Absent while nobody ever did. */
+  owners?: { atMs: number; role: Role; position: ConsolePosition; owner: IncidentOwner | null }[];
   /** A closed incident takes no change. */
   closed: { atMs: number; role: Role; position: ConsolePosition; finding: string } | null;
+}
+
+/** Limits of the findings of the analysis. At a limit the server refuses; it drops nothing. */
+export const MAX_FINDINGS = 50;
+export const MAX_FINDING_CHANNELS = 8;
+export const MAX_FINDING_TITLE = 80;
+export const MAX_FINDING_TEXT = 1000;
+export const MAX_FINDING_REASON = 200;
+/** What the analysis concluded from the data. The whole team sees it. */
+export interface Finding {
+  id: number;
+  atMs: number;
+  role: Role;
+  position: ConsolePosition;
+  title: string;
+  text: string;
+  /** The target that its writer looked at, which can be a replay. */
+  target: TargetId | null;
+  /** The time that the finding is about, on the clock of the data. */
+  period: { fromMs: number; toMs: number } | null;
+  /** Channels that show it. */
+  channels: string[];
+  /** FLIGHT read it. */
+  acknowledged: { atMs: number; role: Role; position: ConsolePosition } | null;
+  /** It does not hold anymore. */
+  withdrawn: { atMs: number; role: Role; position: ConsolePosition; reason: string } | null;
 }
 
 /** One try to send a command: sent or refused, first send or resend. */
@@ -331,13 +365,13 @@ export type LimitState = 'nominal' | 'caution' | 'warning';
 export interface SysLimits { redLow?: number | null; yellowLow?: number | null; yellowHigh?: number | null; redHigh?: number | null; min?: number | null; max?: number | null }
 /** One numeric row of the Systems tab, as the ground evaluated it. state is null with no limits, or while the value is stale. */
 export interface SysRowView { v: number | null; state: LimitState | null; stale: boolean; lim: SysLimits | null; limFrom: 'craft' | 'device' | 'override' | null; min: number | null; max: number | null; trend: (number | null)[]; since: number | null }
-export interface SysEvent { t: number; kind: string; text: string; tag?: string; level?: 'caution' | 'warning' | 'clear' | 'ok' | 'stale' | 'info' }
+export interface SysEvent { t: number; kind: string; text: string; tag?: string; level?: 'caution' | 'warning' | 'clear' | 'ok' | 'stale' | 'info'; /** Set when it is about a command that the instructor sent or tried, so that a classroom can leave it out. */ by?: 'instructor' }
 export interface SysView {
   rows: Record<string, SysRowView>;
   /** Rows in caution or warning, worst first, then profile order. */
   master: { count: number; unacked: number; ackedBy: Role | null; ackedAt: ConsolePosition | null; ackedAtMs: number | null;
     items: { mnemonic: string; blockId: string; blockLabel: string; level: 'caution' | 'warning'; since: number; text: string; acked: boolean }[] };
-  /** About the last 12 events, newest first. Only the instructor gets those about instructor commands. */
+  /** About the last 12 events, newest first, and with them the last 12 about commands of the instructor. Only the instructor gets those about instructor-only commands. */
   events: SysEvent[];
 }
 
@@ -708,6 +742,8 @@ export interface Snapshot {
   security?: SecurityEvent[];
   /** Security incidents, newest first. Sent to the consoles that get the security log. */
   incidents?: Incident[];
+  /** Findings of the analysis, newest first. For every console. */
+  findings?: Finding[];
   /** The simulated network that carries the commands. Sent to the consoles that get the security log, and absent when it is off. */
   network?: NetworkView;
   /** The space links in use, by target. */
@@ -773,8 +809,14 @@ export type ClientMessage =
   /** Shared security incidents. CYBER and the instructor open, link and close; FLIGHT adds notes too. Event ids are those of the security log. */
   | { type: 'incident'; action: 'open'; title: string; eventIds?: number[] }
   | { type: 'incident'; action: 'note'; id: number; text: string }
+  /** CYBER, FLIGHT or the instructor says who handles it; null: nobody. */
+  | { type: 'incident'; action: 'assign'; id: number; owner: { position: IncidentOwner['position']; name?: string | null } | null }
   | { type: 'incident'; action: 'link'; id: number; eventIds: number[] }
   | { type: 'incident'; action: 'close'; id: number; finding: string }
+  /** Findings of the analysis. ANALYSIS writes and withdraws, FLIGHT confirms, the instructor does all. */
+  | { type: 'finding'; action: 'add'; title: string; text: string; period?: { fromMs: number; toMs: number } | null; channels?: string[] }
+  | { type: 'finding'; action: 'acknowledge'; id: number }
+  | { type: 'finding'; action: 'withdraw'; id: number; reason: string }
   /** runId: the run to control, without it that of the console's own position. FLIGHT and the instructor may pause, resume and abort the runs of others. */
   | { type: 'proc'; action: RunAction; procedureId?: string; singleStep?: boolean; text?: string; runId?: string }
   | { type: 'new_token' }
@@ -833,7 +875,7 @@ export type ClientMessage =
 
 export type ServerMessage = Snapshot | { type: 'notice'; level: 'info' | 'error'; text: string };
 
-export interface ReplayMarker { t: number; kind: 'limit' | 'mode' | 'command'; level: string; text: string }
+export interface ReplayMarker { t: number; kind: 'limit' | 'mode' | 'command'; level: string; text: string; /** Set for a command that the instructor sent. */ by?: 'instructor' }
 export interface ReplayStatus {
   session: string; label: string; source: 'phone' | 'sim' | 'bench' | 'hackrf';
   startMs: number; endMs: number; positionMs: number; speed: number; playing: boolean; finished: boolean;

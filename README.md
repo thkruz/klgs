@@ -293,12 +293,22 @@ The CYBER and FLIGHT positions and the instructor get a log of refused connectio
 
 The team records a security matter as an incident: a title, copies of the security log events that belong to it, notes and, at the end, a finding. The consoles that get the security log also get the incidents, newest first.
 
-- CYBER and the instructor open an incident, link events to it and close it. CYBER, FLIGHT and the instructor add notes. The server refuses everyone else, and the security log has the refusal.
+- CYBER and the instructor open an incident, link events to it and close it. CYBER, FLIGHT and the instructor add notes and say who handles it. The server refuses everyone else, and the security log has the refusal.
 - Only events that the console's security log shows can be linked. The incident keeps a copy of each, as it was when linked, because the log is bounded. An unknown event or incident number refuses the whole message.
 - The incident's target is that of its events when they all have the same one, and none when they differ. An incident without events takes the target selected when it was opened.
+- The owner of an incident is CYBER, FLIGHT or the instructor, with the name of the person if you give one. The incident keeps each change of owner, at most 50.
 - A closed incident takes no change and cannot be reopened.
 - A session holds at most 30 incidents. An incident holds at most 50 notes and 50 events. A title has at most 80 characters, a note or a finding 500. At a limit the server refuses, and nothing is dropped.
 - An incident changes nothing else. Every change is in the session's event log, and a restarted server keeps the incidents.
+
+## Findings of the analysis
+
+ANALYSIS and the instructor write down what they conclude from the data: a title, a text, and if they want the time it is about and at most 8 channels that show it. Every console gets the findings, newest first.
+
+- FLIGHT or the instructor confirms that a finding was read.
+- A finding is never edited. Its writer withdraws a wrong one with a reason, and it stays in the list.
+- A session holds at most 50 findings. A title has at most 80 characters, a text 1000 and a reason 200. At a limit the server refuses.
+- A finding changes nothing else. Every change is in the session's event log, and a restarted server keeps the findings.
 
 ## Tracking data
 

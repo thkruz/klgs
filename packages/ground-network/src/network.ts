@@ -1,11 +1,11 @@
 import { arpReply, arpRequest } from '@klgs/packet-capture';
-import { checkSpec, isIp, network } from './check-spec';
+import { checkSpec, isIp, isLinkQuality, network } from './check-spec';
 import { frameOf, MAX_DATAGRAM } from './packet';
 import type { Packet } from './packet';
 import { fromText, toText } from './save';
 import { openConnection, pump, receive, refuse, retry } from './tcp';
 import type { Connection, TcpHost } from './tcp';
-import type { App, Host, Json, Link, Machine, NetworkOptions, NetworkSpec, Site } from './types';
+import type { App, Host, Json, Link, LinkQuality, Machine, NetworkOptions, NetworkSpec, Site } from './types';
 
 // All times inside are whole microseconds since 1970.
 const LAN_US = 100;
@@ -43,6 +43,8 @@ interface Saved {
   machines: Record<string, Running>;
   /** Links that are cut. */
   cut: string[];
+  /** Links whose delay or loss is not that of the description. Absent in older files. */
+  quality?: Record<string, LinkQuality>;
   /** Addresses that each station or router knows, and from when. */
   arp: Record<string, { fromUs: number; untilUs: number }>;
   /** When the last packet leaves or arrives on a path. The next one is always later. */
@@ -117,6 +119,14 @@ export class GroundNetwork {
     if (!this.links.has(key)) throw new RangeError(`no link between ${a} and ${b}`);
     this.s.cut = this.s.cut.filter((k) => k !== key);
     if (!up) this.s.cut.push(key);
+  }
+
+  /** Changes the delay and loss of the link between two sites, both ways, or with null goes back to the description. Packets already past the router keep their time, and later ones never overtake them. */
+  setLinkQuality(a: string, b: string, quality: LinkQuality | null): void {
+    const key = linkKey(a, b), { [key]: _, ...others } = this.s.quality ?? {};
+    if (!this.links.has(key)) throw new RangeError(`no link between ${a} and ${b}`);
+    if (quality && !isLinkQuality(quality)) throw new RangeError(`bad delay or loss for the link between ${a} and ${b}`);
+    this.s.quality = quality ? { ...others, [key]: { latencyMs: quality.latencyMs, jitterMs: quality.jitterMs ?? 0, loss: quality.loss ?? 0 } } : others;
   }
 
   /** Switches a machine off or on. It loses its connections and timers, and keeps the state of its programs. Not from inside a program or `onFrame`. */
@@ -251,8 +261,10 @@ export class GroundNetwork {
   private route(from: string, packet: Packet): void {
     const site = this.byIp.get(packet.to)?.site;
     const link = site === undefined ? undefined : this.links.get(linkKey(from, site));
-    if (site === undefined || !link || this.s.cut.includes(linkKey(from, site)) || (link.loss && this.random() < link.loss)) return;
-    const delayMs = link.latencyMs + (link.jitterMs ? this.random() * link.jitterMs : 0);
+    if (site === undefined || !link || this.s.cut.includes(linkKey(from, site))) return;
+    const { latencyMs, jitterMs, loss } = this.s.quality?.[linkKey(from, site)] ?? link;
+    if (loss && this.random() < loss) return;
+    const delayMs = latencyMs + (jitterMs ? this.random() * jitterMs : 0);
     this.queue(this.slot(`link ${from}>${site}`, this.s.nowUs + Math.round(delayMs * 1000)), { kind: 'route', site, packet: { ...packet, ttl: packet.ttl - 1 } });
   }
 

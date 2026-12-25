@@ -114,6 +114,17 @@ describe('TCP', () => {
     expect([a.log, b.log]).toEqual([['close refused'], []]);
   });
 
+  it('takes another delay and loss for a link, keeps them when saved, and goes back', () => {
+    const { net, b, spec } = pair();
+    const arrives = (n: GroundNetwork, afterMs: number) => { const before = b.log.length; n.host('ops', 'test').connect('modem', 4556); const t = n.nowMs; n.advanceTo(t + afterMs); return b.log.length > before; };
+    net.setLinkQuality('station', 'center', { latencyMs: 400 });
+    expect(arrives(net, 700)).toBe(false); net.advanceTo(net.nowMs + 5000); expect(b.log).toHaveLength(1);
+    net.setLinkQuality('center', 'station', { latencyMs: 20, loss: 1 });
+    const later = GroundNetwork.restore(spec, net.save()); expect(arrives(later, 30_000)).toBe(false);
+    later.setLinkQuality('center', 'station', null); expect(arrives(later, 500)).toBe(true);
+    for (const bad of [{ latencyMs: -1 }, { latencyMs: NaN }, { latencyMs: 1, jitterMs: Infinity }, { latencyMs: 1, loss: 1.1 }, { latencyMs: 1, loss: NaN }]) expect(() => net.setLinkQuality('center', 'station', bad)).toThrow(RangeError);
+    expect(() => net.setLinkQuality('center', 'nowhere', null)).toThrow(RangeError);
+  });
   it('gives up over a cut link, and works again after the repair', () => {
     const { net, a, b } = pair();
     net.setLink('station', 'center', false);

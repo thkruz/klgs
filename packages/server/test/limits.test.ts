@@ -131,6 +131,14 @@ describe('buildEventLog', () => {
     expect(buildEventLog(events, 'sim', () => 'X', 2, aside).map((e) => e.t)).toEqual([5, 4, 2, 1]);
     expect(buildEventLog([...events, ev(9, 'verification', { commandId: 5, stage: 'completed' })], 'sim', () => 'SET_OVERRIDE', 2, aside).map((e) => e.t)).toEqual([9, 5, 2, 1]);
   });
+  it('marks what is about a command of the instructor, and cuts it on its own', () => {
+    const sent = (t: number, role: string) => ev(t, 'command_sent', { commandId: t, name: 'PING', sends: 1, role });
+    const events = [sent(1, 'operator'), sent(2, 'instructor'), ev(3, 'command_refused', { commandId: 9, name: 'PING', reason: 'no link', role: 'instructor' }),
+      ev(4, 'verification', { commandId: 2, stage: 'completed' }), ev(5, 'uplink_outcome', { commandId: 2, outcome: 'unknown', reason: 'no answer' }), ev(6, 'verification', { commandId: 1, stage: 'completed' })];
+    const log = (max: number) => buildEventLog(events, 'sim', () => 'PING', max, undefined, (id) => (id === 2 ? 'instructor' : 'operator'));
+    expect(log(12).map((e) => [e.t, e.by])).toEqual([[6, undefined], [5, 'instructor'], [4, 'instructor'], [3, 'instructor'], [2, 'instructor'], [1, undefined]]);
+    expect(log(2).filter((e) => !e.by).map((e) => e.t)).toEqual([6, 1]);
+  });
   it('skips automatic commands and unknown kinds', () => {
     const events = [ev(1, 'command_sent', { commandId: 9, name: 'SET_TIME', sends: 1, auto: true }), ev(2, 'verification', { commandId: 9, stage: 'completed' }), ev(3, 'schedule_sent')];
     expect(buildEventLog(events, 'sim', () => null)).toEqual([]);

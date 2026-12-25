@@ -131,6 +131,30 @@ describe('what became of a planned command', () => {
     const after = tried(r.p.snapshot());
     expect(after.p.resendRefusal(7)).toMatch(/tried again/u); expect(after.p.resendRefusal(8)).toBeNull();
   });
+  it('never frees a replaced command again: not by a new schedule, by a time before the pass, or by a pass that is gone', () => {
+    const at = { now: START, windows: [FIRST, SECOND] }, p = new PassPlans(KLSAT_COMMANDS, { now: () => at.now, windows: () => at.windows, record: (id) => (id === 7 ? answer('sent', { link: { state: 'not-sent' } }) : undefined) });
+    const passId = p.passes()[0].id; p.act('operator', 'FLIGHT', { action: 'create', passId, command: PING, ...FIRST });
+    p.act('operator', 'FLIGHT', { action: 'approve', passId, draftNumber: p.plan(passId)!.draftNumber });
+    p.sent(ping, 7); p.sent(ping, 8);
+    const kept = () => { expect(p.resendRefusal(7)).toMatch(/tried again/u); expect(p.resendRefusal(8)).toBeNull(); };
+    at.now = START - MIN; p.scheduleSent(true); kept();
+    p.scheduleSent(); kept();
+    at.windows = [SECOND]; p.scheduleSent(); expect(p.plan(passId)).toBeNull(); kept();
+  });
+  it.each([['a new schedule', false], ['a time before the pass', true]])('marks a command also when %s came before its replacement', (_, moved) => {
+    const r = tried(), at = { now: START }; const p = new PassPlans(KLSAT_COMMANDS, { now: () => at.now, windows: () => [FIRST], record: () => undefined }, r.p.snapshot());
+    p.act('operator', 'FLIGHT', { action: 'create', passId: r.passId, command: PING, ...FIRST }); p.act('operator', 'FLIGHT', { action: 'approve', passId: r.passId, draftNumber: p.plan(r.passId)!.draftNumber });
+    p.sent(ping, 7); if (moved) at.now = START - MIN; p.scheduleSent(moved); at.now = START;
+    expect(p.resendRefusal(7)).toBeNull(); // nothing took its place yet
+    const later = new PassPlans(KLSAT_COMMANDS, { now: () => at.now, windows: () => [FIRST] }, p.snapshot());
+    expect(later.sent(ping, 8)).toMatchObject({ id: 1 });
+    expect(later.resendRefusal(7)).toMatch(/tried again/u); expect(later.resendRefusal(8)).toBeNull();
+  });
+  it('reads the replaced commands of a file that has them with the passes', () => {
+    const r = tried(); r.add(); r.approve(); r.p.sent(ping, 7);
+    const { replaced: _, ...older } = r.p.snapshot(); Object.assign(older.known[0], { replaced: [7] });
+    expect(tried(older).p.resendRefusal(7)).toMatch(/tried again/u);
+  });
   it('reads a file from before results were kept', () => {
     const r = tried(); r.add(); r.approve(); r.p.sent(ping, 7);
     const saved = r.p.snapshot();

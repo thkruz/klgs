@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_INCIDENTS, MAX_INCIDENT_EVENTS, MAX_INCIDENT_FINDING, MAX_INCIDENT_NOTE, MAX_INCIDENT_NOTES, MAX_INCIDENT_TITLE } from '../src/api';
+import { MAX_INCIDENTS, MAX_INCIDENT_EVENTS, MAX_INCIDENT_FINDING, MAX_INCIDENT_NAME, MAX_INCIDENT_NOTE, MAX_INCIDENT_NOTES, MAX_INCIDENT_OWNERS, MAX_INCIDENT_TITLE } from '../src/api';
 import type { ConsolePosition, Role, SecurityEvent, TargetId } from '../src/api';
 import { Incidents } from '../src/incidents';
 import { mayManageIncidents, mayNoteIncidents } from '../src/positions';
@@ -69,6 +69,26 @@ describe('security incidents', () => {
     expect(r.first().target).toBe('phone');
     r.act({ action: 'link', id: 2, eventIds: [3] });
     expect(r.book.view().find((i) => i.id === 2)!.target).toBeNull();
+  });
+  it('has an owner, and keeps who had it before', () => {
+    const r = rig(); r.open();
+    const assign = (owner: unknown, position: ConsolePosition = 'CYBER') => r.act({ action: 'assign', id: 1, owner }, position);
+    expect(r.first()).not.toHaveProperty('owners');
+    expect(assign({ position: 'CYBER' })).toMatchObject({ entry: { action: 'assign', id: 1, owner: { position: 'CYBER', name: null } } });
+    r.h.t = 2000; expect(assign({ position: 'CYBER', name: ' Sam ' }, 'FLIGHT')).toHaveProperty('entry');
+    expect(r.first().owners).toEqual([
+      { atMs: 1000, role: 'operator', position: 'CYBER', owner: { position: 'CYBER', name: null } },
+      { atMs: 2000, role: 'operator', position: 'FLIGHT', owner: { position: 'CYBER', name: 'Sam' } },
+    ]);
+    const before = r.book.snapshot();
+    expect(assign({ position: 'CYBER', name: 'Sam' })).toEqual({ refused: 'incident 1 already has this owner' });
+    for (const bad of [undefined, 'CYBER', {}, { position: 'EPS' }, { position: 'WALL' }, { position: 'CYBER', name: 7 }, { position: 'CYBER', name: 'x'.repeat(MAX_INCIDENT_NAME + 1) }]) expect(assign(bad)).toHaveProperty('refused');
+    expect(assign({ position: 'CYBER' }, 'EPS')).toMatchObject({ refused: expect.stringMatching(/who handles/u), report: { kind: 'authority_refused' } });
+    expect(r.book.snapshot()).toEqual(before);
+    expect(assign(null)).toHaveProperty('entry'); expect(assign(null)).toEqual({ refused: 'incident 1 has no owner' });
+    for (let i = r.first().owners!.length; i < MAX_INCIDENT_OWNERS; i++) expect(assign({ position: 'FLIGHT', name: String(i) })).toHaveProperty('entry');
+    expect(assign(null)).toHaveProperty('refused');
+    r.act({ action: 'close', id: 1, finding: 'done' }); expect(assign(null)).toHaveProperty('refused');
   });
   it('takes no change once closed', () => {
     const r = rig(); r.open(); r.h.t = 2000;

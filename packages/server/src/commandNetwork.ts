@@ -12,6 +12,9 @@ const NODE = { ops: 10, gateway: 20, uplink: 30 };
 /** Service number at the uplink for each craft. */
 const SERVICE = { sim: 1, phone: 2 } as const;
 export type NetworkTarget = keyof typeof SERVICE;
+export interface LineQuality { latencyMs: number; jitterMs: number; loss: number }
+/** The line between mission control and the station when nothing is wrong with it. */
+const LINE = { latencyMs: 20, jitterMs: 3, loss: 0 };
 /** Lines of the bundle log in the state message. */
 const RECENT = 20;
 const DAY_MS = 86_400_000;
@@ -79,6 +82,7 @@ export class CommandNetwork {
   private readonly uplink;
   private protect: NetworkProtection = { integrity: 'require', tls: 'required', dropCopies: true };
   private lineUp = true;
+  private quality: LineQuality = { ...LINE };
   /** When the network started, in computer time. There is no traffic from before. */
   readonly startMs: number;
   /** Time of the network, and the time of the computer when it was set. */
@@ -116,7 +120,7 @@ export class CommandNetwork {
     const onFrame = o.onFrame && guarded('frame listener', (f: SiteFrame) => o.onFrame!(f));
     this.spec = {
       sites: [{ id: 'control', router: '192.0.2.1' }, { id: 'station', router: '198.51.100.1' }],
-      links: [{ between: ['control', 'station'], latencyMs: 20, jitterMs: 3 }],
+      links: [{ between: ['control', 'station'], ...LINE }],
       machines: [
         { id: 'ops', site: 'control', ip: ip.ops, name: names.ops, node: NODE.ops, apps: { ...more('ops'), bundles: this.ops, ...routine('ops', 30_000) } },
         { id: 'services', site: 'control', ip: ip.services, name: names.services, apps: { ...more('services'), time: timeServer({ referenceIp: '192.0.2.1' }), names: nameServer({ addresses: Object.fromEntries(Object.entries(names).map(([id, n]) => [n, ip[id as keyof typeof ip]])) }), status: statusCollector({ port: 8443 }) } },
@@ -165,6 +169,12 @@ export class CommandNetwork {
   /** Cuts or repairs the line between mission control and the station. */
   setLine(up: boolean) { this.net.setLink('control', 'station', up); this.lineUp = up; }
   get line(): boolean { return this.lineUp; }
+
+  /** Longest delay of the line, with its random part. After it is made shorter, what is on the way still arrives first, so a longer one would block the line. */
+  static readonly MAX_LINE_DELAY_MS = 5000;
+  /** The delay of the line one way, how much more a packet can take, and the part of the packets that it loses. A command that arrives too late is dropped as after a cut. */
+  setLineQuality(q: Partial<LineQuality>) { const now = { ...this.quality, ...q }; if (now.latencyMs + now.jitterMs > CommandNetwork.MAX_LINE_DELAY_MS) throw new RangeError(`a delay of at most ${CommandNetwork.MAX_LINE_DELAY_MS} ms`); this.net.setLinkQuality('control', 'station', now); this.quality = now; }
+  get lineQuality(): LineQuality { return { ...this.quality }; }
 
   /** Switches a machine off or on. */
   setPower(machine: string, on: boolean) { this.net.setPower(machine, on); }

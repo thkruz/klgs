@@ -106,7 +106,7 @@ export class Replay {
         } else if (e.kind === 'mode_changed') {
           markers.push({ t: e.t, kind: 'mode', level: 'info', text: `mode ${d.mode}` });
         } else if (e.kind === 'command_sent' && !d.auto) {
-          markers.push({ t: e.t, kind: 'command', level: 'info', text: `${d.name} sent` });
+          markers.push({ t: e.t, kind: 'command', level: 'info', text: `${d.name} sent`, ...(d.role === 'instructor' ? { by: 'instructor' as const } : {}) });
         }
       }
       if (open !== null) contacts.push({ startMs: open, endMs });

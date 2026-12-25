@@ -6,8 +6,11 @@ export interface Site {
 }
 
 /** A routed connection between two sites. Sites without a link cannot reach each other. */
-export interface Link {
+export interface Link extends LinkQuality {
   between: [string, string];
+}
+
+export interface LinkQuality {
   latencyMs: number;
   /** Extra random delay from 0 to this value. Packets never overtake each other. Default 0. */
   jitterMs?: number;

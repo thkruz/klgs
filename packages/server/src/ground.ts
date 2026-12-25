@@ -21,6 +21,7 @@ import { SecurityLog, attemptReport, offPlanReport, queueReport, seesSecurity } 
 import type { SecurityReport } from '@klgs/mission/security';
 import { CommandQueue } from '@klgs/mission/commandQueue';
 import { Incidents } from '@klgs/mission/incidents';
+import { Findings } from '@klgs/mission/findings';
 import type { QueueSnapshot } from '@klgs/mission/commandQueue';
 import type { CommandingSnapshot, CommandLink, CommandOptions, LinkMode, Resend } from '@klgs/mission/commanding';
 import { INSTRUCTOR_OPS, KLSAT_COMMANDS, verificationReport } from '@klgs/mission-klsat/commands';
@@ -312,6 +313,7 @@ export class Ground implements ReplayHost {
   }));
   private securityLog = new SecurityLog(() => this.now());
   private incidents = new Incidents(() => this.now());
+  private findings = new Findings(() => this.now());
   /** Command log, refusal rules and sending, per target (see mission/commanding.ts). */
   private commanding: Record<TargetId, Commanding<Command>> = byTarget((id) => this.commandingFor(id));
   /** Commands that wait for contact (see mission/commandQueue.ts). */
@@ -456,6 +458,7 @@ export class Ground implements ReplayHost {
     this.assignmentsSaved = r.assignments;
     if (r.security) this.securityLog = new SecurityLog(() => this.now(), r.security);
     if (r.incidents) this.incidents = new Incidents(() => this.now(), r.incidents);
+    if (r.findings) this.findings = new Findings(() => this.now(), r.findings);
     if (r.commands) {
       for (const id of TARGETS) { const saved = r.commands.targets[id]; if (saved) this.commanding[id] = this.commandingFor(id, saved); }
       this.commandIds.skipTo(r.commands.nextId);
@@ -502,7 +505,7 @@ export class Ground implements ReplayHost {
         commands: { nextId: this.commandIds.upcoming, targets: Object.fromEntries(TARGETS.map((id) => [id, this.commanding[id].snapshot()])) },
         queues: { sim: this.queues.sim.snapshot(), phone: this.queues.phone.snapshot() },
         plans: { sim: this.plans.sim.snapshot(), phone: this.plans.phone.snapshot() },
-        security: this.securityLog.snapshot(), incidents: this.incidents.snapshot(), stations, ...(assignments ? { assignments } : {}), contacts,
+        security: this.securityLog.snapshot(), incidents: this.incidents.snapshot(), findings: this.findings.snapshot(), stations, ...(assignments ? { assignments } : {}), contacts,
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
   }
@@ -566,6 +569,18 @@ export class Ground implements ReplayHost {
       return r.refused;
     }
     this.event('incident', undefined, r.entry);
+    this.saveRun();
+    return null;
+  }
+
+  /** A change to the findings of the analysis. Like an incident, it goes to the session log and to no console log. */
+  private handleFinding(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'finding' }>, viewed: TargetId | null): string | null {
+    const r = this.findings.act(role, position, m, viewed);
+    if ('refused' in r) {
+      if (r.report) this.security(r.report);
+      return r.refused;
+    }
+    this.event('finding', undefined, r.entry);
     this.saveRun();
     return null;
   }
@@ -1911,6 +1926,7 @@ export class Ground implements ReplayHost {
     // before the wall display branch, which treats what it gets as a command
     if (m.type === 'cop1' || m.type === 'linkSecurity') return this.handleLink(role, position, m, eff);
     if (m.type === 'incident') return this.handleIncident(role, position, m);
+    if (m.type === 'finding') return this.handleFinding(role, position, m, eff ?? this.selected);
     if (m.type === 'command_plan') return this.handlePlan(role, position, m, eff);
     if (m.type === 'file_action') return this.handleFileAction(role, position, m, eff);
     if (position === 'WALL') {
@@ -2181,7 +2197,7 @@ export class Ground implements ReplayHost {
     const log = buildEventLog(events, id, (cid) => {
       const r = this.commanding[id].record(cid);
       return r ? (r.auto || r.opcode === OPCODE.SET_FAULT || (!instructor && r.channel === 'instructor') ? null : r.name) : undefined;
-    }, undefined, (name) => INSTRUCTOR_NAMES.has(name));
+    }, undefined, (name) => INSTRUCTOR_NAMES.has(name), (cid) => this.commanding[id].record(cid)?.sentBy);
     const v = this.sysMon[id].view(now, log);
     return { ...v, master: this.acks[id].apply(v.master.items) };
   }
@@ -2328,6 +2344,7 @@ export class Ground implements ReplayHost {
       interfaces: this.interfacesView(),
       ...(this.opts.station && !viewing ? { station: { ...this.opts.station.view(), canOpen: this.stationControl(role, position, viewing) } } : {}),
       replay: this.replay.current(),
+      findings: this.findings.view(),
     };
     if (!viewing) { const links = this.linksView(role, position); if (Object.keys(links).length) snap.links = links; if (this.linkStore.plainTargets.length) snap.plainLinks = this.linkStore.plainTargets; }
     if (seesSecurity(role, position)) { snap.security = this.securityLog.view(); snap.incidents = this.incidents.view(); if (this.network) snap.network = this.network.view(); }
