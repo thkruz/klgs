@@ -70,6 +70,8 @@ import { GroundSites } from './groundSites';
 import { RadioLink, joinContacts } from './radioLink';
 import { TrackingRecorder } from './trackingRecorder';
 import { MarginLog } from './marginLog';
+import { MissionClock } from './missionClock';
+import type { ClockPart } from './missionClock';
 import type { LinkMargin } from './marginLog';
 import type { RadioSaved } from './radioLink';
 import { ContactRecorder, DEFAULT_SHOWER, S_BAND_LEO_STATION } from '@klgs/station';
@@ -88,7 +90,7 @@ import type { Limits, RowSample, RowSpec } from '@klgs/mission/systems/limits';
 import { ProcedureRunner } from '@klgs/mission/procedures/runner';
 import type { Telemetry } from '@klgs/mission/procedures/runner';
 import { listReportSummaries, reportPath, storedReportHasSecurity } from '@klgs/mission/procedures/report';
-import { SESSION_ID, INSTRUCTOR_NAMES, aboutInstructor } from './sessionData';
+import { SCHEDULE_ACK_MS, SESSION_ID, INSTRUCTOR_NAMES, aboutInstructor, clockReader } from './sessionData';
 import { PROCEDURES } from '@klgs/mission-klsat/profiles/spacecraft/klsat-1/procedures/index';
 import { FIELD_NAMES } from '@klgs/mission/procedures/define';
 import { PROCEDURE_ENUMS } from '@klgs/mission-klsat/procedures';
@@ -174,8 +176,6 @@ export interface GroundSite { id: string; station: Station; config?: Readonly<Gr
 const IMAGE_SILENCE_MS = 5000;
 /** A security report older than this says nothing about now. The craft sends one with every second telemetry frame. */
 const SECURITY_REPORT_MS = 30_000;
-/** After an upload, how long the mission clock in the packets is ignored when the craft does not acknowledge the schedule. */
-const SCHEDULE_ACK_MS = 10_000;
 /** Events kept in memory: this many of the instructor's commands, and apart from them this many of everything else. */
 const EVENTS_KEPT = 500;
 type SessionEvent = InstructorView['events'][number] & { instructor?: boolean };
@@ -209,7 +209,13 @@ export interface PassRecord {
    * without a modeled radio link.
    */
   contacts: ContactRecord[] | null;
+  /** When a move of the mission time replaced this schedule, on this computer. The passes are then those that had begun. Null: it runs now. */
+  endedAtMs: number | null;
 }
+/** What is kept of a schedule that a move of the mission time replaced. */
+export interface EarlierPasses extends PassRecord { endedAtMs: number }
+/** Schedules kept for each target. Assumed: at rate 60 a time that somebody set is extended every 12 minutes, so this is a day. */
+const EARLIER_KEPT = 120;
 
 interface Assembly { chunkCount: number; totalLength: number; crc: number; chunks: Map<number, Uint8Array>; status: ImageInfo['status']; computed: number | null; detail: string; lastChunkAt: number; /** the same in time of `clock`, which waits use */ lastChunkClock?: number; /** when the missing chunks were asked for */ askedAt?: number }
 interface TargetState {
@@ -342,6 +348,10 @@ export class Ground implements ReplayHost {
   /** What the station measured in each pass, also in tracking.jsonl of the session. */
   /** One for each target and ground site: two sites can have the same pass and measure different margins. */
   private readonly margins = new Map<string, MarginLog>();
+  private readonly clocks = new Map<string, MissionClock>();
+  /** What ties the time stamps in the history of a target to mission time. */
+  clockParts(target: string): readonly ClockPart[] { return this.clocks.get(target)?.parts ?? []; }
+  private earlier: Record<SentTarget, EarlierPasses[]> = { sim: [], phone: [] };
   private marginLog(target: 'sim' | 'phone', site: string): MarginLog {
     const key = `${target} ${site}`; let log = this.margins.get(key);
     if (!log) this.margins.set(key, log = new MarginLog());
@@ -456,6 +466,8 @@ export class Ground implements ReplayHost {
     for (const id of ['sim', 'phone'] as const) { const h = r.hold?.[id]; if (h) this.t[id].hold = { armedS: h.armedS ?? null, untilMs: h.untilMs ?? null, procedure: !!h.procedure }; }
     for (const id of ['sim', 'phone'] as const) { this.t[id].radioSaved = r.stations?.[id]; this.t[id].contacts = new ContactRecorder(r.contacts?.[id]); }
     this.assignmentsSaved = r.assignments;
+    for (const [key, saved] of Object.entries(r.margins ?? {})) this.margins.set(key, new MarginLog(saved));
+    for (const id of ['sim', 'phone'] as const) this.earlier[id].push(...(r.earlier?.[id] ?? []));
     if (r.security) this.securityLog = new SecurityLog(() => this.now(), r.security);
     if (r.incidents) this.incidents = new Incidents(() => this.now(), r.incidents);
     if (r.findings) this.findings = new Findings(() => this.now(), r.findings);
@@ -480,7 +492,9 @@ export class Ground implements ReplayHost {
   /** Refill the live history store from the session's packets.jsonl (resumed sessions only). Call before accepting connections. */
   async restoreHistory(): Promise<number> {
     if (!this.resumePlan) return 0;
-    const n = await ingestFile(this.history, join(this.missionDir, 'packets.jsonl'));
+    const clocks = await clockReader(this.sessionsDir, this.missionId);
+    const n = await ingestFile(this.history, join(this.missionDir, 'packets.jsonl'), clocks.packet);
+    for (const id of ['sim', 'phone'] as const) this.clocks.set(id, clocks.of(id));
     this.event('history_restored', undefined, { packets: n });
     return n;
   }
@@ -506,6 +520,7 @@ export class Ground implements ReplayHost {
         queues: { sim: this.queues.sim.snapshot(), phone: this.queues.phone.snapshot() },
         plans: { sim: this.plans.sim.snapshot(), phone: this.plans.phone.snapshot() },
         security: this.securityLog.snapshot(), incidents: this.incidents.snapshot(), findings: this.findings.snapshot(), stations, ...(assignments ? { assignments } : {}), contacts,
+        margins: Object.fromEntries([...this.margins].map(([key, log]) => [key, log.snapshot()])), earlier: this.earlier,
       });
     } catch (e) { console.error(`run file write failed: ${(e as Error).message}`); }
   }
@@ -972,10 +987,10 @@ export class Ground implements ReplayHost {
     return { id: other, utcMs: startUtcMs + clockS * 1000, rate };
   }
   /** The craft share the dishes, so they need one mission time: the other one goes to the time that this one has got. */
-  private takeOtherAlong(id: TargetId) {
+  private takeOtherAlong(id: TargetId, keeps: boolean) {
     const other = this.otherRunning(id), sent = this.t[id].scheduleSent, clockS = this.estClockS(this.t[id]).s;
     if (!other || !sent || clockS === null) return;
-    const refusal = this.setTime(sent.schedule.startUtcMs + clockS * 1000, sent.schedule.rate, other.id, 'follows');
+    const refusal = this.setTime(sent.schedule.startUtcMs + clockS * 1000, sent.schedule.rate, other.id, 'follows', undefined, keeps);
     if (refusal) this.notices.push(`${other.id}: ${refusal}`);
   }
 
@@ -1312,6 +1327,8 @@ export class Ground implements ReplayHost {
     const apid = KLSAT_TELEMETRY.stream(p);
     if (!own) { this.ifaces.packet(id, apid, bytes.length); this.packetStore.record(id, apid, bytes, p, this.now()); }
     const now = this.now();
+    // Before the subscribers get the points: they get the clock with them.
+    if (p.kind === 'housekeeping' && !p.playback) this.readClock(s, p, now);
     const added = this.history.ingest(id, p, now);
     if (p.kind === 'attitude' && p.playback) this.scheduleAttRetry(id);
     if (added.length) {
@@ -1337,10 +1354,15 @@ export class Ground implements ReplayHost {
   private onHousekeeping(s: TargetState, p: Housekeeping, bootCount: number | undefined, now: number) {
     // The hardware model starts whole again with the flight program.
     if (bootCount !== undefined && bootCount !== p.bootCount) s.faults.clear();
+    this.autoRefreshList(s, now);
+  }
+  private readClock(s: TargetState, p: Housekeeping, now: number) {
     // Until the craft has the new schedule, its packets still have the mission clock of the old one. The time limit is for a lost answer.
     const sent = s.scheduleSent;
-    if (!sent || sent.ackAtMs !== null || now - sent.sentAtMs >= SCHEDULE_ACK_MS) s.clockAnchor = { realMs: now, missionS: p.missionElapsedS };
-    this.autoRefreshList(s, now);
+    if (sent && sent.ackAtMs === null && now - sent.sentAtMs < SCHEDULE_ACK_MS) return;
+    s.clockAnchor = { realMs: now, missionS: p.missionElapsedS };
+    let clock = this.clocks.get(s.id); if (!clock) this.clocks.set(s.id, clock = new MissionClock());
+    clock.read(p.utcMs, p.missionElapsedS, sent ? { ...sent.schedule, sentAtMs: sent.sentAtMs } : null, now);
   }
 
   /**
@@ -1617,8 +1639,22 @@ export class Ground implements ReplayHost {
     const s = this.t[id], sent = s.scheduleSent; if (!sent) return null;
     return {
       startUtcMs: sent.schedule.startUtcMs, rate: sent.schedule.rate, sentAtMs: sent.sentAtMs, ackAtMs: sent.ackAtMs,
-      nowMs: this.plans[id].view().nowMs, passes: this.plans[id].passes(), contacts: s.radio || s.radioSaved ? this.contactsOf(s).filter((c) => c.id > ((c.site && sent.siteContactsBefore?.[c.site]) || (sent.contactsBefore ?? 0))) : null,
+      nowMs: this.plans[id].view().nowMs, passes: this.plans[id].passes(), contacts: s.radio || s.radioSaved ? this.contactsOf(s, Infinity).filter((c) => c.id > ((c.site && sent.siteContactsBefore?.[c.site]) || (sent.contactsBefore ?? 0))) : null, endedAtMs: null,
     };
+  }
+  /** The passes flown before the instructor moved the mission time, by schedule, then those of the present one. */
+  passRecords(id: SentTarget): PassRecord[] {
+    const now = this.passRecord(id); if (!now) return [];
+    const s = this.t[id], kept = new Map((s.radio || s.radioSaved ? this.contactsOf(s, Infinity) : []).map((c) => [c.id, c]));
+    // The recorder still counts late answers to commands. It keeps fewer contacts than there can be here.
+    return [...this.earlier[id].map((e): PassRecord => ({ ...e, contacts: e.contacts?.map((c) => kept.get(c.id) ?? { ...c, open: false }) ?? null })), now];
+  }
+  /** Before a schedule that only moves the time replaces the present one: keeps the passes that began. */
+  private keepPasses(id: SentTarget): void {
+    const r = this.passRecord(id), sent = this.t[id].scheduleSent; if (!r || !sent) return;
+    const passes = r.passes.filter((p) => p.startMs < r.nowMs); if (!passes.length) return;
+    this.earlier[id].push({ ...r, passes, endedAtMs: this.now() });
+    this.earlier[id].splice(0, this.earlier[id].length - EARLIER_KEPT);
   }
   /** The last contact of each further site that is over, as `contactsBefore` for the first one. */
   private siteContactsBefore(s: TargetState): { siteContactsBefore?: Record<string, number> } {
@@ -1692,8 +1728,11 @@ export class Ground implements ReplayHost {
   }
 
   // ---------- schedule operations ----------
-  /** [moved]: a schedule that only moves the clock. It goes out in the link mode it has, and one that waits to be sent keeps waiting. */
-  sendSchedule(id?: TargetId, moved?: DemoResult, source = 'time set by the instructor'): boolean {
+  /**
+   * [moved]: a schedule that only moves the clock. It goes out in the link mode it has, and one that waits to be sent keeps waiting.
+   * [keeps]: the passes flown until now stay in the list. An upload starts it again.
+   */
+  sendSchedule(id?: TargetId, moved?: DemoResult, source = 'time set by the instructor', keeps = false): boolean {
     const target = id ?? this.selected;
     if (!target) return false;
     const s = this.t[target];
@@ -1710,11 +1749,12 @@ export class Ground implements ReplayHost {
     // The schedule may be made for another craft. One with an orbit of its own gets it anew, for the same moment.
     if (!moved && this.opts.orbits && this.scheduleMeta.generator === 'ootk-live' && this.schedule.tle?.join() !== this.orbitOf(target).join()) {
       const isSent = this.setTime(this.schedule.startUtcMs, this.schedule.rate, target, 'orbit', this.linkModeConfigured) === null;
-      if (isSent && isOrdered) this.takeOtherAlong(target);
+      if (isSent && isOrdered) this.takeOtherAlong(target, false);
       return isSent;
     }
     this.schedule.missionId = this.missionId;
     if (!moved) this.schedule.linkMode = this.linkModeConfigured;
+    if (target === 'sim' || target === 'phone') { if (keeps) this.keepPasses(target); else this.earlier[target] = []; }
     // A copy: what was sent to a craft stays what it got.
     const sched = structuredClone(this.schedule);
     s.scheduleSent = { sentAtMs: this.now(), ackAtMs: null, missionId: this.missionId, schedule: sched, meta: this.scheduleMeta, contactsBefore: s.contacts.records().find((c) => !c.open)?.id, ...this.siteContactsBefore(s) };
@@ -1724,7 +1764,7 @@ export class Ground implements ReplayHost {
     this.writeMissionConfig();
     this.event('schedule_sent', target, { rate: sched.rate, startUtcMs: sched.startUtcMs, linkMode: sched.linkMode, events: sched.events.length, validForS: sched.validForS, sentAtMs: s.scheduleSent.sentAtMs });
     this.saveRun();
-    if (isOrdered) this.takeOtherAlong(target);
+    if (isOrdered) this.takeOtherAlong(target, false);
     return true;
   }
 
@@ -1732,7 +1772,7 @@ export class Ground implements ReplayHost {
    * Starts the craft's mission clock at [utcMs]: the orbit, the light and the passes are those of that moment. Another craft
    * that shares the dishes goes along, unless this call is about that one, or only extends a schedule.
    */
-  private setTime(utcMs: unknown, rate: unknown, target = this.selected, how: 'set' | 'extended' | 'follows' | 'orbit' = 'set', mode?: 'MISSION' | 'ENGINEERING'): string | null {
+  private setTime(utcMs: unknown, rate: unknown, target = this.selected, how: 'set' | 'extended' | 'follows' | 'orbit' = 'set', mode?: 'MISSION' | 'ENGINEERING', keeps = how === 'set' || how === 'extended'): string | null {
     const s = target && this.t[target];
     if ((target !== 'sim' && target !== 'phone') || !s || !s.link || !s.hello) return 'no connected target selected';
     if (typeof utcMs !== 'number' || !(Math.abs(utcMs - this.now()) <= MAX_TIME_SHIFT_MS)) return 'the time must be within one year of today';
@@ -1752,8 +1792,8 @@ export class Ground implements ReplayHost {
     } catch (e) { return `the time cannot be set: ${(e as Error).message}`; }
     this.event(how === 'extended' ? 'time_extended' : 'time_set', target, { utcMs, rate });
     const before = s.scheduleSent;
-    if (!this.sendSchedule(target, made, how === 'follows' ? 'mission time of the other spacecraft' : how === 'orbit' ? 'orbit of this spacecraft' : undefined)) return 'no connected target selected';
-    if (how === 'set') this.takeOtherAlong(target);
+    if (!this.sendSchedule(target, made, how === 'follows' ? 'mission time of the other spacecraft' : how === 'orbit' ? 'orbit of this spacecraft' : undefined, keeps)) return 'no connected target selected';
+    if (how === 'set') this.takeOtherAlong(target, true);
     if (how === 'extended' && before) s.scheduleSent!.runningSinceUtcMs = before.runningSinceUtcMs ?? before.schedule.startUtcMs;
     return null;
   }
@@ -1902,11 +1942,12 @@ export class Ground implements ReplayHost {
 
   /** Every point of every channel, long format: target,channel,unit,utcMs,utcIso,value,playback. */
   historyCsv(): string {
-    const rows = ['target,channel,unit,utcMs,utcIso,value,playback'];
+    const rows = ['target,channel,unit,utcMs,utcIso,value,playback,missionUtc'];
+    const mission = (id: string, t: number) => { const at = this.clocks.get(id)?.at(t); return at === null || at === undefined ? '' : new Date(Math.round(at)).toISOString(); };
     for (const id of TARGETS) {
       for (const r of this.history.query(id, channelCatalog().map((c) => c.id), -Infinity, Infinity, Infinity)) {
         for (let i = 0; i < r.t.length; i++) {
-          rows.push(`${id},${r.id},${r.unit},${r.t[i]},${new Date(r.t[i]).toISOString()},${r.v[i]},${r.pb[i]}`);
+          rows.push(`${id},${r.id},${r.unit},${r.t[i]},${new Date(r.t[i]).toISOString()},${r.v[i]},${r.pb[i]},${mission(id, r.t[i])}`);
         }
       }
     }
@@ -2318,7 +2359,7 @@ export class Ground implements ReplayHost {
     return this.t[target]?.radio?.prediction() ?? null;
   }
 
-  /** The predicted margins beside the measured ones. The measured ones are in memory only: a restart starts them again. */
+  /** The predicted margins beside the measured ones. The run file keeps the measured ones over a restart. */
   linkMargin(target: TargetId): LinkMargin {
     const prediction = this.linkPrediction(target), radio = this.t[target]?.radio;
     const base = { prediction, nowMs: radio?.missionTimeMs ?? null, serverMs: this.now() };

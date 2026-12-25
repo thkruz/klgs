@@ -25,6 +25,13 @@ describe('the log of measured margins', () => {
     expect(times(m)).toEqual([]);
   });
 
+  it('goes on after a restart', () => {
+    const m = new MarginLog(); m.add(pass, s(pass.aosMs + 1000)); m.add(pass, s(pass.aosMs + 2000, null));
+    const again = new MarginLog(JSON.parse(JSON.stringify(m.snapshot())));
+    expect(again.of(pass)).toEqual(m.of(pass));
+    again.add(pass, s(pass.aosMs + 3000));
+    expect([times(again).length, times(m).length]).toEqual([3, 2]);
+  });
   it('keeps a pass when a new schedule starts in the middle of it', () => {
     const m = new MarginLog();
     m.add(pass, s(300_000)); m.add({ aosMs: 250_000, losMs: 700_400 }, s(310_000));
@@ -79,5 +86,15 @@ describe('the measured margins of a craft', () => {
     // The other craft has its own.
     expect(ground.linkMargin('phone').measured.filter((m) => m.marginDb !== null)).toEqual([]);
     expect(ground.linkMargin('replay')).toMatchObject({ prediction: null, measured: [] });
+
+    // A restarted server goes on with the same samples.
+    ground.handleMessage('instructor', { type: 'schedule_send' } as never); ground.flightText('sim', JSON.stringify({ type: 'schedule_ack' }));
+    ground.close();
+    const again = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '../schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => now });
+    again.flightConnected('sim', { send: () => undefined, close: () => undefined }); again.flightText('sim', JSON.stringify({ ...hello, target: 'sim' }));
+    const before = lost.measured.length, utcMs = craftMs += 1000, e = orbit.eci(new Date(utcMs))!; now += 1000;
+    again.flightText('sim', JSON.stringify({ type: 'sim_state', utcMs, rate: 1, linkMode: 'MISSION', transmitting: true, rKm: [e.position.x, e.position.y, e.position.z], vKmS: [e.velocity.x, e.velocity.y, e.velocity.z], q: [0, 0, 0, 1] }));
+    again.radioTick();
+    expect(again.linkMargin('sim').measured.slice(0, before)).toEqual(lost.measured);
   }, 20_000);
 });

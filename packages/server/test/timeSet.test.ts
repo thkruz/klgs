@@ -7,6 +7,7 @@ import { encode } from '@klgs/mission-klsat/codec';
 import { KLSAT_TLE, OrbitModel } from '@klgs/passes';
 import type { Schedule } from '@klgs/passes';
 import { Ground } from '../src/ground';
+import { writeCommandsCsv, writeCsv } from '../src/sessionData';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -17,8 +18,8 @@ const NOW = Date.UTC(2026, 11, 23, 19, 0, 0);
 function rig() {
   const at = { ms: NOW };
   const dir = mkdtempSync(join(tmpdir(), 'klgs-time-')); dirs.push(dir);
-  const g = new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => at.ms, clock: () => 0 });
-  const schedules: Schedule[] = [];
+  const reopen = () => new Ground({ sessionsDir: dir, schedulesDir: join(__dirname, '..', 'schedules'), port: 0, hosts: [], liveSchedule: true, ootkVersion: 'test', now: () => at.ms, clock: () => 0 });
+  const g = reopen(), schedules: Schedule[] = [];
   const connect = () => {
     g.flightConnected('sim', { send: (d: unknown) => { if (typeof d === 'string') { const m = JSON.parse(d); if (m.type === 'schedule') schedules.push(m); } }, close: () => undefined } as never);
     g.flightText('sim', JSON.stringify(hello));
@@ -29,7 +30,7 @@ function rig() {
     g.flightBinary('sim', encode({ kind: 'housekeeping', utcMs, playback: false, seq, mode: 1, missionElapsedS, contact: 1, sun: 2, linkMode, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, captureState: 0, recorderDepth: 0, bootCount: 1 } as never));
   };
   const say = (m: ClientMessage, role: Role = 'instructor') => g.handleMessage(role, m, 'FLIGHT');
-  return { g, at, connect, hk, say, schedules };
+  return { g, dir, reopen, at, connect, hk, say, schedules };
 }
 
 describe('the instructor sets the time', () => {
@@ -64,6 +65,98 @@ describe('the instructor sets the time', () => {
     r.at.ms = NOW + (realS - 40) * 1000; r.g.timeTick(); expect(r.schedules).toHaveLength(1);
     r.at.ms = NOW + (realS - 20) * 1000; r.g.timeTick(); r.g.timeTick(); expect(r.schedules).toHaveLength(2);
     expect(r.schedules[1]).toMatchObject({ startUtcMs: NOW + (realS - 20) * 60_000, rate: 60, keepState: true });
+  });
+  it('says what mission time the stamps mean, also in the downloads, and keeps the passes flown before a move', async () => {
+    const r = rig(); r.connect(); let n = 0;
+    const fly = (missionS: number) => { r.at.ms += 1000; r.hk(0, 80, r.at.ms, missionS, n++); };
+    const go = (utcMs: number, rate: number) => { r.say({ type: 'time_set', utcMs, rate }); r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack' })); };
+    go(NOW + 86_400_000, 1);
+    const flown = r.g.passRecord('sim')!.passes[0], startMs = flown.startMs - 60_000;
+    go(startMs, 60); const sentAt = r.at.ms;
+    for (const s of [60, 120, 180]) fly(s);
+    const movedAt = r.at.ms += 500;
+    go(NOW - 86_400_000, 1); fly(1); fly(2);
+    const back = r.at.ms;
+
+    expect(r.g.clockParts('sim')).toEqual([
+      { fromMs: sentAt, missionMs: startMs, rate: 60 }, { fromMs: movedAt, missionMs: NOW - 86_400_000, rate: 1 },
+    ]);
+    const csv = async (write: (c: (t: string) => void) => Promise<unknown>) => { let t = ''; await write((c) => { t += c; }); return t.trimEnd().split('\n').map((l) => l.split(',')); };
+    const rows = (await csv((c) => writeCsv(r.dir, r.g.missionId, { target: 'sim', channels: ['BATT_SOC.eff'] }, c))).slice(1);
+    expect(rows.map((x) => x[2])).toEqual([startMs + 60_000, startMs + 120_000, startMs + 180_000, NOW - 86_400_000 + 1000, NOW - 86_400_000 + 2000].map((ms) => new Date(ms).toISOString()));
+    expect(r.g.historyCsv().trimEnd().split('\n').at(-1)).toMatch(new RegExp(`${new Date(NOW - 86_400_000 + 2000).toISOString()}$`));
+
+    const [first, now, ...none] = r.g.passRecords('sim').slice(-2);
+    expect(none).toEqual([]);
+    expect(first).toMatchObject({ startUtcMs: startMs, rate: 60, sentAtMs: sentAt, endedAtMs: movedAt });
+    expect(first.passes.map((p) => Math.abs(p.startMs - flown.startMs) <= 2000)).toEqual([true]);
+    expect(now).toMatchObject({ startUtcMs: NOW - 86_400_000, endedAtMs: null });
+    // A restarted server knows the same.
+    r.g.close(); r.at.ms = back + 1000;
+    const again = r.reopen(); expect(again.passRecords('sim').map((p) => p.sentAtMs)).toEqual(r.g.passRecords('sim').map((p) => p.sentAtMs));
+    await again.restoreHistory(); expect(again.clockParts('sim')).toEqual(r.g.clockParts('sim'));
+    // A schedule of another flight starts the list again.
+    r.say({ type: 'schedule_generate' } as ClientMessage); r.say({ type: 'schedule_send' } as ClientMessage);
+    expect(r.g.passRecords('sim')).toHaveLength(1);
+  });
+  describe('knows the mission time of', () => {
+    const flying = () => {
+      const r = rig(); r.connect(); let n = 0;
+      const send = (utcMs: number, missionS: number, playback = false) => {
+        const ch = { physical: null, simulated: 80, effective: 80, source: 2, policy: 1, quality: 0, sampleAgeMs: 0 };
+        r.g.flightBinary('sim', encode({ kind: 'housekeeping', utcMs, playback, seq: n++, mode: 1, missionElapsedS: missionS, contact: 1, sun: 2, linkMode: 0, channels: Array(7).fill(ch), imageCount: 0, lastImageId: 0, captureState: 0, recorderDepth: 0, bootCount: 1 } as never));
+      };
+      const go = (utcMs: number, rate = 1) => { r.say({ type: 'time_set', utcMs, rate }); r.g.flightText('sim', JSON.stringify({ type: 'schedule_ack' })); return r.at.ms; };
+      const rows = async (at = r.at.ms) => {
+        const text: string[] = []; await writeCsv(r.dir, r.g.missionId, { target: 'sim', channels: ['BATT_SOC.eff'], playback: true } as never, (c) => { text.push(c); });
+        return text.join('').trimEnd().split('\n').slice(1).map((l) => l.split(',')).filter((x) => x[0] === new Date(at).toISOString());
+      };
+      return { ...r, send, go, rows };
+    };
+    it('what the craft recorded after a move and before its first live packet', async () => {
+      const r = flying(); r.go(NOW); r.at.ms += 1000; r.send(r.at.ms, 1);
+      const to = NOW + 86_400_000, movedAt = r.go(to);
+      r.at.ms += 300_000; r.send(r.at.ms, 300); r.send(movedAt + 100_000, 100, true);
+      expect(r.g.clockParts('sim').at(-1)).toEqual({ fromMs: movedAt, missionMs: to, rate: 1 });
+      expect((await r.rows(movedAt + 100_000)).map((x) => x[2])).toEqual([new Date(to + 100_000).toISOString()]);
+      expect(r.g.historyCsv()).toContain(new Date(to + 100_000).toISOString());
+    });
+    it('a new point: the clock is there with the points', () => {
+      const r = flying(), seen: unknown[] = []; r.g.onHistoryAppend(() => seen.push(r.g.clockParts('sim').at(-1)));
+      const movedAt = r.go(NOW + 3_600_000); r.at.ms += 1000; r.send(r.at.ms, 1);
+      expect(seen).toEqual([{ fromMs: movedAt, missionMs: NOW + 3_600_000, rate: 1 }]);
+    });
+    it('a small move at a high rate', () => {
+      const r = flying(); r.go(NOW, 60); r.at.ms += 10_000; r.send(r.at.ms, 600);
+      const movedAt = r.go(NOW + 600_000 - 120_000, 60); r.at.ms += 1000; r.send(r.at.ms, 60);
+      expect(r.g.clockParts('sim').at(-1)).toEqual({ fromMs: movedAt, missionMs: NOW + 480_000, rate: 60 });
+    });
+    it('a packet of the schedule before that comes after the answer to the new one: it moves nothing', async () => {
+      const r = flying(); r.go(NOW); r.at.ms += 100_000; r.send(r.at.ms, 100);
+      const movedAt = r.go(NOW + 7_200_000); r.at.ms += 500; r.send(movedAt - 100, 99); r.at.ms += 1500; r.send(r.at.ms, 2);
+      expect(r.g.clockParts('sim').slice(1)).toEqual([{ fromMs: movedAt, missionMs: NOW + 7_200_000, rate: 1 }]);
+      r.g.close(); const again = r.reopen(); await again.restoreHistory(); expect(again.clockParts('sim')).toEqual(r.g.clockParts('sim'));
+    });
+    it('nothing after the craft lost its schedule, and again when it has it', async () => {
+      const r = flying(); const from = r.go(NOW); r.at.ms += 500; r.send(r.at.ms, 0); expect(r.g.clockParts('sim')).toEqual([]);
+      r.at.ms = from + 5000; r.send(r.at.ms, 5); r.at.ms += 1000; const lostAt = r.at.ms; r.send(lostAt, 0); r.at.ms += 60_000; r.send(r.at.ms, 0);
+      expect(r.g.historyCsv().trimEnd()).toMatch(/,$/); expect((await r.rows())[0][2]).toBe('');
+      r.at.ms += 1000; r.send(r.at.ms, 67);
+      const parts = [{ fromMs: from, missionMs: NOW, rate: 1 }, { fromMs: lostAt, missionMs: null, rate: 1 }, { fromMs: r.at.ms, missionMs: NOW + 67_000, rate: 1 }];
+      expect(r.g.clockParts('sim')).toEqual(parts); r.g.close(); const again = r.reopen(); await again.restoreHistory(); expect(again.clockParts('sim')).toEqual(parts);
+    });
+    it('a time between two packets, in seconds too', async () => {
+      const r = flying(); r.go(NOW, 60); r.at.ms += 10_000; r.send(r.at.ms, 600); const at = r.at.ms + 500; r.send(at, 630, true);
+      expect((await r.rows(at)).map((x) => [x[1], x[2]])).toEqual([['630', new Date(NOW + 630_000).toISOString()]]);
+    });
+    it('events, when the clock of the craft is wrong, and packets after that clock went back', async () => {
+      const r = flying(), ahead = 30_000; r.go(NOW, 60); r.at.ms += 10_000; r.send(r.at.ms + ahead, 600);
+      r.say({ type: 'command', target: 'sim', name: 'PING' } as never, 'operator');
+      let text = ''; await writeCommandsCsv(r.dir, r.g.missionId, (c) => { text += c; });
+      expect(text.split('\n').find((l) => l.includes('PING'))).toMatch(new RegExp(`${new Date(NOW + 600_000).toISOString()}$`));
+      const movedAt = r.go(NOW + 3_600_000); r.at.ms += 1000; r.send(r.at.ms - 3_600_000, 1);
+      expect(r.g.clockParts('sim')).toEqual([{ fromMs: movedAt - 3_600_000, missionMs: NOW + 3_600_000, rate: 1 }]);
+    });
   });
   it('leaves a generated schedule waiting, and the link mode that was chosen for it', () => {
     const r = rig(); r.connect(); r.hk(0, 80);

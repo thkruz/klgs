@@ -24,14 +24,15 @@ describe('CSV export', () => {
     const { header, rows } = await csv({ target: 'phone', channels: ['BATT_SOC.eff', 'BATT_V.phys'] });
     expect(header[0]).toBe('utc');
     expect(header[1]).toBe('mission_time_s');
-    expect(header[2]).toMatch(/^BATT_SOC\.eff \[.+\]$/);
-    expect(header[3]).toMatch(/^BATT_V\.phys \[.+\]$/);
+    expect(header[2]).toBe('mission_utc');
+    expect(header[3]).toMatch(/^BATT_SOC\.eff \[.+\]$/);
+    expect(header[4]).toMatch(/^BATT_V\.phys \[.+\]$/);
     expect(rows).toHaveLength(121);
     expect(rows[0][0]).toBe('2026-01-01T00:00:00.000Z');
     expect(rows[0][1]).toBe('1000');
     expect(rows[10][1]).toBe('1010');
-    expect(Number(rows[0][2])).toBeCloseTo(80, 3);
-    expect(Number(rows[100][2])).toBeCloseTo(75, 3);
+    expect(Number(rows[0][3])).toBeCloseTo(80, 3);
+    expect(Number(rows[100][3])).toBeCloseTo(75, 3);
   });
 
   it('honours the time range', async () => {
@@ -44,26 +45,26 @@ describe('CSV export', () => {
     const { rows } = await csv({ target: 'phone', channels: ['BATT_SOC.eff', 'GPS_SIM_LAT'] });
     // GPS comes every 5 s with the housekeeping timestamp: 121 rows, GPS filled in 25 of them
     expect(rows).toHaveLength(121);
-    expect(rows.filter((r) => r[3] !== '')).toHaveLength(25);
-    expect(rows.find((r) => r[0] === '2026-01-01T00:00:01.000Z')![3]).toBe('');
-    expect(Number(rows.find((r) => r[0] === '2026-01-01T00:00:05.000Z')![3])).toBeCloseTo(10.5, 3);
+    expect(rows.filter((r) => r[4] !== '')).toHaveLength(25);
+    expect(rows.find((r) => r[0] === '2026-01-01T00:00:01.000Z')![4]).toBe('');
+    expect(Number(rows.find((r) => r[0] === '2026-01-01T00:00:05.000Z')![4])).toBeCloseTo(10.5, 3);
   });
 
   it('resamples with last-value hold and a fixed interval', async () => {
     const { rows } = await csv({ target: 'phone', channels: ['BATT_SOC.eff', 'GPS_SIM_LAT'], resampleS: 10 });
     expect(rows).toHaveLength(13); // 0 .. 120 s
     expect(rows[1][0]).toBe('2026-01-01T00:00:10.000Z');
-    expect(Number(rows[1][3])).toBeCloseTo(10.5, 3);
-    expect(Number(rows[3][2])).toBeCloseTo(80 - 30 * 0.05, 3);
+    expect(Number(rows[1][4])).toBeCloseTo(10.5, 3);
+    expect(Number(rows[3][3])).toBeCloseTo(80 - 30 * 0.05, 3);
     const two = await csv({ target: 'phone', channels: ['GPS_SIM_LAT'], resampleS: 2 });
     expect(two.rows).toHaveLength(61);
-    expect(two.rows[1][2]).toBe('10.5'); // t = 2 s holds the value from 0 s
+    expect(two.rows[1][3]).toBe('10.5'); // t = 2 s holds the value from 0 s
   });
 
   it('blanks a held value once it is older than the hold limit', async () => {
     const { rows } = await csv({ target: 'phone', channels: ['GPS_SIM_LAT'], resampleS: 1, holdMaxS: 2 });
-    expect(rows.find((r) => r[0] === '2026-01-01T00:00:07.000Z')![2]).toBe('10.5'); // 2 s after the sample at 5 s
-    expect(rows.find((r) => r[0] === '2026-01-01T00:00:08.000Z')![2]).toBe('');     // 3 s old
+    expect(rows.find((r) => r[0] === '2026-01-01T00:00:07.000Z')![3]).toBe('10.5'); // 2 s after the sample at 5 s
+    expect(rows.find((r) => r[0] === '2026-01-01T00:00:08.000Z')![3]).toBe('');     // 3 s old
   });
 
   it('rejects an unknown channel', async () => {
@@ -72,12 +73,12 @@ describe('CSV export', () => {
 
   it('exports real coordinates only from packets recorded with the real-coordinates switch on', async () => {
     const { header, rows } = await csv({ target: 'phone', channels: ['GPS_REAL_LAT', 'GPS_REAL_LON', 'GPS_REAL_ALT'] });
-    expect(header).toHaveLength(5);
+    expect(header).toHaveLength(6);
     // the first 50 s were recorded with the switch off (the fixture even carries junk finite numbers there): nothing is exported
     expect(rows.every((r) => Date.parse(r[0]) >= T0 + 50_000)).toBe(true);
-    expect(rows.map((r) => r[2])).not.toContain('77.7');
+    expect(rows.map((r) => r[3])).not.toContain('77.7');
     expect(rows.length).toBe(15);
-    expect(Number(rows[0][2])).toBeCloseTo(1.25, 3);
+    expect(Number(rows[0][3])).toBeCloseTo(1.25, 3);
     const all = readFileSync(join(dir, ID, 'packets.jsonl'), 'utf8');
     expect(all.length).toBeGreaterThan(0);
   });
@@ -94,7 +95,7 @@ describe('command and limit logs, listing, labels', () => {
     const n = await writeCommandsCsv(dir, ID, (c) => { t += c; });
     expect(n).toBe(2);
     const lines = t.trim().split('\n');
-    expect(lines[0]).toBe('utc,target,event,command,args,commandId,role,position,reason');
+    expect(lines[0]).toBe('utc,target,event,command,args,commandId,role,position,reason,mission_utc');
     expect(lines[1]).toContain('sent,PING');
     expect(lines[2]).toContain('refused,CAPTURE');
     expect(lines[2]).toContain('no contact');

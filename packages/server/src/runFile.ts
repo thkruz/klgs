@@ -61,6 +61,10 @@ export interface RunFile {
   assignments?: Record<string, string>;
   /** the contacts of each modeled radio link; absent in older run files */
   contacts?: Partial<Record<SentTarget, import('@klgs/station').ContactRecorderSnapshot>>;
+  /** the measured margins of the present or last pass, by target and ground site; absent in older run files */
+  margins?: Record<string, import('./marginLog').MarginLogSnapshot>;
+  /** the schedules that a move of the mission time replaced, with their passes; absent in older run files */
+  earlier?: Partial<Record<SentTarget, import('./ground').EarlierPasses[]>>;
   /** set when the run was rebuilt from an events.jsonl instead of a run file */
   adoptedFrom?: string;
 }

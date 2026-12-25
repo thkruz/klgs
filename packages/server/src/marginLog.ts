@@ -25,10 +25,16 @@ export interface LinkMargin {
 /** A new schedule can start in the middle of a pass. Its loss of signal says that it is the same one. */
 const SAME_PASS_MS = 60_000;
 
-/** The measured margins of one craft in one pass, kept in memory: a restart of the server starts it again. */
+export interface MarginLogSnapshot { losMs: number | null; samples: MarginSample[] }
+
+/** The measured margins of one craft in one pass. The run file keeps them over a restart of the server. */
 export class MarginLog {
-  private losMs: number | null = null;
-  private samples: MarginSample[] = [];
+  private losMs: number | null;
+  private samples: MarginSample[];
+
+  constructor(saved?: MarginLogSnapshot) { this.losMs = saved?.losMs ?? null; this.samples = saved?.samples.map((s) => ({ ...s })) ?? []; }
+
+  snapshot(): MarginLogSnapshot { return { losMs: this.losMs, samples: this.samples.map((s) => ({ ...s })) }; }
 
   add(pass: Pass, sample: MarginSample) {
     if (!this.has(pass)) { this.losMs = pass.losMs; this.samples = []; }
