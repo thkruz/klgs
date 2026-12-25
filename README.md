@@ -183,7 +183,7 @@ The sites belong to the ground, not to a spacecraft. Each dish follows one space
 
 ## Contact schedulers from ootk
 
-ootk 9 keeps the orbit and visibility math and drops its two schedulers. They are here now, with the same names, options and results as in ootk 8.5.0. No option was dropped. The npm package will be `@thkruz/klgs-passes`, see the [README](packages/passes/README.md); it is not released yet. `node tools/build-passes-npm.mjs --check` builds it and tries it in an empty project.
+ootk 9 keeps the orbit and visibility math and drops its two schedulers. They are here now, with the same names, options and results as in ootk 8.5.0. No option was dropped. On npm it is [`@thkruz/klgs-passes`](https://www.npmjs.com/package/@thkruz/klgs-passes), see the [README](packages/passes/README.md). `node tools/build-passes-npm.mjs --check` builds the package and tries it in an empty project. The workflow `release-passes.yml` publishes it.
 
 There is one contact scheduler with two ways to choose:
 
