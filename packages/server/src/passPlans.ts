@@ -23,10 +23,15 @@ export interface PassPlansHost {
   record?(commandId: number): Pick<CommandRecord, 'stage' | 'reason' | 'link' | 'sends'> | undefined;
 }
 export interface Pass extends PassWindow { id: string }
-/** [sent] has every id that was tried. [results] is missing in older files. */
-interface Known { window: PassWindow; sent: number[]; results?: PlanCommandResult[] }
+/**
+ * [sent] has every id that was tried. [results] is missing in older files. [earlier] has the tries from before a new schedule or time cleared
+ * the results: each is replaced as soon as its planned command goes out again.
+ */
+interface Known { window: PassWindow; sent: number[]; results?: PlanCommandResult[]; earlier?: { id: number; commandId: number }[] }
 
-const copy = (k: Known): Known => ({ window: { ...k.window }, sent: [...k.sent], results: k.results?.map((r) => ({ ...r })) ?? [] });
+const copy = (k: Known): Known => ({ window: { ...k.window }, sent: [...k.sent], results: k.results?.map((r) => ({ ...r })) ?? [], ...(k.earlier?.length ? { earlier: k.earlier.map((e) => ({ ...e })) } : {}) });
+/** Nothing counts as sent anymore. */
+const cleared = (k: Known): Known => ({ window: k.window, sent: [], results: [], earlier: [...(k.earlier ?? []), ...(k.results ?? []).map(({ id, commandId }) => ({ id, commandId }))] });
 /** The planned commands that count as sent. */
 const counted = (k: Known | undefined): number[] => k?.sent.filter((id) => !k.results?.some((r) => r.id === id && (r.result === 'rejected' || r.result === 'failed'))) ?? [];
 
@@ -107,8 +112,8 @@ export class PassPlans<C extends CommandHeader> {
     if (found && 'id' in found) {
       const k = this.known.get(found.passId)!;
       k.sent = [...k.sent.filter((id) => id !== found.id), found.id];
-      const last = k.results?.find((r) => r.id === found.id);
-      if (commandId !== undefined && last && last.commandId !== commandId) this.replaced.add(last.commandId);
+      if (commandId !== undefined) for (const r of [...(k.earlier ?? []), ...(k.results ?? [])]) if (r.id === found.id && r.commandId !== commandId) this.replaced.add(r.commandId);
+      if (commandId !== undefined) k.earlier = k.earlier?.filter((r) => r.id !== found.id);
       if (commandId !== undefined) k.results = [...(k.results ?? []).filter((r) => r.id !== found.id), { id: found.id, commandId, result: 'sent' }];
     }
     return found;
@@ -146,7 +151,7 @@ export class PassPlans<C extends CommandHeader> {
     for (const passId of this.plans.passIds()) {
       const pass = passes.find((p) => p.id === passId);
       if (timeMoved) { this.moved(passId, pass); continue; }
-      if (pass) { this.known.set(passId, { window: { startMs: pass.startMs, endMs: pass.endMs }, sent: [], results: [] }); continue; }
+      if (pass) { this.known.set(passId, { ...cleared(this.known.get(passId) ?? { window: pass, sent: [] }), window: { startMs: pass.startMs, endMs: pass.endMs } }); continue; }
       const plan = this.plans.archive(passId);
       if (plan) gone.push(plan);
       this.known.delete(passId);
@@ -162,7 +167,7 @@ export class PassPlans<C extends CommandHeader> {
     const known = this.known.get(passId); if (!known) return;
     // The schedule can start inside a pass and then holds only the rest of it.
     if (pass) known.window = { startMs: Math.min(pass.startMs, known.window.startMs), endMs: Math.max(pass.endMs, known.window.endMs) };
-    if (this.host.now() < known.window.startMs) { known.sent = []; known.results = []; }
+    if (this.host.now() < known.window.startMs) this.known.set(passId, cleared(known));
   }
 
   /** A plan with its whole record, the planned commands that count as sent, and what became of each tried one. */

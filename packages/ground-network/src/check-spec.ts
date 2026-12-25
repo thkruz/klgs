@@ -5,8 +5,10 @@ export const isIp = (text: string): boolean => IP.test(text);
 /** The first three numbers of an address. */
 export const network = (ip: string): string => ip.slice(0, ip.lastIndexOf('.'));
 
+/** A longer delay than a day is a mistake, and a number near the limit of a double would stop the link for good. */
+const MAX_DELAY_MS = 86_400_000;
 export const isLinkQuality = ({ latencyMs, jitterMs = 0, loss = 0 }: LinkQuality): boolean =>
-  [latencyMs, jitterMs].every((x) => Number.isFinite(x) && x >= 0) && loss >= 0 && loss <= 1;
+  [latencyMs, jitterMs].every((x) => x >= 0 && x <= MAX_DELAY_MS) && loss >= 0 && loss <= 1;
 
 /** Throws a RangeError for a network that cannot work. */
 export function checkSpec(spec: NetworkSpec): void {

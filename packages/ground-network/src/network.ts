@@ -121,7 +121,7 @@ export class GroundNetwork {
     if (!up) this.s.cut.push(key);
   }
 
-  /** Changes the delay and loss of the link between two sites, both ways, or with null goes back to the description. Packets already past the router keep their time. */
+  /** Changes the delay and loss of the link between two sites, both ways, or with null goes back to the description. Packets already past the router keep their time, and later ones never overtake them. */
   setLinkQuality(a: string, b: string, quality: LinkQuality | null): void {
     const key = linkKey(a, b), { [key]: _, ...others } = this.s.quality ?? {};
     if (!this.links.has(key)) throw new RangeError(`no link between ${a} and ${b}`);

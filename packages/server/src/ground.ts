@@ -574,8 +574,8 @@ export class Ground implements ReplayHost {
   }
 
   /** A change to the findings of the analysis. Like an incident, it goes to the session log and to no console log. */
-  private handleFinding(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'finding' }>): string | null {
-    const r = this.findings.act(role, position, m, this.selected);
+  private handleFinding(role: Role, position: ConsolePosition, m: Extract<ClientMessage, { type: 'finding' }>, viewed: TargetId | null): string | null {
+    const r = this.findings.act(role, position, m, viewed);
     if ('refused' in r) {
       if (r.report) this.security(r.report);
       return r.refused;
@@ -1926,7 +1926,7 @@ export class Ground implements ReplayHost {
     // before the wall display branch, which treats what it gets as a command
     if (m.type === 'cop1' || m.type === 'linkSecurity') return this.handleLink(role, position, m, eff);
     if (m.type === 'incident') return this.handleIncident(role, position, m);
-    if (m.type === 'finding') return this.handleFinding(role, position, m);
+    if (m.type === 'finding') return this.handleFinding(role, position, m, eff ?? this.selected);
     if (m.type === 'command_plan') return this.handlePlan(role, position, m, eff);
     if (m.type === 'file_action') return this.handleFileAction(role, position, m, eff);
     if (position === 'WALL') {

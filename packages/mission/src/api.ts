@@ -139,7 +139,7 @@ export interface Finding {
   position: ConsolePosition;
   title: string;
   text: string;
-  /** The target that was selected when it was written. */
+  /** The target that its writer looked at, which can be a replay. */
   target: TargetId | null;
   /** The time that the finding is about, on the clock of the data. */
   period: { fromMs: number; toMs: number } | null;

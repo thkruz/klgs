@@ -67,7 +67,7 @@ describe('commands through the simulated ground network', () => {
     n.setLineQuality({ latencyMs: 1500 }); expect(n.lineQuality).toEqual({ latencyMs: 1500, jitterMs: 3, loss: 0 });
     r.say(PING); r.run(1000); expect(r.ops()).toEqual([]); r.run(9000); expect(r.ops()).toEqual([OPCODE.PING]);
     n.setLineQuality({ latencyMs: 20, loss: 0.3 }); r.say(SAFE); r.run(15_000); expect(r.ops()).toEqual([OPCODE.PING, OPCODE.SET_MODE]);
-    expect(() => n.setLineQuality({ loss: 2 })).toThrow(RangeError); expect(n.lineQuality.loss).toBe(0.3);
+    for (const bad of [{ loss: 2 }, { latencyMs: 5001 }, { latencyMs: 4000, jitterMs: 1001 }, { latencyMs: NaN }]) expect(() => n.setLineQuality(bad)).toThrow(RangeError); expect(n.lineQuality.loss).toBe(0.3);
     n.setLineQuality({ loss: 1 }); r.say(PING); r.run(25_000); n.setLineQuality({ loss: 0 }); r.run(60_000); expect(r.ops()).toHaveLength(2);
   });
   it('goes on when the clock of the computer is set back', () => {

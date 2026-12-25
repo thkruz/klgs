@@ -170,8 +170,10 @@ export class CommandNetwork {
   setLine(up: boolean) { this.net.setLink('control', 'station', up); this.lineUp = up; }
   get line(): boolean { return this.lineUp; }
 
+  /** Longest delay of the line, with its random part. After it is made shorter, what is on the way still arrives first, so a longer one would block the line. */
+  static readonly MAX_LINE_DELAY_MS = 5000;
   /** The delay of the line one way, how much more a packet can take, and the part of the packets that it loses. A command that arrives too late is dropped as after a cut. */
-  setLineQuality(q: Partial<LineQuality>) { const now = { ...this.quality, ...q }; this.net.setLinkQuality('control', 'station', now); this.quality = now; }
+  setLineQuality(q: Partial<LineQuality>) { const now = { ...this.quality, ...q }; if (now.latencyMs + now.jitterMs > CommandNetwork.MAX_LINE_DELAY_MS) throw new RangeError(`a delay of at most ${CommandNetwork.MAX_LINE_DELAY_MS} ms`); this.net.setLinkQuality('control', 'station', now); this.quality = now; }
   get lineQuality(): LineQuality { return { ...this.quality }; }
 
   /** Switches a machine off or on. */
