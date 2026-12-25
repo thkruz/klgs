@@ -1,9 +1,12 @@
-import type { NetworkSpec } from './types';
+import type { LinkQuality, NetworkSpec } from './types';
 
 const IP = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!$)|$)){4}$/;
 export const isIp = (text: string): boolean => IP.test(text);
 /** The first three numbers of an address. */
 export const network = (ip: string): string => ip.slice(0, ip.lastIndexOf('.'));
+
+export const isLinkQuality = ({ latencyMs, jitterMs = 0, loss = 0 }: LinkQuality): boolean =>
+  [latencyMs, jitterMs].every((x) => Number.isFinite(x) && x >= 0) && loss >= 0 && loss <= 1;
 
 /** Throws a RangeError for a network that cannot work. */
 export function checkSpec(spec: NetworkSpec): void {
@@ -30,6 +33,6 @@ export function checkSpec(spec: NetworkSpec): void {
   for (const l of spec.links ?? []) {
     for (const id of l.between) if (!sites.has(id)) fail(`link to an unknown site: ${id}`);
     if (l.between[0] === l.between[1]) fail(`link from ${l.between[0]} to itself`);
-    if (![l.latencyMs, l.jitterMs ?? 0].every((x) => Number.isFinite(x) && x >= 0) || !((l.loss ?? 0) >= 0 && (l.loss ?? 0) <= 1)) fail(`bad delay or loss on link ${l.between.join(' - ')}`);
+    if (!isLinkQuality(l)) fail(`bad delay or loss on link ${l.between.join(' - ')}`);
   }
 }

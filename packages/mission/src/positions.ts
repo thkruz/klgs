@@ -40,8 +40,12 @@ export function onlyObserves(role: Role, position: PositionId | 'WALL'): boolean
 export const mayHoldCommands = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'CYBER');
 /** Who may open a security incident, link events to it and close it. */
 export const mayManageIncidents = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'CYBER');
-/** Who may add a note to a security incident. */
+/** Who may add a note to a security incident, and say who handles it. */
 export const mayNoteIncidents = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'CYBER' || position === 'FLIGHT');
+/** Who may write a finding of the analysis, and withdraw it. */
+export const mayWriteFindings = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'ANALYSIS');
+/** Who confirms that a finding was read. */
+export const mayAcknowledgeFindings = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'FLIGHT');
 /** Who may switch the ground station's transmit chain and move its dish. */
 export const mayOperateStation = (role: Role, position: PositionId | 'WALL') => position !== 'WALL' && (role === 'instructor' || position === 'FLIGHT' || position === 'COMMS');
 /** Who may send a single command through a hold. */

@@ -62,6 +62,14 @@ describe('commands through the simulated ground network', () => {
     const r = rig(true); r.run(1000); r.g.network!.setLine(false); r.say(SAFE); r.run(4000); r.g.network!.setLine(true); r.run(15_000);
     expect(r.ops()).toEqual([OPCODE.SET_MODE]);
   });
+  it('carries commands later over a slow line, and repeats what a bad line loses', () => {
+    const r = rig(true), n = r.g.network!; r.run(1000);
+    n.setLineQuality({ latencyMs: 1500 }); expect(n.lineQuality).toEqual({ latencyMs: 1500, jitterMs: 3, loss: 0 });
+    r.say(PING); r.run(1000); expect(r.ops()).toEqual([]); r.run(9000); expect(r.ops()).toEqual([OPCODE.PING]);
+    n.setLineQuality({ latencyMs: 20, loss: 0.3 }); r.say(SAFE); r.run(15_000); expect(r.ops()).toEqual([OPCODE.PING, OPCODE.SET_MODE]);
+    expect(() => n.setLineQuality({ loss: 2 })).toThrow(RangeError); expect(n.lineQuality.loss).toBe(0.3);
+    n.setLineQuality({ loss: 1 }); r.say(PING); r.run(25_000); n.setLineQuality({ loss: 0 }); r.run(60_000); expect(r.ops()).toHaveLength(2);
+  });
   it('goes on when the clock of the computer is set back', () => {
     const r = rig(true); r.run(1000); r.setClock(-3_600_000); r.g.networkTick(); r.say(SAFE); r.run(1000); expect(r.sent.some((c) => c.opcode === OPCODE.SET_MODE)).toBe(true);
   });
