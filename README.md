@@ -50,6 +50,22 @@ Only one server can use a sessions folder. A lock file with the process number k
 
 Set `KLSAT_NETWORK=1` to send commands through a simulated ground network: signed bundles over TCPCL with TLS to the station, then LTP to the uplink. Instructor commands, the schedule upload and the contact handshake do not use it: a schedule sent right after a command can arrive first, and a RELEASE waits until the commands before it are up. A command is lost when the craft connected again while it was on its way. `/api/network/capture?pos=CYBER` gives the traffic as a PCAPNG file for Wireshark; add `&keys=1` for a file that can be decrypted, or `&site=control` or `&site=station` for one site. The bundle logs are in `bundles.jsonl` in the session folder. After a restart the network starts empty: a command that was still on its way is lost and shows no answer.
 
+## Mutation testing
+
+Run `npm run mutate` from the repository root after `npm run check`. Stryker uses Vitest and per-test coverage. The full run includes package and mission sources, mission procedures, command-line scripts and repository tools. Test fixtures and test files serve as inputs. Vitest resolves workspace imports inside the sandbox so a test in one package can detect a change in another.
+
+The Reed–Solomon speed benchmark runs under ordinary Vitest only. The first mutation run can take many hours. The full HTML and JSON results go to `reports/mutation/`. Stryker reuses `reports/stryker-incremental.json` on later runs. Use `npm run mutate -- --force` for a fresh baseline. Read the initial test count and check for runtime errors and timeouts before interpreting the score. A timeout can reflect a loop or an expensive simulation. A surviving change may be equivalent for all valid inputs.
+
+For independent workspace reports, run `npm run mutate:workspaces`. Pass workspace paths to limit the run, for example `npm run mutate:workspaces -- packages/payload packages/host`. Each run uses only that workspace's tests. Reports and incremental state are under `reports/workspaces/<workspace path>/`. The server group also includes repository tools. Workspace results can differ from the full run because other packages may exercise the same code.
+
+For a focused check, use a separate incremental file and report to the terminal so the full results stay intact.
+
+```sh
+npm run mutate -- --mutate packages/passes/src/conflicts.ts --incrementalFile reports/conflicts.json --reporters clear-text
+```
+
+To restrict the test set, set `KLGS_MUTATION_TESTS` to a comma-separated list of Vitest include globs for that command. Use a separate incremental file for each selection. This keeps static mutants active while modules load. Stryker 10.2 with `--testFiles` can activate them after imports. For diagnostics, `KLGS_MUTATION_TRACE` accepts an absolute path to a local file and appends a JSON line for each completed test module.
+
 ## Import rules
 
 `npm run check:imports` enforces these:

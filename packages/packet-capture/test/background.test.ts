@@ -25,6 +25,13 @@ describe('ntp', () => {
     expect(ntpTimestamp(second / 2n).toString(16)).toBe('83aa7e8080000000');
     expect(ntpTimestamp(2_085_978_496n * second)).toBe(0n); // 2036-02-07 06:28:16 UTC, start of the next era.
   });
+  it('accepts stratum 15 and preserves all four reference octets', () => {
+    const options = { request: ntpRequest(0n), receiveNs: 20n * second, transmitNs: 21n * second, referenceIp: '192.0.2.255' };
+    const response = ntpResponse({ ...options, stratum: 15 });
+    expect(response[1]).toBe(15);
+    expect(hex(response.subarray(12, 16))).toBe('c00002ff');
+    for (const stratum of [1, 16]) expect(() => ntpResponse({ ...options, stratum })).toThrow('stratum');
+  });
   it('builds a client request and the server response', () => {
     const request = ntpRequest(100n * second);
     expect(hex(request)).toBe(`23${'00'.repeat(39)}83aa7ee400000000`);

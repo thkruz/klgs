@@ -33,13 +33,13 @@ const NOMINAL: CommandMessage = { type: 'command', name: 'SET_MODE', mode: 1 };
 const SAFE: CommandMessage = { type: 'command', name: 'SET_MODE', mode: 0, confirmed: true };
 
 interface Saved { commanding: CommandingSnapshot<TestCommand>; queue: QueueSnapshot }
-function rig(o: { contact?: boolean; saved?: Saved; t?: number } = {}) {
+function rig(o: { contact?: boolean; saved?: Saved; t?: number; resendRefusal?: string; minimalHost?: boolean } = {}) {
   const h = {
-    t: o.t ?? 1000, wall: 0, id: o.saved ? 80 : 50, fresh: true, progress: null as number | null, sent: [] as TestCommand[], events: [] as QueueEvent[], onSend: () => {},
+    t: o.t ?? 1000, wall: 0, id: o.saved ? 80 : 50, fresh: true, linkWait: null as string | null, progress: null as number | null, sent: [] as TestCommand[], events: [] as QueueEvent[], onSend: () => {},
     link: { disabled: null, connected: true, linkMode: 'MISSION', inContact: o.contact ?? true } as CommandLink,
   };
-  const c = new Commanding<TestCommand>('sim', set, { now: () => h.t, nextId: () => h.id++, link: () => h.link, send: (_bytes, cmd) => { h.sent.push(cmd); h.onSend(); }, event: () => {} }, o.saved?.commanding);
-  const q = new CommandQueue<TestCommand>(set, c, { now: () => h.t + h.wall, clock: () => h.t, link: () => h.link, fresh: () => h.fresh, progressAt: () => h.progress, event: (e) => { h.events.push(e); } }, o.saved?.queue);
+  const c = new Commanding<TestCommand>('sim', o.resendRefusal ? { ...set, resendAuthority: () => o.resendRefusal! } : set, { now: () => h.t, nextId: () => h.id++, link: () => h.link, send: (_bytes, cmd) => { h.sent.push(cmd); h.onSend(); }, event: () => {} }, o.saved?.commanding);
+  const q = new CommandQueue<TestCommand>(set, c, { now: () => h.t + h.wall, clock: () => h.t, link: () => h.link, fresh: () => h.fresh, ...(o.minimalHost ? {} : { linkWait: () => h.linkWait, progressAt: () => h.progress }), event: (e) => { h.events.push(e); } }, o.saved?.queue);
   const add = (command: CommandMessage, expiresInS?: number, position: ConsolePosition = 'FLIGHT', role: Role = 'operator') => q.act(role, position, { type: 'command_queue', action: 'add', command, expiresInS });
   const act = (action: 'resume' | 'skip' | 'clear' | 'pause', position: ConsolePosition = 'FLIGHT') => q.act('operator', position, { type: 'command_queue', action });
   const answer = (stage: string, reason: string | null = null, commandId = h.sent.at(-1)!.commandId) => { c.verify({ commandId, stage, reason, duplicate: reason === 'DUPLICATE', payloadText: null }); };
@@ -87,12 +87,14 @@ describe('queueing a command', () => {
   it('refuses the commands of the instructor from everybody, and does not name them', () => {
     const { h, q, add } = rig(); const gps: CommandMessage = { type: 'command', name: 'SET_GPS', gpsReal: true, gpsReceiver: true };
     expect(add(gps)).toBe('instructor commands cannot be queued'); expect(add(gps, undefined, 'FLIGHT', 'instructor')).toBe('instructor commands cannot be queued');
+    expect(h.events.map((e) => e.rule)).toEqual(['authority', 'target']);
     expect(q.view().entries).toEqual([]); expect(JSON.stringify(h.events)).not.toMatch(/SET_GPS/u);
   });
   it('refuses what is no command', () => {
-    const { q, add } = rig();
+    const { h, q, add } = rig();
     expect(add({ type: 'poll' } as never)).toBe('not a command'); expect(add(undefined as never)).toBe('not a command'); expect(add('PING' as never)).toBe('not a command');
     expect(q.act('operator', 'FLIGHT', { type: 'command_queue', action: 'explode' } as never)).toBe('bad arguments');
+    expect(h.events.map((e) => e.rule)).toEqual(Array(4).fill('arguments'));
   });
   it('has a maximum length', () => {
     const { q, add } = rig({ contact: false });
@@ -153,6 +155,8 @@ describe('sending from the queue', () => {
     const saved = { commanding: c.snapshot(), queue: q.snapshot() }; saved.queue.entries[0].position = 'EPS';
     const b = rig({ saved }); b.q.tick();
     expect(b.h.sent).toEqual([]); expect(b.q.view()).toMatchObject({ paused: { reason: 'CAPTURE was refused: not at EPS', role: null }, entries: [{ state: 'refused' }] });
+    expect(b.act('resume')).toBeNull();
+    expect(b.q.view().entries[0]).toMatchObject({ state: 'queued', commandId: null, sentAtMs: null, reason: null });
   });
   it('is already marked as sent while the bytes go out', () => {
     const { h, q, add } = rig(); let state = '';
@@ -235,6 +239,7 @@ describe('changing the queue', () => {
     expect(remove(2)).toBeNull(); expect(names()).toEqual(['PING', 'SET_MODE']);
     expect(h.events.slice(3)).toEqual([expect.objectContaining({ action: 'move', id: 3, from: 2, to: 0 }), expect.objectContaining({ action: 'move', from: 0, to: 2 }), expect.objectContaining({ action: 'remove', name: 'CAPTURE', position: 'FLIGHT' })]);
     for (const to of [-1, 2, 0.5, NaN, '0' as never]) expect(move(1, to)).toBe('bad arguments');
+    expect(h.events.at(-1)).toMatchObject({ refused: 'bad arguments', rule: 'arguments' });
     expect(move(99, 0)).toBe('no such command in the queue'); expect(remove(99)).toBe('no such command in the queue');
   });
   it('leaves a command that is out or has failed in its place', () => {
@@ -297,5 +302,201 @@ describe('what a queue action means for security', () => {
     const { h, add } = rig(); add(CAPTURE, undefined, 'EPS'); add({ type: 'command', name: 'SET_GPS' }); add({ type: 'command', name: 'SET_MODE' }); add(PING);
     expect(h.events.map((e) => queueReport(e, 'sim')?.text ?? null)).toEqual(['Tried the queue action add on CAPTURE without the authority', 'Tried the queue action add on an instructor command without the authority', null, null]);
     expect(queueReport(h.events[0], 'sim')).toMatchObject({ kind: 'authority_refused', source: 'operator at EPS' });
+  });
+});
+
+describe('queue decisions between ticks', () => {
+  it('processes a completion before clearing and counts only the unsent command', () => {
+    const { add, q, answer, act, h } = rig();
+    add(CAPTURE); add(PING); q.tick();
+    answer('completed');
+    expect(act('clear')).toBeNull();
+    expect(q.view().entries).toEqual([]);
+    expect(h.events.slice(-2)).toMatchObject([{ action: 'done', commandId: 50 }, { action: 'clear', count: 1 }]);
+  });
+
+  it('keeps the in-flight entry out of the authority check for clearing later entries', () => {
+    const { add, q, act, h, names } = rig();
+    add(CAPTURE); add(PING); q.tick();
+    expect(act('clear', 'EPS')).toBeNull();
+    expect(names()).toEqual(['CAPTURE']);
+    expect(h.events.at(-1)).toMatchObject({ count: 1, position: 'EPS' });
+  });
+
+  it('checks move authority only for entries whose position changes', () => {
+    const { add, move, q } = rig();
+    add(CAPTURE); add(PING); add(PING); add(CAPTURE);
+    expect(move(2, 2, 'EPS')).toBeNull();
+    expect(q.view().entries.map((e) => e.id)).toEqual([1, 3, 2, 4]);
+    expect(move(2, 0, 'EPS')).toBe('not at EPS');
+    expect(move(3, 3, 'EPS')).toBe('not at EPS');
+  });
+
+  it('records the reason for an operator pause and describes the resumed head', () => {
+    const { q, add, act, h } = rig();
+    add(PING);
+    expect(q.act('operator', 'COMMS', { type: 'command_queue', action: 'pause', reason: 'antenna handoff' })).toBeNull();
+    expect(h.events.at(-1)).toMatchObject({ action: 'pause', reason: 'antenna handoff' });
+    expect(act('resume')).toBeNull();
+    expect(h.events.at(-1)).toMatchObject({ action: 'resume', id: 1, name: 'PING' });
+    act('pause');
+    expect(q.view().paused?.reason).toBe('paused by an operator');
+    expect(h.events.at(-1)).toMatchObject({ reason: null });
+  });
+
+  it('resets a rejection immediately on resume and omits the NONE reason', () => {
+    const { add, q, answer, act } = rig();
+    add(PING); q.tick(); answer('rejected', 'NONE'); q.tick();
+    expect(q.view().paused?.reason).toBe('PING was rejected');
+    expect(act('resume')).toBeNull();
+    expect(q.view().entries[0]).toMatchObject({ state: 'queued', commandId: null, sentAtMs: null, reason: null });
+  });
+
+  it('does not expire an unanswered command during the automatic pause', () => {
+    const { add, q, h, act, actions } = rig();
+    add(PING, 10); q.tick(); h.t += NO_RESPONSE_MS + 1; q.tick();
+    expect(q.view().entries[0]?.state).toBe('unanswered');
+    expect(act('resume')).toBeNull();
+    q.tick();
+    expect(actions().slice(-2)).toEqual(['resume', 'expire']);
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('marks a resend and keeps an operator pause when a late completion arrives', () => {
+    const { add, q, h, act, answer } = rig();
+    add(PING); q.tick(); h.t += NO_RESPONSE_MS + 1; q.tick();
+    act('resume'); q.tick();
+    expect(h.events.at(-1)).toMatchObject({ action: 'send', resend: true, commandId: 50 });
+    act('pause'); answer('completed'); q.tick();
+    expect(q.view().paused).toMatchObject({ role: 'operator', reason: 'paused by an operator' });
+  });
+
+  it('keeps the operator pause when a timeout is followed by a late answer', () => {
+    const { add, q, h, act, answer } = rig();
+    add(PING); q.tick(); act('pause');
+    h.t += NO_RESPONSE_MS + 1; q.tick();
+    expect(q.view().entries[0]?.state).toBe('unanswered');
+    answer('completed'); q.tick();
+    expect(q.view().paused).toMatchObject({ role: 'operator', reason: 'paused by an operator' });
+  });
+
+  it('handles a late completion after resume and before the retry tick', () => {
+    const { add, q, h, act, answer } = rig();
+    add(PING); q.tick(); h.t += NO_RESPONSE_MS + 1; q.tick();
+    expect(act('resume')).toBeNull();
+    answer('completed'); q.tick();
+    expect(q.view()).toMatchObject({ entries: [], paused: null });
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('keeps a missing log record unanswered instead of sending a new command', () => {
+    const a = rig();
+    a.add(PING); a.q.tick();
+    const saved = a.saved();
+    saved.commanding.records = [];
+    saved.commanding.sent = [];
+    const b = rig({ saved });
+    expect(b.act('resume')).toBeNull();
+    b.q.tick();
+    expect(b.h.sent).toEqual([]);
+    expect(b.q.view()).toMatchObject({
+      paused: { reason: 'PING cannot be sent again, the command log no longer has it' },
+      entries: [{ state: 'unanswered', commandId: 50 }],
+    });
+  });
+
+  it('updates an automatic timeout pause when the rejection arrives late', () => {
+    const { q, add, h, answer } = rig();
+    add(CAPTURE); q.tick(); h.t += NO_RESPONSE_MS + 1; q.tick();
+    answer('rejected', 'WRONG_MODE'); q.tick();
+    expect(q.view()).toMatchObject({
+      paused: { role: null, reason: 'CAPTURE was rejected (WRONG_MODE)' },
+      entries: [{ state: 'rejected' }],
+    });
+  });
+
+  it('waits for the host link even with fresh state and contact', () => {
+    const { q, add, h } = rig();
+    h.linkWait = 'antenna moving';
+    add(PING); q.tick();
+    expect(q.view().waitingFor).toBe('antenna moving');
+    expect(h.sent).toEqual([]);
+    h.linkWait = null; q.tick();
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('keeps an unanswered command paused if permission to resend changed', () => {
+    const { q, add, h, act } = rig({ resendRefusal: 'permission changed' });
+    add(PING); q.tick(); h.t += NO_RESPONSE_MS + 1; q.tick();
+    expect(act('resume')).toBeNull();
+    q.tick();
+    expect(h.sent).toHaveLength(1);
+    expect(q.view()).toMatchObject({
+      paused: { reason: 'PING was not sent again: permission changed' },
+      entries: [{ state: 'unanswered', commandId: 50 }],
+    });
+  });
+
+  it('keeps the wall read-only for a saved command the current mission no longer recognizes', () => {
+    const a = rig();
+    a.add(PING);
+    const saved = a.saved();
+    saved.queue.entries[0].message = { type: 'poll' };
+    const b = rig({ saved });
+    expect(b.remove(1, 'WALL')).toBe('the wall display is read-only');
+    expect(b.h.events.at(-1)).toMatchObject({ rule: 'authority' });
+    expect(b.remove(1)).toBeNull();
+  });
+
+  it('times out normally without optional link and progress hooks', () => {
+    const { add, q, h } = rig({ minimalHost: true });
+    add(PING); q.tick();
+    expect(h.sent).toHaveLength(1);
+    h.t += NO_RESPONSE_MS + 1; q.tick();
+    expect(q.view().entries[0]?.state).toBe('unanswered');
+  });
+
+  it('uses progress newer than the last acknowledgement to extend the wait', () => {
+    const { add, q, h, answer } = rig();
+    add(CAPTURE); q.tick(); answer('accepted'); q.tick();
+    h.t += 15_000;
+    h.progress = h.t;
+    h.t += NO_RESPONSE_MS;
+    q.tick();
+    expect(q.view().paused).toBeNull();
+    h.t++; q.tick();
+    expect(q.view().paused?.reason).toBe('CAPTURE got no final answer in 20 s');
+  });
+
+  it('records a refusal if a saved command is no longer recognized at transmission', () => {
+    const a = rig();
+    a.add(PING);
+    const saved = a.saved();
+    saved.queue.entries[0].message = { type: 'poll' };
+    const b = rig({ saved });
+    b.q.tick();
+    expect(b.h.sent).toEqual([]);
+    expect(b.q.view()).toMatchObject({
+      paused: { reason: 'PING was refused: not a command' },
+      entries: [{ state: 'refused', commandId: null }],
+    });
+  });
+
+  it('never guesses a missing command number from an older or differently named record', () => {
+    const a = rig();
+    a.add(PING); a.q.tick();
+    const saved = a.saved();
+    saved.queue.entries[0].commandId = null;
+    const record = saved.commanding.records[0];
+    saved.commanding.records = [
+      { ...record, issuedAtMs: record.issuedAtMs - 1 },
+      { ...record, name: 'CAPTURE', commandId: 51 },
+    ];
+    const b = rig({ saved, t: 5000 });
+    b.q.tick();
+    expect(b.h.events[0]).toMatchObject({ action: 'pause', commandId: null, reason: 'PING was waiting for its answer when the server stopped' });
+    expect(b.act('resume')).toBeNull();
+    b.q.tick();
+    expect(b.h.sent.map((s) => s.commandId)).toEqual([80]);
   });
 });

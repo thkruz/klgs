@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Pedestal } from '@klgs/equipment';
 import { planAzimuthTurn, unwrapAzimuth, S_BAND_LEO_STATION, withoutFading } from '../src';
 import type { GroundStationConfig } from '../src';
+import { findRise, findSet } from '../src/cable-wrap';
 import { rig, T0 } from './rig';
 
 const CODE = 'pedestal.pass-beyond-travel';
@@ -41,6 +42,18 @@ function start(predict: ReturnType<typeof pass>, azDeg?: number, config?: Ground
   const dish = () => r.station.equipmentView().dish;
   return { ...r, input, to, dish, state: () => r.station.pedestal.state };
 }
+
+describe('pass search limits', () => {
+  it('includes a set at exactly two hours', () => {
+    const end = T0 + 2 * 3_600_000;
+    expect(findSet((t) => ({ azDeg: 0, elDeg: t < end ? 1 : 0 }), T0)).toBe(end);
+  });
+
+  it('includes a rise at exactly 24 hours', () => {
+    const end = T0 + 24 * 3_600_000;
+    expect(findRise((t) => ({ azDeg: 0, elDeg: t < end ? 0 : 1 }), T0)).toBe(end);
+  });
+});
 
 describe('the turn for one pass', () => {
   const path = (...azimuths: number[]) => azimuths.map((azDeg) => ({ azDeg, elDeg: 10 }));

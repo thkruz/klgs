@@ -4,6 +4,12 @@ import type { Cbor } from '../src';
 import { hex, text, unhex } from './hex';
 
 describe('CBOR', () => {
+  it('uses the shortest width at each unsigned integer boundary', () => {
+    expect(hex(encodeCbor(255))).toBe('18ff');
+    expect(hex(encodeCbor(65535))).toBe('19ffff');
+    expect(hex(encodeCbor(4294967295))).toBe('1affffffff');
+  });
+
   // From RFC 8949 Appendix A.
   const examples: [Cbor, string][] = [
     [0, '00'], [10, '0a'], [23, '17'], [24, '1818'], [100, '1864'], [1000, '1903e8'], [1000000, '1a000f4240'], [1000000000000, '1b000000e8d4a51000'],

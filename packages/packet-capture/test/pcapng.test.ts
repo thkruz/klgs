@@ -22,6 +22,14 @@ const sample = (byteOrder: ByteOrder): CaptureSection => ({
 });
 
 describe('pcapng', () => {
+  it('recovers a single name byte from a capture missing its terminating zero', () => {
+    // A five-byte IPv4 record followed by three padding bytes and the end record.
+    const file = hex(`
+      0a0d0d0a 0000001c 1a2b3c4d 0001 0000 ffffffffffffffff 0000001c
+      00000004 0000001c 0001 0005 c0000201 61000000 0000 0000 0000001c`);
+    expect(readPcapng(file)[0]!.names).toEqual([{ ip: '192.0.2.1', names: ['a'] }]);
+  });
+
   it.each(['little', 'big'] as const)('writes and reads back in %s-endian order', (order) => {
     const [s, ...rest] = readPcapng(writePcapng(sample(order)));
     expect(rest).toEqual([]);

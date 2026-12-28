@@ -37,7 +37,13 @@ describe('channel', () => {
     expect(flipBits(data, 0, seeded(1))).toEqual(data);
     expect(flipBits(data, 1, seeded(1))).toEqual(Uint8Array.of(0xf0, 0x0f));
     expect(flipBits(data, 1e-12, () => 0.999999)).toEqual(data);
-    expect(() => flipBits(data, -0.1, seeded(1))).toThrow(LinkCodingError);
-    expect(() => flipBits(data, NaN, seeded(1))).toThrow(LinkCodingError);
+    // Invalid inputs must fail before drawing a gap. A negative probability
+    // can otherwise make the bit index run backwards indefinitely.
+    const unexpectedDraw = (): never => { throw new Error('unexpected random draw'); };
+    for (const p of [-0.1, 1.1, NaN]) {
+      const invalid = () => flipBits(data, p, unexpectedDraw);
+      expect(invalid).toThrow(LinkCodingError);
+      expect(invalid).toThrow(expect.objectContaining({ code: 'parameter', message: expect.stringContaining('probability') }));
+    }
   });
 });

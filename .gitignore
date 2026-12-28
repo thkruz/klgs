@@ -11,3 +11,7 @@ packages/server/schedules/endurance*.json
 # local notes, never public
 PROJECT_STATE.md
 AGENTS.local.md
+
+# Stryker sandboxes and mutation reports
+.stryker-tmp/
+/reports/

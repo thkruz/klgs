@@ -107,6 +107,14 @@ describe('frames', () => {
 });
 
 describe('messages', () => {
+  it('accepts both carrier limits and a lossless line', () => {
+    const radio = {
+      ...craft, lineLossDb: 0,
+      downlink: { ...craft.downlink, frequencyHz: 100e6 },
+      uplink: { ...craft.uplink, frequencyHz: 50e9 },
+    };
+    expect(parseCraftRadio(radio)).toEqual(radio);
+  });
   it('refuses radios and states that make no sense', () => {
     expect(parseCraftRadio(craft)).toEqual(craft);
     for (const bad of [undefined, {}, { ...craft, antennas: [] }, { ...craft, lineLossDb: -1 }, { ...craft, downlink: { ...craft.downlink, powerW: 0 } }, { ...craft, downlink: { ...craft.downlink, frequencyHz: 2e12 } }, { ...craft, uplink: { ...craft.uplink, frequencyHz: 1 } }, { ...craft, antennas: [{ ...craft.antennas[0], boresight: [0, 0, 2] }] }, { ...craft, antennas: [{ ...craft.antennas[0], beamwidthDeg: 1e-300 }] }]) expect(parseCraftRadio(bad)).toBeNull();

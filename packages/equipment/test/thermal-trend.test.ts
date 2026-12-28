@@ -12,6 +12,22 @@ function run(log: ThermalTrendLog, fromMs: number, seconds: number, startC: numb
 }
 
 describe('ThermalTrendLog short-window trend', () => {
+  it('keeps the window boundary, ignores duplicate times and clears on restart', () => {
+    const log = new ThermalTrendLog(2, 4);
+    log.record(0, 10);
+    log.record(1999, 98);
+    log.record(2000, 12);
+    log.record(2000, 99);
+    log.record(4000, 14);
+    expect(log.samples.map((s) => s.celsius)).toEqual([10, 12, 14]);
+    expect(log.readingMinutesAgo(5 / 60)).toBe(10);
+    expect(log.readingMinutesAgo(5.1 / 60)).toBeNull();
+    log.record(6000, 16);
+    expect(log.samples.map((s) => s.celsius)).toEqual([12, 14, 16]);
+    log.record(100, 20);
+    expect(log.samples).toEqual([{ tMs: 100, celsius: 20 }]);
+  });
+
   it('trends over the last minute, sampled every 5 s', () => {
     const log = new ThermalTrendLog();
     expect(log.trendWindowS).toBe(60);

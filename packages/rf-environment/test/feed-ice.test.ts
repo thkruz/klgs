@@ -25,6 +25,12 @@ function rig(saved?: FeedIceSaved, startMs = 0) {
   return { time, ice, step };
 }
 
+it('melts over the elapsed interval when restoring a snapshot taken at time zero', () => {
+  const { ice, step } = rig({ lossDb: 5, lastRunMs: 0 }, 2000);
+  step(1, { load: null, isHeaterOn: true, meltDbPerS: 1 });
+  expect(ice.lossDb).toBe(2);
+});
+
 const load: IceLoad = { maxDb: 6, timeConstantS: 600 };
 const unheated: FeedIceInput = { load, isHeaterOn: false, meltDbPerS: HEATER_DB_PER_S };
 

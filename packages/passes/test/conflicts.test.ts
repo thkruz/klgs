@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { passConflicts } from '../src/conflicts';
+import { passConflicts, stationConflicts } from '../src/conflicts';
 
 const pass = (aosMs: number, losMs: number, maxElevationDeg = 40) => ({ aosMs, losMs, maxElevationDeg });
+
+it('orders contacts before pairing them and reports signed gaps in seconds at the same site', () => {
+  const first = { craft: 'a', site: 'west', startMs: 1000, endMs: 6000 };
+  const overlap = { craft: 'b', site: 'west', startMs: 4000, endMs: 7000 };
+  const next = { craft: 'c', site: 'west', startMs: 8000, endMs: 9500 };
+  const other = { ...overlap, craft: 'd', site: 'east' };
+  expect(stationConflicts([next, other, overlap, first], 2)).toEqual([
+    { site: 'west', first, second: overlap, gapS: -2 },
+    { site: 'west', first: overlap, second: next, gapS: 1 },
+  ]);
+});
+
+it('orders simultaneous conflicts by the actual start of the overlap', () => {
+  const windows = passConflicts(['a', 'b', 'c', 'd'].map((craft, i) => ({ craft, passes: [pass(i * 1000, 5000)] })));
+  expect(windows.map((w) => w.fromMs)).toEqual([1000, 2000, 2000, 3000, 3000, 3000]);
+});
 
 describe('passes that need one dish at the same time', () => {
   it('gives the common time, with the spacecraft that rises first in front', () => {

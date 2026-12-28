@@ -46,6 +46,25 @@ describe('a model that follows a product', () => {
     expect([port.damageDbm, port.damageBasis]).toEqual([10, 'not-stated']);
   });
 
+  it('compares carried services as a set when merging product paths', () => {
+    const path = { from: 'Input', to: 'Output' };
+    const paths = [['dc'], ['10MHz']].map((carries) => ({ ...path, carries }));
+    expect(read({ product: PAD, paths }).paths.map((p) => p.carries)).toEqual([null, ['dc'], ['10MHz']]);
+    const duplicate = [['dc', '10MHz'], ['10MHz', 'dc']].map((carries) => ({ ...path, carries }));
+    expect(() => read({ product: PAD, paths: duplicate })).toThrow('twice');
+  });
+
+  it.each(['supplies', 'needs', 'none'])('accepts the reference clock role %s', (ref10MHz) => {
+    const model = read({ product: PAD, ports: [{ id: 'Input', ref10MHz }] });
+    expect(model.ports.find((p) => p.id === 'Input')!.ref10MHz).toBe(ref10MHz);
+  });
+
+  it('reports the field of an invalid port override', () => {
+    for (const field of ['impedanceOhm', 'levelDbm', 'transmitDbm', 'dc', 'frequencyMHz', 'damageDbm', 'damageBasis', 'mains', 'ref10MHz']) {
+      expect(() => read({ product: PAD, ports: [{ id: 'Input', [field]: false }] })).toThrow('.' + field);
+    }
+  });
+
   it('adds a path that carries something else, and keeps the signal path', () => {
     const dc = { from: 'Input', to: 'Output', carries: ['dc'] };
     const model = read({ product: PAD, paths: [dc] });

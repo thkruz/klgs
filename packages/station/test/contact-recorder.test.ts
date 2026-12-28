@@ -91,6 +91,23 @@ describe('the contact record', () => {
     ]);
   });
 
+  it('closes exactly thirty seconds after the predicted end when the signal is gone', () => {
+    const r = rig();
+    r.until(100, null); r.until(690, 5); r.until(730, null);
+    expect(r.last().open).toBe(true);
+    r.read();
+    expect(r.last().open).toBe(false);
+  });
+
+  it('keeps a contact continuous at the UTC correction and forward-step limits', () => {
+    const r = rig();
+    r.until(95, null); r.until(300, 5);
+    r.read({ nowMs: T0 + 289_000 });
+    expect(r.last()).toMatchObject({ interrupted: false, open: true });
+    r.read({ nowMs: T0 + 359_000, runMs: 301_000, signal: { marginDb: 5, carrierDbm: -105 } });
+    expect(r.last()).toMatchObject({ interrupted: false, open: true, lockedS: 264 });
+  });
+
   it('ignores a small step back of the clock', () => {
     const r = rig(); r.until(95, null); r.until(300, 5); r.skip(-3); r.until(400, 5);
     expect(r.last()).toMatchObject({ interrupted: false, open: true, lockedS: 304 });

@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { LinkFrameError, PacketExtractor, PacketSequencer, decodeSpacePacket, encodeIdlePacket, encodeSpacePacket, isIdlePacket } from '../src';
+import { LinkFrameError, PacketExtractor, PacketSequencer, decodeSpacePacket, encodeIdlePacket, encodeSpacePacket, isIdlePacket, spacePacketLength } from '../src';
 import { concat } from '../src/bytes';
 import { count, hex, random, unhex } from './util';
 
 const packet = (n: number, apid = 5) => encodeSpacePacket({ type: 0, secondaryHeader: false, apid, sequenceFlags: 3, sequenceCount: 0, data: count(n - 6) });
 
 describe('space packets', () => {
+  it('knows the full length as soon as all six header bytes arrive', () => {
+    const p = packet(37);
+    expect(spacePacketLength(p.subarray(0, 5))).toBeUndefined();
+    expect(spacePacketLength(p.subarray(0, 6))).toBe(37);
+  });
+
   it('lays out the primary header', () => {
     // 000 1 1 01010101010 | 01 00000000000101 | length 3 - 1
     const p = { type: 1 as const, secondaryHeader: true, apid: 0x2aa, sequenceFlags: 1, sequenceCount: 5, data: unhex('010203') };

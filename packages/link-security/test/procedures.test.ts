@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { EpInitiator, EpRecipient, LogTag, SecurityError, applySecurity, decodeEp, decodeFsr, encodeEp, processSecurity, type EpCommand, type EpPdu } from '../src';
+import { EpInitiator, EpRecipient, LogTag, SecurityError, applySecurity, decodeEp, decodeFsr, encodeEp, encodeFsr, isFsr, processSecurity, type EpCommand, type EpPdu } from '../src';
 import { epPdus } from './vectors';
 import { hex, mission, seeded, tc, tcHeader, tm, tmHeader, unhex } from './helpers';
+
+it('fits the maximum SPI in a four-octet report and rejects extra octets', () => {
+  const report = { alarm: false, badSequence: false, badMac: false, badSa: false, lastSpi: 0xffff, lastSequence: 7 };
+  const bytes = encodeFsr(report);
+  expect(bytes).toEqual(Uint8Array.of(0xc0, 0xff, 0xff, 7));
+  expect(isFsr(bytes)).toBe(true);
+  expect(isFsr(Uint8Array.of(...bytes, 0))).toBe(false);
+  expect(() => encodeFsr({ ...report, lastSpi: 0x10000 })).toThrow(RangeError);
+});
 
 const VIA = 2;
 const pair = () => ({ ground: new EpInitiator(mission('ground'), { random: seeded(21) }), craft: new EpRecipient(mission('craft'), { random: seeded(22), mustWork: [tc(1, 0)] }) });

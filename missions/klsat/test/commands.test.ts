@@ -11,6 +11,13 @@ const cmd = (name: string, o: object = {}) => read({ type: 'command', name, ...o
 const header = { seq: 3, utcMs: 1_700_000_000_000, commandId: 77 };
 
 describe('reading a console message', () => {
+  it('accepts the endpoints of each command field range', () => {
+    for (const engineeringIntervalS of [0, 65535]) {
+      expect(cmd('SET_MODE', { mode: 2, engineeringIntervalS, confirmed: true }).badArguments).toBe(false);
+    }
+    for (const imageId of [1, 65535]) expect(cmd('GET_IMAGE', { imageId }).badArguments).toBe(false);
+    expect(cmd('GET_IMAGE', { imageId: 65536 }).badArguments).toBe(true);
+  });
   it('every command survives the wire with its arguments', () => {
     const cases: [ReturnType<typeof read>, object, object][] = [
       [cmd('PING'), {}, { opcode: OPCODE.PING }],

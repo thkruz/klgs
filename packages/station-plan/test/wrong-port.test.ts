@@ -22,6 +22,16 @@ describe('signalAtPort', () => {
 
   const made = (over: Partial<Port>): Port => ({ ...port('etl-22460', 'Splitter input'), damageDbm: null, ...over });
 
+  it('includes both frequency and power limits in the working range', () => {
+    const p = made({ frequencyMHz: [1200, 1210], levelDbm: { min: -60, max: -20, nominal: null, basis: 'assumed' } });
+    for (const levelDbm of [-60, -20]) {
+      expect(signalAtPort(p, { ...signal, levelDbm })).toEqual({ unused: [], harm: 'none', limitDbm: -20, basis: 'assumed' });
+    }
+    for (const frequencyMHz of [[1199, 1210], [1200, 1211]] as const) {
+      expect(signalAtPort(p, { ...signal, frequencyMHz })).toMatchObject({ unused: ['frequency'], harm: 'unknown' });
+    }
+  });
+
   it('takes the working range as safe where no damage level is known, and nothing above it', () => {
     const p = made({ levelDbm: { min: -60, max: -20, nominal: null, basis: 'assumed' } });
     expect(signalAtPort(p, signal)).toEqual({ unused: [], harm: 'none', limitDbm: -20, basis: 'assumed' });

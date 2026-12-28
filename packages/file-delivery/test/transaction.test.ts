@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { CfdpError, Condition, MAX_RESEND_RANGES, MemoryStore, Receiver, Sender, bytesSource, decodePdu, encodePdu, messageToUser } from '../src';
 import type { Pdu, ReceiverSnapshot, TransactionEvent } from '../src';
+import { RangeSet } from '../src/ranges';
 import { file, hex, pair } from './util';
 import type { PairOptions } from './util';
+
+it('ignores a zero-length segment without creating an island', () => {
+  const ranges = new RangeSet();
+  ranges.add(0, 5);
+  expect(ranges.add(10, 10)).toEqual([]);
+  expect(ranges.list).toEqual([{ start: 0, end: 5 }]);
+});
 
 const of = <T extends TransactionEvent['type']>(events: TransactionEvent[], type: T) => events.filter((e): e is Extract<TransactionEvent, { type: T }> => e.type === type);
 const delivered = (p: ReturnType<typeof pair>) => {

@@ -103,3 +103,48 @@ it('paths as node:path/posix', () => {
   for (const p of ['/a/b', '/a', 'a', 'a/b/', '/', '/a/b.c/', '', '//a']) expect([p, path.basename(p)]).toEqual([p, posix.basename(p)]);
   for (const p of ['/a/b', '/a', 'a', 'a/b/', '/', '/a/b.c/', '']) expect([p, path.dirname(p)]).toEqual([p, posix.dirname(p)]);
 });
+
+describe('page filesystem boundaries', () => {
+  it('preserves the source on failed renames and distinguishes files from directories', () => {
+    page.mkdirSync('/folder');
+    page.writeFileSync('/source', 'abc');
+    expect(() => page.renameSync('/source', '/folder')).toThrow(/EISDIR.*rename/);
+    expect(() => page.renameSync('/source', '/missing/file')).toThrow(/ENOENT.*rename/);
+    expect(page.readFileSync('/source', 'utf8')).toBe('abc');
+    expect(() => page.readFileSync('/folder')).toThrow(/EISDIR/);
+    expect(() => page.writeFileSync('/folder', 'x')).toThrow(/EISDIR/);
+    expect(() => page.mkdirSync('/source/child', { recursive: true })).toThrow(/ENOTDIR/);
+    expect(page.existsSync('/source/child')).toBe(false);
+    expect(page.existsSync('/folder')).toBe(true);
+  });
+
+  it('clears an entire tree without removing its sibling or the root', () => {
+    page.mkdirSync('/data/sub', { recursive: true });
+    page.mkdirSync('/database');
+    page.writeFileSync('/data/sub/f', 'x');
+    page.rmSync('/data', { recursive: true });
+    expect(page.existsSync('/data/sub')).toBe(false);
+    expect(page.readdirSync('/')).toEqual(['database']);
+    page.rmSync('/', { recursive: true });
+    expect(page.readdirSync('/')).toEqual([]);
+    expect(page.statSync('/').isDirectory()).toBe(true);
+  });
+
+  it('invalidates open handles when a saved session replaces the files', () => {
+    page.writeFileSync('/f', 'old');
+    const fd = page.openSync('/f', 'r+');
+    const saved = page.saveFiles();
+    saved.files[0].mtimeMs = 1234;
+    page.loadFiles(saved);
+    expect(page.statSync('/f').mtimeMs).toBe(1234);
+    expect(() => page.fsyncSync(fd)).toThrow(/EBADF.*fsync/);
+    expect(() => page.writeSync(fd, 'new')).toThrow(/EBADF.*write/);
+    expect(page.readFileSync('/f', 'utf8')).toBe('old');
+  });
+
+  it('strips repeated separators around the last path component', () => {
+    expect(path.dirname('/one///two///')).toBe('/one');
+    expect(path.basename('/one///two///')).toBe('two');
+    expect(path.dirname('///')).toBe('/');
+  });
+});

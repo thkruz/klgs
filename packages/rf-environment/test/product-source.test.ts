@@ -22,6 +22,14 @@ describe('receiverCapabilities', () => {
     expect(gainStages[0]!.stepsDb!.slice(0, 3)).toEqual([0, 0.9, 1.4]);
     expect(receiverCapabilities(hackrf, { live: true, ways: ['tuner'], loss })!.sampleRatesHz).toEqual({ min: 2e6, max: 20e6 });
   });
+  it('recognizes uniform gain spacing in unsorted settings with a nonzero minimum', () => {
+    const product = structuredClone(hackrf);
+    const stepsDb = [10, 4, 7, 13];
+    product.radio!.gainStages.value = [{ name: 'amp', stepsDb }];
+    const caps = receiverCapabilities(product, { live: false, ways: ['tuner'], loss });
+    expect(caps?.gainStages).toEqual([{ name: 'amp', minDb: 4, maxDb: 13, stepDb: 3 }]);
+    expect(stepsDb).toEqual([10, 4, 7, 13]);
+  });
   it('gives nothing when a needed value is not known', () => {
     const p = structuredClone(hackrf);
     p.radio!.sampleRatesHz = { value: null, basis: 'not-stated' };
