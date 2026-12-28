@@ -23,7 +23,16 @@ it('bundles for a page without any part of Node', async () => {
   expect(Object.keys(metafile.inputs).some((f) => f.includes('@noble/ciphers'))).toBe(true);
   // A page has no Buffer and no process either, and a bundler does not report them.
   const ours = Object.keys(metafile.inputs).filter((f) => /\.ts$/.test(f) && !f.includes('node_modules'));
-  const code = (f: string) => readFileSync(resolve(f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const code = (f: string) => {
+    const source = readFileSync(resolve(f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    // Stryker injects this guarded lookup in each mutated module. Keep
+    // scanning the entire application, including other uses of process.
+    if (!process.env.STRYKER_MUTATOR_WORKER) return source;
+    return source.replace(
+      /if \(ns\.activeMutant === undefined && g\.process && g\.process\.env && g\.process\.env\.__STRYKER_ACTIVE_MUTANT__\) \{\s*ns\.activeMutant = g\.process\.env\.__STRYKER_ACTIVE_MUTANT__;\s*\}/,
+      '',
+    );
+  };
   expect(ours.length).toBeGreaterThan(50);
   expect(ours.filter((f) => /\bBuffer\b|\bprocess\.|\b__dirname\b|\bsetImmediate\b/.test(code(f)))).toEqual([]);
 });

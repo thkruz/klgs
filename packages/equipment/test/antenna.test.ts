@@ -13,6 +13,15 @@ const input = (i: Partial<AntennaRfInput> = {}): AntennaRfInput => ({ isLive: tr
 const linear: DishConfig = { ...S_BAND_LEO_3M7, polType: 'linear', xpdDb: 30 };
 const noise = { frequencyHz: F, gasAttenuationDb: 0.05 };
 
+it('includes both band edges and uses a beacon at the receive ceiling as the reference', () => {
+  const { minRxHz, maxRxHz, minTxHz, maxTxHz } = linear;
+  for (const hz of [minRxHz, maxRxHz, minTxHz, maxTxHz]) expect(dish.isDishFrequencyInRange(linear, hz)).toBe(true);
+  expect(dish.isDishFrequencyInRange(linear, minRxHz - 1)).toBe(false);
+  expect(dish.isDishFrequencyInRange(linear, maxTxHz + 1)).toBe(false);
+  expect(dish.dishReferenceHz(linear, maxRxHz)).toBe(maxRxHz);
+  expect(dish.dishReferenceHz(linear, maxRxHz + 1)).toBe((minRxHz + maxRxHz) / 2);
+});
+
 function received(antenna: Antenna, offAxisDeg = 0, c: object = {}, i: Partial<AntennaRfInput> = {}) {
   antenna.update(input({ rxArrivals: [{ carrier: carrier(c), offAxisDeg }], ...i }));
   return antenna.rxOutputs[0]!.power;

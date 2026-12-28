@@ -7,6 +7,15 @@ import { bytes, chain, KEY, START } from './chain';
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
 describe('planned uplink', () => {
+  it('drops a bundle at the forwarding station when the first hop used its whole allowance', () => {
+    const c = chain();
+    c.plan([0, 10_000]);
+    c.nodes.ops.send(c.host('ops'), { destination: 'ipn:30.1', payload: bytes(5), lifetimeMs: 60_000, hopLimit: 1 });
+    c.to(5000);
+    expect(c.nodes.station.log(c.host('station'))).toContainEqual(expect.objectContaining({ action: 'dropped', reason: 'too many hops' }));
+    expect(c.got).toEqual([]);
+  });
+
   it('holds commands at the station until the planned time, and keeps their order', () => {
     const c = chain();
     c.plan([60_000, 90_000]);
@@ -47,6 +56,14 @@ describe('planned uplink', () => {
 });
 
 describe('records', () => {
+  it('evicts the oldest entry without dropping notifications', () => {
+    const actions: string[] = [];
+    const c = chain({ station: { logLimit: 1, onRecord: (_host, entry) => { actions.push(entry.action); } } });
+    c.plan([0, 1_000_000]); c.to(500); c.command(bytes(9)); c.to(5000);
+    expect(actions).toEqual(['received', 'forwarded']);
+    expect(c.actions('station')).toEqual(['forwarded']);
+  });
+
   it('writes every field of a bundle at each node', () => {
     const c = chain();
     c.plan([0, 1_000_000]); c.to(500); c.command(bytes(9)); c.to(5000);

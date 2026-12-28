@@ -30,7 +30,10 @@ describe('command timeline', () => {
   it('adds NO RESPONSE only when still at SENT after the timeout', () => {
     const r = rec(4, [{ stage: 'sent', t: 1000 }]);
     expect(buildTimeline([r], 1000 + NO_RESPONSE_MS - 1)[0].final).toBe('SENT');
+    expect(buildTimeline([r], 1000 + NO_RESPONSE_MS)[0].final).toBe('SENT');
+    expect(buildTimeline([r], 1101, 40, 100)[0].final).toBe('NO RESPONSE');
     const late = buildTimeline([r], 1000 + NO_RESPONSE_MS + 1)[0];
+    expect(late.chips[1].t).toBe(1000 + NO_RESPONSE_MS);
     expect(late.final).toBe('NO RESPONSE'); expect(late.chips.map((c) => c.stage)).toEqual(['SENT', 'NO RESPONSE']);
     expect(buildTimeline([rec(5, [{ stage: 'sent', t: 1000 }, { stage: 'accepted', t: 1100 }])], 999999)[0].final).toBe('ACCEPTED');
   });

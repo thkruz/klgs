@@ -28,6 +28,13 @@ const five = {
 };
 
 describe('assignment', () => {
+  it('accepts a carrier exactly at the required quality', () => {
+    const plan = (requiredCniDb: number) => run({ satellites: [satellite('A', -91)], carriers: [carrier('A1', 'A', { requiredCniDb })] });
+    const available = plan(8).assignments[0]!.cniDb!;
+    expect(errors(plan(available))).toEqual([]);
+    expect(plan(available + 0.01).findings.map((f) => f.code)).toContain('quality-below-required');
+  });
+
   it('gives five satellites on one band a valid plan, the same each time, and splits two at one position', () => {
     const a = run(five), b = run(five);
     expect(a).toEqual(b); expect(errors(a)).toEqual([]);
@@ -198,6 +205,7 @@ describe('coordination', () => {
   it('goes by the noise rise outside the arc', () => {
     const rise = pair(8, { coordinationArcs: arcs, noiseRisePercent: 0 }).findings[0]!.values.noiseRisePercent as number;
     expect(rise).toBeGreaterThan(0);
+    expect(codes(pair(8, { coordinationArcs: arcs, noiseRisePercent: rise }))).toEqual([]);
     expect(codes(pair(8, { coordinationArcs: arcs, noiseRisePercent: rise * 0.9 }))).toEqual(['noise-rise-above-limit']); expect(codes(pair(8, { coordinationArcs: arcs, noiseRisePercent: rise * 1.1 }))).toEqual([]);
   });
   it('says so when it has a limit for the noise rise and no carrier to work it out with', () => {
@@ -210,6 +218,17 @@ describe('coordination', () => {
 describe('an uncoordinated satellite', () => {
   const rogue = satellite('R', -92, [channel('c1')], { uncoordinated: true });
   const loud = carrier('R1', 'R', { uplinkHz: 5.987e9, uplinkEirpDbw: 85 });
+  it('can move to a partial overlap with an uncoordinated carrier when quality permits', () => {
+    // A 27 MHz interferer leaves only 9 MHz clear for the 10 MHz carrier.
+    const p = run({
+      satellites: [rogue, satellite('A', -91)], limits: { coLocatedDeg: 1 },
+      carriers: [{ ...loud, bandwidthHz: 27 * MHZ, uplinkHz: 5.9955e9 }, carrier('A1', 'A', { requiredCniDb: 15 })],
+    });
+    expect(p.findings).toMatchObject([{
+      code: 'uncoordinated-interference', values: { stillWorks: false }, fix: { kind: 'move', id: 'A1', uplinkHz: 6.013e9 },
+    }]);
+  });
+
   it('moves nothing and is no error, but its damage is reported with a way out', () => {
     const quiet = run({ satellites: [satellite('A', -91)], carriers: [carrier('A1', 'A')] });
     const p = run({ satellites: [rogue, satellite('A', -91)], carriers: [loud, carrier('A1', 'A')] });

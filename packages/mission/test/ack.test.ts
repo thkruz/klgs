@@ -16,6 +16,23 @@ describe('master caution acknowledgement', () => {
     expect(m.count).toBe(2); expect(m.unacked).toBe(0); expect(m.ackedBy).toBe('instructor'); expect(m.ackedAtMs).toBe(500);
     expect(m.items.every((i) => i.acked)).toBe(true);
   });
+  it('keeps the acknowledging seat until the last acknowledged violation clears', () => {
+    const a = new AckStore();
+    a.ack([item('X'), item('Y')], 'operator', 100, 'EPS');
+    const remaining = a.apply([item('Y'), item('Z')]);
+    expect(remaining).toMatchObject({ unacked: 1, ackedBy: 'operator', ackedAt: 'EPS', ackedAtMs: 100 });
+    expect(a.apply([item('Z')])).toMatchObject({ unacked: 1, ackedBy: null, ackedAt: null, ackedAtMs: null });
+  });
+
+  it('requires fresh acknowledgement when a caution escalates', () => {
+    const a = new AckStore();
+    a.ack([item('X')], 'operator', 100);
+    expect(a.apply([item('X')]).ackedAt).toBe('FLIGHT');
+    const warning = [item('X', 'warning')];
+    expect(a.apply(warning)).toMatchObject({ unacked: 1, ackedBy: null, ackedAt: null, ackedAtMs: null });
+    expect(a.ack(warning, 'instructor', 200, 'COMMS')).toBe(1);
+    expect(a.apply(warning)).toMatchObject({ unacked: 0, ackedBy: 'instructor', ackedAt: 'COMMS', ackedAtMs: 200 });
+  });
   it('a second ack with nothing new changes nothing', () => {
     const a = new AckStore(); a.ack([item('X')], 'operator', 1);
     expect(a.ack([item('X')], 'instructor', 2)).toBe(0);

@@ -4,9 +4,20 @@ import type { CalendarTime, Cds, Cuc } from '../src';
 import { hex, random, unhex } from './util';
 
 const refusesEveryCut = (bytes: Uint8Array, decode: (b: Uint8Array) => unknown) => {
-  for (let n = 0; n < bytes.length; n++) expect(() => decode(bytes.subarray(0, n))).toThrow(LinkFrameError);
-  expect(() => decode(Uint8Array.of(...bytes, 0))).toThrow(LinkFrameError);
+  for (let n = 0; n < bytes.length; n++) expect(() => decode(bytes.subarray(0, n))).toThrow(expect.objectContaining({ code: 'truncated' }));
+  expect(() => decode(Uint8Array.of(...bytes, 0))).toThrow(expect.objectContaining({ code: 'length' }));
 };
+
+it('uses Gregorian century rules for the calendar and ordinal forms', () => {
+  for (const year of [1900, 2000, 2024, 2100]) {
+    const leap = year === 2000 || year === 2024;
+    for (const date of ['02-29', '366']) {
+      const tag = year + '-' + date + 'T00:00:00Z';
+      if (leap) expect(encodeAsciiTime(decodeCcs(encodeCcs(decodeAsciiTime(tag))))).toBe(tag);
+      else expect(() => decodeAsciiTime(tag)).toThrow(LinkFrameError);
+    }
+  }
+});
 
 describe('CUC', () => {
   it('lays out the P-field and T-field', () => {

@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "vitest": { "configFile": "vitest.mutation.config.ts", "related": true },
+  "mutate": [
+    "packages/*/src/**/*.ts",
+    "missions/*/src/**/*.ts",
+    "missions/*/profiles/**/*.ts",
+    "packages/*/scripts/**/*.ts",
+    "missions/*/tools/**/*.ts",
+    "tools/**/*.mjs"
+  ],
+  "ignorePatterns": ["sessions", "dist", ".run", "e2e-out", ".env*", "*.log", "PROJECT_STATE.md"],
+  "coverageAnalysis": "perTest",
+  "reporters": ["progress", "clear-text", "html", "json"],
+  "incremental": true,
+  "dryRunTimeoutMinutes": 180,
+  "concurrency": 6
+}

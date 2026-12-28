@@ -34,6 +34,13 @@ function run(o: Setup = {}) {
 }
 
 describe('a session', () => {
+  it('opens at both endpoints of the certificate validity interval', () => {
+    for (const nowMs of [NOW - DAY, NOW + 365 * DAY]) {
+      const session = run({ nowMs });
+      expect(session.opened('client')).toBe(true);
+      expect(session.opened('server')).toBe(true);
+    }
+  });
   it('carries data both ways and ends cleanly, also one byte at a time', () => {
     for (const chunk of [undefined, 1]) {
       const s = run({ chunk });

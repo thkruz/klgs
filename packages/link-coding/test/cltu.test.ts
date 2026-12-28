@@ -52,6 +52,15 @@ describe('BCH (63,56) (231.0 section 3)', () => {
 });
 
 describe('CLTU (231.0 section 5)', () => {
+  it('recognizes a rejected word with four tail bit errors but rejects five', () => {
+    const cltu = encodeCltu(Uint8Array.of(1));
+    const firstTailByte = cltu.length - 8;
+    cltu[firstTailByte] ^= 0x0f;
+    expect(decodeCltu(cltu, { mode: 'ted' })).toMatchObject({ codewords: 1, ended: 'tail' });
+    cltu[firstTailByte] ^= 0x10;
+    expect(decodeCltu(cltu, { mode: 'ted' })).toMatchObject({ codewords: 1, ended: 'reject' });
+  });
+
   it('is start sequence, codewords with 0x55 fill, tail sequence', () => {
     const cltu = encodeCltu(unhex('0102030405060708'));
     expect(cltu.length).toBe(2 + 16 + 8);

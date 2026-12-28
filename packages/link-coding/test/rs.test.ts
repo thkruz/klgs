@@ -141,7 +141,8 @@ describe('Reed-Solomon', () => {
     expect(() => rsDecode(new Uint8Array(101), { interleave: 5 })).toThrow(LinkCodingError);
   });
 
-  it('decodes a clean 1275-octet block in under 1 ms', () => {
+  // Measure decoder speed on the original code, without mutation coverage counters.
+  it.skipIf(process.env.STRYKER_MUTATOR_WORKER !== undefined)('decodes a clean 1275-octet block in under 1 ms', () => {
     const block = rsEncode(randomBytes(1115, seeded(3)), { interleave: 5 });
     let best = Infinity;
     for (let i = 0; i < 200; i++) {
@@ -151,6 +152,14 @@ describe('Reed-Solomon', () => {
     }
     expect(best).toBeLessThan(1);
   });
+});
+
+it('finds a final marker at the error limit and reports sync even without frame data', () => {
+  const marker = Uint8Array.of(0x1a, 0xcf, 0xfc, 0x1d);
+  expect(decodeCadu(marker)).toMatchObject({ sync: true, ok: false });
+  const stream = Uint8Array.of(0, 0x1b, 0xcf, 0xfc, 0x1d);
+  expect(findAsm(stream, 1)).toBe(1);
+  expect(findAsm(stream, 0)).toBe(-1);
 });
 
 describe('CADU', () => {

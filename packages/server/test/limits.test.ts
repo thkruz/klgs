@@ -15,6 +15,18 @@ describe('limitState', () => {
     expect(limitState(4.31, L)).toBe('caution');
     expect(limitState(4.41, L)).toBe('warning');
   });
+  it('requires a strict crossing at each boundary', () => {
+    expect(limitState(3.3, L)).toBe('caution');
+    expect(limitState(4.3, L)).toBe('nominal');
+    expect(limitState(4.4, L)).toBe('caution');
+  });
+
+  it('recognizes a single red threshold and ignores non-finite thresholds', () => {
+    expect(limitState(-1, { redLow: 0 })).toBe('warning');
+    expect(limitState(1, { redHigh: 0 })).toBe('warning');
+    expect(limitState(1, { redHigh: Infinity, yellowLow: NaN })).toBeNull();
+  });
+
   it('gives no state without thresholds or without a value', () => {
     expect(limitState(5, { min: 0, max: 10 })).toBeNull();
     expect(limitState(5, null)).toBeNull();
@@ -79,6 +91,51 @@ describe('SysMonitor', () => {
     expect(r.min).toBeCloseTo(3.6, 5);
     expect(r.max).toBeCloseTo(3.69, 5);
   });
+  it('logs a stale episode once and clears the displayed value on invalid input', () => {
+    const m = new SysMonitor([spec('A', L)]);
+    const stale = { A: { value: 4.5, stale: true } };
+    m.update(1000, { A: { value: 4.5, stale: false } }, false);
+    expect(m.update(2000, stale, false)).toHaveLength(1);
+    expect(m.update(3000, stale, false)).toEqual([]);
+    m.update(4000, { A: { value: NaN, stale: false } }, false);
+    expect(m.view(4000, []).rows.A.v).toBeNull();
+  });
+
+  it('retains row order within a severity and dates each change of severity', () => {
+    const m = new SysMonitor([spec('B', L), spec('A', L)]);
+    const caution = { value: 4.35, stale: false };
+    const warning = { value: 4.5, stale: false };
+    m.update(1000, { B: caution, A: warning }, false);
+    m.update(2000, { B: warning, A: warning }, false);
+    expect(m.view(2000, []).master.items).toMatchObject([
+      { mnemonic: 'B', since: 2000 }, { mnemonic: 'A', since: 1000 },
+    ]);
+  });
+
+  it('reassesses the current reading immediately when limits change', () => {
+    const m = new SysMonitor([spec('A', L)]);
+    const samples = { A: { value: 4.1, stale: false } };
+    m.update(1000, samples, false);
+    m.setSpecs([spec('A', { redHigh: 4 })]);
+    expect(m.view(1000, []).rows.A).toMatchObject({ v: 4.1, state: 'warning' });
+    expect(m.update(2000, samples, false)).toEqual([]);
+  });
+
+  it('includes the ten-minute boundary, expires older samples and counts unsampled live extrema', () => {
+    const m = new SysMonitor([spec('A', null)]);
+    const read = (t: number, value: number) => m.update(t, { A: { value, stale: false } }, false);
+    read(0, 1);
+    read(10_000, 2);
+    read(25_000, 3);
+    read(609_000, 4);
+    read(610_000, 5);
+    const row = m.view(610_000, []).rows.A;
+    expect(row.trend.slice(0, 3)).toEqual([2, 3, null]);
+    expect(row.trend.at(-1)).toBe(4);
+    expect(row.min).toBe(2);
+    expect(row.max).toBe(5);
+  });
+
   it('orders the master caution worst first', () => {
     const m = new SysMonitor([spec('A', L), spec('B', L)]);
     m.update(1000, { A: { value: 4.35, stale: false }, B: { value: 4.5, stale: false } }, false);

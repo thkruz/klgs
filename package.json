@@ -21,9 +21,13 @@
     "schedule": "npm run schedule -w @klgs/server --",
     "fixtures": "npm run fixtures -w @klgs/server",
     "xtce": "tsx missions/klsat/tools/write-xtce.ts",
-    "protocol:sync": "node tools/sync-klsat-protocol.mjs"
+    "protocol:sync": "node tools/sync-klsat-protocol.mjs",
+    "mutate": "node tools/mutate.mjs run",
+    "mutate:workspaces": "node tools/mutate-workspaces.mjs"
   },
   "devDependencies": {
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/vitest-runner": "10.2.0",
     "@types/node": "26.6.12",
     "@types/ws": "8.18.2",
     "esbuild": "0.28.2",

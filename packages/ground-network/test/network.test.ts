@@ -29,6 +29,18 @@ const bytes = (n: number): Uint8Array => Uint8Array.from({ length: n }, (_, i) =
 const etherType = (f: SiteFrame): number => f.data[12] * 256 + f.data[13];
 const ipFrames = (frames: SiteFrame[], site: string): SiteFrame[] => frames.filter((f) => f.site === site && etherType(f) === 0x0800);
 
+it('fires a timer exactly once when advancing up to its deadline', () => {
+  const fired: string[] = [];
+  const { net } = pair({ timer: (_host, name) => fired.push(name) });
+  net.host('modem', 'test').after(10, 'sample');
+  net.advanceTo(START + 9);
+  expect(fired).toEqual([]);
+  net.advanceTo(START + 10);
+  expect(fired).toEqual(['sample']);
+  net.advanceTo(START + 11);
+  expect(fired).toEqual(['sample']);
+});
+
 describe('routine traffic', () => {
   const run = (seed: number): { frames: SiteFrame[]; net: GroundNetwork } => {
     const frames: SiteFrame[] = [];
@@ -312,6 +324,7 @@ describe('wrong input', () => {
     expect(() => net.advanceTo(NaN)).toThrow('not a time');
     expect(() => h.after(Infinity, 'x')).toThrow('not a waiting time');
     expect(() => h.sendTo('modem', 1113, bytes(1), 53)).toThrow('does not own');
+    expect(() => h.sendTo('modem', 1113, bytes(1472), 1113)).not.toThrow();
     expect(() => h.sendTo('modem', 1113, bytes(1473), 1113)).toThrow('1472');
   });
 

@@ -181,3 +181,44 @@ describe('Fop1 snapshot', () => {
     }
   });
 });
+
+describe('FOP-1 restore boundaries', () => {
+  it('requires one valid control frame and its initiating directive in S5', () => {
+    const { fop, options } = setup();
+    fop.directive({ type: 'init-ad-set-vr', value: 255 }, 0);
+    const saved = fop.snapshot();
+    expect(saved.state).toBe(5);
+    const frame = saved.sent[0];
+    const restored = Fop1.restore(saved, options);
+    expect(restored.snapshot()).toEqual(saved);
+    expect(restored.snapshot().sent[0]).not.toBe(frame);
+    const badFrames = [
+      [], [frame, frame], [{ ...frame, type: 'AD' }],
+      ...[null, {}, { type: 'unknown', vr: 10 }, { type: 'set-vr' }, { type: 'set-vr', vr: 256 }]
+        .map((control) => [{ ...frame, control }]),
+    ];
+    for (const sent of badFrames) {
+      expect(() => Fop1.restore({ ...saved, sent } as FopSnapshot<string>, options)).toThrow(/S5 needs one BC frame/);
+    }
+    expect(() => Fop1.restore({ ...saved, initiating: null }, options)).toThrow(/initiate directive/);
+  });
+
+  it('rejects invalid suspension, output flags and pending work in an idle snapshot', () => {
+    const { fop, options } = setup();
+    const idle = fop.snapshot();
+    for (const suspended of [-1, 5, 1.5]) {
+      expect(() => Fop1.restore({ ...idle, suspended } as FopSnapshot<string>, options)).toThrow(/unknown state/);
+    }
+    for (const flag of ['adReady', 'bcReady', 'bdReady']) {
+      expect(() => Fop1.restore({ ...idle, [flag]: 1 }, options)).toThrow(/output flags/);
+    }
+    fop.directive({ type: 'init-ad' }, 0);
+    fop.requestAd('a', 'a', 0);
+    fop.requestAd('b', 'b', 0);
+    const { wait, sent } = fop.snapshot();
+    expect(wait).not.toBeNull();
+    expect(sent).toHaveLength(1);
+    expect(() => Fop1.restore({ ...idle, wait }, options)).toThrow(/waits without an active service/);
+    expect(() => Fop1.restore({ ...idle, sent }, options)).toThrow(/frames without an active service/);
+  });
+});

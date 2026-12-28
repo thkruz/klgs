@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { stationConflicts } from '../src/conflicts';
 import type { Contact } from '../src/conflicts';
 import { buildContactPlan, computeCoverage } from '../src/contactPlan';
+import { mergeSpans } from '../src/contactTimes';
 import type { ContactPlanInputs } from '../src/contactPlan';
 
 const DAY = 86_400_000;
@@ -214,9 +215,20 @@ describe('contact time and gaps', () => {
     expect(rows[6]).toMatchObject({ contacts: 3, contactS: 1500 });
   });
 
+  it('merges touching spans and preserves a one-millisecond gap', () => {
+    const spans = [{ startMs: 10, endMs: 20 }, { startMs: 21, endMs: 30 }, { startMs: 0, endMs: 10 }];
+    expect(mergeSpans(spans)).toEqual([{ startMs: 0, endMs: 20 }, { startMs: 21, endMs: 30 }]);
+    expect(spans[2]).toEqual({ startMs: 0, endMs: 10 });
+  });
+
   it('counts only what is inside the window', () => {
     const at = (startMs: number, endMs: number): Contact => ({ craft: 'A', site: 'R', startMs, endMs }), window = { startMs: 0, endMs: 100_000 };
 
+    const other = { ...at(0, 100_000), craft: 'B' };
+    expect(computeCoverage([other, at(20_000, 30_000)], ['A'], ['R'], window)[0])
+      .toMatchObject({ contacts: 1, contactS: 10, gapStartMs: 30_000, gapEndMs: 100_000 });
+    expect(computeCoverage([at(-5000, 0), at(100_000, 110_000)], ['A'], ['R'], window)[0])
+      .toMatchObject({ contacts: 0, contactS: 0, gapStartMs: 0, gapEndMs: 100_000 });
     expect(computeCoverage([at(200_000, 210_000)], ['A'], ['R'], window)[0]).toMatchObject({ contacts: 0, contactS: 0, gapStartMs: 0, gapEndMs: 100_000 });
     expect(computeCoverage([at(-5000, 10_000), at(90_000, 120_000)], ['A'], ['R'], window)[0]).toMatchObject({ contacts: 2, contactS: 20, gapStartMs: 10_000, gapEndMs: 90_000 });
   });
